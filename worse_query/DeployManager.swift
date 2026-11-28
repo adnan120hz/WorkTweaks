@@ -630,10 +630,29 @@ final class DeployManager: ObservableObject {
     // already exists in the target container, and a directory
     // move onto an existing non-empty directory does not
     // replace it. Only the post-write size check caught it.
-    // File assets moved onto existing files are the mechanism
-    // the passcode/wallet flashes rely on, so nested payloads
-    // are written file by file, grouped by parent folder. No
-    // Swift caller in this app uses inject_folder anymore.
+    // A FILE asset move does not replace an existing file
+    // either — device-proven 2026-11-29 (Capcut Pro):
+    // write_dir rc=0, write rc=0, yet the size check read
+    // expected 33,413 bytes, found 22,656 — the old file
+    // still in place. The passcode/wallet flashes work
+    // because their destinations do not exist yet. So nested
+    // payloads are written file by file, grouped by parent
+    // folder, and — the lesson taken from 3105 (YangJiii) —
+    // an existing destination is cleared FIRST. 3105 patches
+    // locally through the sandbox escape and replaces the
+    // file in place with rename(2), which always overwrites
+    // (YangJiiii/3105, PatchTransaction.atomicWrite: stage a
+    // temp file in the same directory, then rename it over
+    // the target). AirTraffic has no rename or delete
+    // primitive and AFC cannot reach the target container,
+    // so when the local grant exists (iOS 26/27) the
+    // destination is removed locally first, after its backup
+    // is safely made — then the AirTraffic move lands on a
+    // path that does not exist yet, the case the exploit
+    // handles. A file whose destination cannot be cleared is
+    // NOT written: the original stays untouched and the
+    // failure is reported honestly. No Swift caller in this
+    // app uses inject_folder anymore.
     //
     // HONEST LIMITS (read airlift.h — there is no read or
     // download primitive in the FFI at all):
@@ -661,6 +680,10 @@ final class DeployManager: ObservableObject {
     //      target container cannot be created over Airlift
     //      (no mkdir primitive in the FFI) — files into a
     //      missing folder fail their size check honestly.
+    //   6. Without a local grant (iOS 17/18) an existing
+    //      destination file cannot be cleared first, so an
+    //      Airlift overwrite may silently not land there —
+    //      unverifiable on those versions anyway (limit 2).
 
     func deployViaAirlift(package: LoadedDeployPackage) {
         guard let containerPath = resolvedContainerPath, !isDeploying else { return }
@@ -755,6 +778,38 @@ final class DeployManager: ObservableObject {
         let writableFiles = deployableFiles.filter { !($0.relativePath as NSString).lastPathComponent.hasPrefix(".") }
         let unsupportedFiles = deployableFiles.filter { ($0.relativePath as NSString).lastPathComponent.hasPrefix(".") }
 
+        // 1b. Clear each existing destination first, when the
+        // local grant exists (iOS 26/27). AirTraffic's file
+        // move does not replace a file that is already there
+        // (device-proven 2026-11-29: expected 33,413 bytes,
+        // found 22,656 — the old file still in place), and
+        // the FFI has no delete primitive — but the grant
+        // held for the backup already reaches the container,
+        // so the destination can be removed locally. Only
+        // files whose backup succeeded are cleared (a file
+        // whose backup failed never reached this step), and
+        // the backup + receipt from section 1 stay in place,
+        // so Deploy History can restore the original if the
+        // write below then fails. A destination that cannot
+        // be cleared is NOT written. Without a grant (iOS
+        // 17/18) nothing can be cleared — those files go
+        // through the write as before (limit 6).
+        var clearError: [String: String] = [:]
+        if hadGrant {
+            for file in writableFiles where existedBefore[file.relativePath] == true {
+                let destPath = (containerPath as NSString).appendingPathComponent(file.relativePath)
+                guard FileManager.default.fileExists(atPath: destPath) else { continue }
+                do {
+                    try FileManager.default.removeItem(atPath: destPath)
+                    print("[Deploy] Airlift cleared existing file \(file.relativePath) before writing")
+                } catch {
+                    clearError[file.relativePath] = error.localizedDescription
+                    print("[Deploy] Airlift could not clear \(file.relativePath): \(error) — this file will not be deployed")
+                }
+            }
+        }
+        let writableAfterClear = writableFiles.filter { clearError[$0.relativePath] == nil }
+
         "10.7.0.1".withCString { _ = al_set_target_host($0) }
         let pairingPath = PairingController.pairingFilePath()
         // Nothing writable (every file failed its backup or
@@ -762,11 +817,11 @@ final class DeployManager: ObservableObject {
         // is nothing to write.
         var rc: Int32 = 0
         var ffiError: String? = nil
-        if !writableFiles.isEmpty {
+        if !writableAfterClear.isEmpty {
             // Group by parent directory, sorted so the Log
             // order is stable run to run.
             var groups: [String: [LoadedDeployFile]] = [:]
-            for file in writableFiles {
+            for file in writableAfterClear {
                 let parent = (file.relativePath as NSString).deletingLastPathComponent
                 groups[parent, default: []].append(file)
             }
@@ -819,8 +874,15 @@ final class DeployManager: ObservableObject {
             lines.append(DeployRunLine(path: file.relativePath, ok: false, message: "Hidden files cannot be written via Airlift — the exploit skips files whose name starts with '.'"))
             receiptFiles.append(DeployReceiptFile(path: file.relativePath, existedBefore: existedBefore[file.relativePath] ?? false, size: file.data.count, status: "failed"))
         }
+        // Files whose destination could not be cleared were
+        // never staged and never written — the original is
+        // still in place, untouched.
+        for file in package.files where clearError[file.relativePath] != nil {
+            lines.append(DeployRunLine(path: file.relativePath, ok: false, message: "Could not clear the existing file before writing: \(clearError[file.relativePath] ?? "") — the original was left untouched"))
+            receiptFiles.append(DeployReceiptFile(path: file.relativePath, existedBefore: true, size: file.data.count, status: "failed"))
+        }
         if rc != 0 {
-            for file in writableFiles {
+            for file in writableAfterClear {
                 lines.append(DeployRunLine(path: file.relativePath, ok: false, message: "Airlift write failed: \(ffiError ?? "exploit error (rc=\(rc))")"))
                 receiptFiles.append(DeployReceiptFile(path: file.relativePath, existedBefore: existedBefore[file.relativePath] ?? false, size: file.data.count, status: "failed"))
             }
@@ -831,7 +893,7 @@ final class DeployManager: ObservableObject {
             if !hadGrant {
                 noteKeys.append("Airlift wrote the files, but they could not be verified on-device — the exploit reported success.")
             }
-            for file in writableFiles {
+            for file in writableAfterClear {
                 let destPath = (containerPath as NSString).appendingPathComponent(file.relativePath)
                 let existed = existedBefore[file.relativePath] ?? false
                 if hadGrant {
