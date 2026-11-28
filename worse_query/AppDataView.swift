@@ -138,6 +138,11 @@ struct AppDataView: View {
                     } label: {
                         Label(wtLang.tr("Deploy History"), systemImage: "clock.arrow.circlepath")
                     }
+                    NavigationLink {
+                        DeployView(appDataManager: manager, forcedMethod: .airlift, zipImportOnly: true)
+                    } label: {
+                        Label(wtLang.tr("Deploy Package via Airlift…"), systemImage: "paperplane")
+                    }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }

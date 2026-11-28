@@ -1106,6 +1106,8 @@ enum WTStrings {
         "PosterBoard import is blocked on this iOS version — worse_query was patched in iOS 27.3 beta 2, and no Flake fix exists for iOS 27.3 beta 2 or later.": "Impor PosterBoard diblokir di versi iOS ini — worse_query sudah ditambal di iOS 27.3 beta 2, dan tidak ada perbaikan Flake untuk iOS 27.3 beta 2 atau yang lebih baru.",
         "Reference — MercuryPoster wallpaper import (Flake method).": "Referensi — impor wallpaper MercuryPoster (metode Flake).",
 
+        "Deploy Package via Airlift…": "Deploy Paket via Airlift…",
+
     ]
 
     // Chinese (Simplified)
@@ -2077,6 +2079,8 @@ enum WTStrings {
         "Writes the descriptors through the Airlift exploit over the pairing + VPN tunnel. The transport below must be ready first. Descriptor folders are staged with their subfolders as-is.": "通过配对 + VPN 通道，使用 Airlift 漏洞写入描述符。须先准备好下方的传输通道。描述符文件夹连同子文件夹按原样暂存。",
         "PosterBoard import is blocked on this iOS version — worse_query was patched in iOS 27.3 beta 2, and no Flake fix exists for iOS 27.3 beta 2 or later.": "此 iOS 版本上 PosterBoard 导入已被阻止——worse_query 已在 iOS 27.3 beta 2 中被修复，且 Flake 没有针对 iOS 27.3 beta 2 或更高版本的修复。",
         "Reference — MercuryPoster wallpaper import (Flake method).": "参考——MercuryPoster 壁纸导入（Flake 方法）。",
+
+        "Deploy Package via Airlift…": "通过 Airlift 部署安装包…",
 
     ]
 
@@ -3050,6 +3054,8 @@ enum WTStrings {
         "PosterBoard import is blocked on this iOS version — worse_query was patched in iOS 27.3 beta 2, and no Flake fix exists for iOS 27.3 beta 2 or later.": "Nhập PosterBoard bị chặn trên phiên bản iOS này — worse_query đã bị vá trong iOS 27.3 beta 2 và không có bản sửa Flake nào cho iOS 27.3 beta 2 trở lên.",
         "Reference — MercuryPoster wallpaper import (Flake method).": "Tham khảo — nhập hình nền MercuryPoster (phương thức Flake).",
 
+        "Deploy Package via Airlift…": "Triển khai gói qua Airlift…",
+
     ]
 
     // Russian
@@ -4022,6 +4028,8 @@ enum WTStrings {
         "PosterBoard import is blocked on this iOS version — worse_query was patched in iOS 27.3 beta 2, and no Flake fix exists for iOS 27.3 beta 2 or later.": "Импорт PosterBoard заблокирован в этой версии iOS — worse_query исправлен в iOS 27.3 beta 2, и исправления Flake для iOS 27.3 beta 2 и новее не существует.",
         "Reference — MercuryPoster wallpaper import (Flake method).": "Справочник — импорт обоев MercuryPoster (метод Flake).",
 
+        "Deploy Package via Airlift…": "Deploy пакета через Airlift…",
+
     ]
 
     // ar
@@ -4984,6 +4992,8 @@ enum WTStrings {
         "Writes the descriptors through the Airlift exploit over the pairing + VPN tunnel. The transport below must be ready first. Descriptor folders are staged with their subfolders as-is.": "يكتب الواصفات عبر ثغرة Airlift من خلال نفق الاقتران + VPN. يجب أن يكون النقل أدناه جاهزًا أولًا. تُجهَّز مجلدات الواصفات مع مجلداتها الفرعية كما هي.",
         "PosterBoard import is blocked on this iOS version — worse_query was patched in iOS 27.3 beta 2, and no Flake fix exists for iOS 27.3 beta 2 or later.": "استيراد PosterBoard محظور في إصدار iOS هذا — تم إصلاح worse_query في iOS 27.3 beta 2، ولا يوجد إصلاح Flake لنظام iOS 27.3 beta 2 أو الأحدث.",
         "Reference — MercuryPoster wallpaper import (Flake method).": "مرجع — استيراد خلفية MercuryPoster (طريقة Flake).",
+
+        "Deploy Package via Airlift…": "نشر الحزمة عبر Airlift…",
 
     ]
 
@@ -5948,6 +5958,8 @@ enum WTStrings {
         "PosterBoard import is blocked on this iOS version — worse_query was patched in iOS 27.3 beta 2, and no Flake fix exists for iOS 27.3 beta 2 or later.": "A importação do PosterBoard está bloqueada nesta versão do iOS — o worse_query foi corrigido no iOS 27.3 beta 2 e não existe correção Flake para o iOS 27.3 beta 2 ou posterior.",
         "Reference — MercuryPoster wallpaper import (Flake method).": "Referência — importação de papel de parede MercuryPoster (método Flake).",
 
+        "Deploy Package via Airlift…": "Pacote Deploy via Airlift…",
+
     ]
 
     // es
@@ -6911,6 +6923,8 @@ enum WTStrings {
         "PosterBoard import is blocked on this iOS version — worse_query was patched in iOS 27.3 beta 2, and no Flake fix exists for iOS 27.3 beta 2 or later.": "La importación de PosterBoard está bloqueada en esta versión de iOS — worse_query fue corregido en iOS 27.3 beta 2 y no existe una corrección de Flake para iOS 27.3 beta 2 o posterior.",
         "Reference — MercuryPoster wallpaper import (Flake method).": "Referencia — importación de fondos MercuryPoster (método Flake).",
 
+        "Deploy Package via Airlift…": "Paquete Deploy vía Airlift…",
+
     ]
 
     // fr
@@ -7873,6 +7887,8 @@ enum WTStrings {
         "Writes the descriptors through the Airlift exploit over the pairing + VPN tunnel. The transport below must be ready first. Descriptor folders are staged with their subfolders as-is.": "Écrit les descripteurs via l'exploit Airlift à travers le tunnel d'appairage + VPN. Le transport ci-dessous doit d'abord être prêt. Les dossiers de descripteurs sont préparés avec leurs sous-dossiers tels quels.",
         "PosterBoard import is blocked on this iOS version — worse_query was patched in iOS 27.3 beta 2, and no Flake fix exists for iOS 27.3 beta 2 or later.": "L'import PosterBoard est bloqué sur cette version d'iOS — worse_query est corrigé dans iOS 27.3 bêta 2 et aucun correctif Flake n'existe pour iOS 27.3 bêta 2 ou version ultérieure.",
         "Reference — MercuryPoster wallpaper import (Flake method).": "Référence — import de fond d'écran MercuryPoster (méthode Flake).",
+
+        "Deploy Package via Airlift…": "Paquet Deploy via Airlift…",
 
     ]
 }

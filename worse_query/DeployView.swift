@@ -36,6 +36,17 @@ private func deployPackageContentTypes() -> [UTType] {
 struct DeployView: View {
     @EnvironmentObject private var wtLang: WTLangStore
     @ObservedObject var appDataManager: AppDataManager
+    /// When set, the Deploy method is fixed to this value and
+    /// the method picker shows only that row — one menu entry,
+    /// one method (v8.0 fix 7, Task C: the App Data "Deploy
+    /// Package via Airlift" entry). Nil keeps the picker as
+    /// before (the Normal entry and every other host).
+    var forcedMethod: DeployMethod? = nil
+    /// When true, the "My Packages" store section is hidden, so
+    /// the only way to load a package is the .zip importer
+    /// below — the Airlift entry requires a zip import (fix 7,
+    /// Task C). False keeps the store as before.
+    var zipImportOnly: Bool = false
     @StateObject private var deployManager = DeployManager()
 
     @State private var package: LoadedDeployPackage?
@@ -45,11 +56,13 @@ struct DeployView: View {
 
     var body: some View {
         WTGlassPage {
-            DeployStoreSection(
-                appDataManager: appDataManager,
-                onDeploy: { presentLoadedPackage($0) },
-                onImportError: { importError = $0 }
-            )
+            if !zipImportOnly {
+                DeployStoreSection(
+                    appDataManager: appDataManager,
+                    onDeploy: { presentLoadedPackage($0) },
+                    onImportError: { importError = $0 }
+                )
+            }
 
             WTSectionCard(header: wtLang.tr("Deploy Package")) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -92,7 +105,8 @@ struct DeployView: View {
                 appDataManager: appDataManager,
                 package: $package,
                 deployManager: deployManager,
-                resolveRequest: $resolveRequest
+                resolveRequest: $resolveRequest,
+                forcedMethod: forcedMethod
             )
 
             WTSectionCard(header: wtLang.tr("Package Format")) {
@@ -393,6 +407,11 @@ struct DeployPreviewSection: View {
     /// picking, the manifest names the target and the
     /// destinations.
     @Binding var resolveRequest: UUID
+    /// When set, the method is fixed to this value (see
+    /// DeployView.forcedMethod) — the host entry chose the
+    /// method, so the picker shows only that row. Nil keeps
+    /// the picker as before.
+    var forcedMethod: DeployMethod? = nil
 
     @State private var wantsResolve = false
 
@@ -425,10 +444,14 @@ struct DeployPreviewSection: View {
                 // exploit over the pairing + VPN tunnel.
                 WTSectionCard(header: wtLang.tr("Deploy Method")) {
                     VStack(alignment: .leading, spacing: 0) {
-                        methodRow(.normal)
-                        Divider()
-                            .padding(.leading, 14)
-                        methodRow(.airlift)
+                        if let forced = forcedMethod {
+                            methodRow(forced)
+                        } else {
+                            methodRow(.normal)
+                            Divider()
+                                .padding(.leading, 14)
+                            methodRow(.airlift)
+                        }
                     }
                 }
 
@@ -609,6 +632,14 @@ struct DeployPreviewSection: View {
                     }
                     .padding(.vertical, 4)
                 }
+            }
+        }
+        .onAppear {
+            // A forced method (one menu entry, one method)
+            // wins over the default — the resolve re-runs for
+            // it through onChange(of: method) below.
+            if let forced = forcedMethod, method != forced {
+                method = forced
             }
         }
         .onChange(of: packageKey) { _, _ in
