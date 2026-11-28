@@ -654,6 +654,47 @@ final class DeployManager: ObservableObject {
     // failure is reported honestly. No Swift caller in this
     // app uses inject_folder anymore.
     //
+    // Fix 7 (2026-11-29, Capcut Pro): the fix-6 clear RAN
+    // ("Airlift cleared existing file ... before writing"),
+    // write_dir rc=0, write rc=0, yet the size check read
+    // "expected 33,413 bytes, found no file" — the file was
+    // GONE, deleted by the clear and never replaced. Root
+    // cause, read from the Rust source (adnan120hz/
+    // aircard-ios @ 40640c4d, rust-core/src/exploit.rs):
+    // the zip, the symlink, the staging and the atc
+    // handshake are all correct — the symlink
+    // p0/p1/p2/link -> ../../../{target} resolves from the
+    // Media root to the container dir, and stage
+    // verification + AssetManifest must have passed or rc
+    // would be 1 — so the failure is inside atc's move of
+    // the payload asset, which fails silently: neither
+    // exploit_write_batch (exploit.rs:2139) nor
+    // exploit_write_single_file (exploit.rs:1867) ever reads
+    // atc's post-FileComplete responses (both send
+    // FileComplete, sleep 2s, drop the stream and return
+    // Ok), so rc=0 proves only that messages were sent.
+    // The one code-level difference from every working
+    // write (passcode/wallet flashes, upstream PosterBoard)
+    // is the target string itself: Deploy passed the raw
+    // canonical path /private/var/mobile/Containers/...,
+    // while aircard's own container lookup
+    // (exploit_find_container, exploit.rs:1809-1813)
+    // normalizes /private/var/ to /var/ and every working
+    // container write uses that form. So the FFI now gets
+    // the normalized /var/... path (local grant, backup and
+    // size checks keep the canonical path), and — the real
+    // proof — each target folder is gated on the FFI's own
+    // canary (al_exploit_run) BEFORE anything is cleared:
+    // the canary writes a file into the folder through the
+    // same symlink and reads it back through the reverse
+    // symlink, returning JSON with ok /
+    // exactBytesRecovered. A folder the canary does not
+    // confirm is never cleared and never written. And if a
+    // size check still fails after a clear, the original is
+    // copied back from the backup at once instead of
+    // leaving the file missing (fix 6 left Capcut's cookies
+    // file absent with only the receipt backup).
+    //
     // HONEST LIMITS (read airlift.h — there is no read or
     // download primitive in the FFI at all):
     //   1. Backup: when the container can still be read locally
@@ -668,7 +709,11 @@ final class DeployManager: ObservableObject {
     //      cannot be read back, so a successful exploit return
     //      (rc == 0) is reported as "Sent via Airlift", NOT as
     //      "Replaced (size)". With a grant, sizes are verified
-    //      after the write and reported honestly.
+    //      after the write and reported honestly. Before any
+    //      file is cleared, each target folder is gated on the
+    //      canary (al_exploit_run) — the FFI's only true
+    //      verification, since write_dir's rc=0 proves only
+    //      that FileComplete messages were sent.
     //   3. Hidden files (leaf starts with '.'): write_dir
     //      skips them in Rust, and inject_folder's archive
     //      walk skips them too — neither FFI path can carry
@@ -683,7 +728,15 @@ final class DeployManager: ObservableObject {
     //   6. Without a local grant (iOS 17/18) an existing
     //      destination file cannot be cleared first, so an
     //      Airlift overwrite may silently not land there —
-    //      unverifiable on those versions anyway (limit 2).
+    //      the canary gate still runs on those versions (it
+    //      needs no grant), but per-file sizes cannot be
+    //      verified without one (limit 2).
+    //   7. If the canary does not confirm a folder, the exact
+    //      atc-side reason is not observable from the app:
+    //      the FFI never reads atc's post-FileComplete
+    //      responses, and there is no read primitive to ask
+    //      the device what happened. The deploy fails
+    //      honestly instead of guessing.
 
     func deployViaAirlift(package: LoadedDeployPackage) {
         guard let containerPath = resolvedContainerPath, !isDeploying else { return }
@@ -778,6 +831,40 @@ final class DeployManager: ObservableObject {
         let writableFiles = deployableFiles.filter { !($0.relativePath as NSString).lastPathComponent.hasPrefix(".") }
         let unsupportedFiles = deployableFiles.filter { ($0.relativePath as NSString).lastPathComponent.hasPrefix(".") }
 
+        // 1a. Canary-gate each target folder BEFORE anything is
+        // cleared (fix 7). write_dir's rc=0 proves only that
+        // FileComplete messages were sent — the FFI never reads
+        // atc's post-FileComplete responses — so a folder is
+        // only written after the FFI's own canary
+        // (al_exploit_run) confirms a write lands there: it
+        // writes a canary file into the folder through the same
+        // symlink and reads it back through the reverse symlink
+        // (JSON: ok / exactBytesRecovered). A folder the canary
+        // does not confirm is never cleared and never written;
+        // its files fail honestly in section 3. The tunnel host
+        // must be set first — the canary needs the same route
+        // as the write. Grouping by parent directory happens
+        // here so the write loop below reuses the groups.
+        "10.7.0.1".withCString { _ = al_set_target_host($0) }
+        let pairingPath = PairingController.pairingFilePath()
+        var groups: [String: [LoadedDeployFile]] = [:]
+        for file in writableFiles {
+            let parent = (file.relativePath as NSString).deletingLastPathComponent
+            groups[parent, default: []].append(file)
+        }
+        var canaryDetail: [String: String] = [:]
+        var canaryFailedParents: Set<String> = []
+        for parent in groups.keys.sorted() {
+            let targetDir = parent.isEmpty ? containerPath : (containerPath as NSString).appendingPathComponent(parent)
+            let ffiTargetDir = airliftTargetPath(targetDir)
+            let canary = airliftCanaryConfirmed(targetDir: ffiTargetDir, pairingPath: pairingPath)
+            print("[Deploy] Airlift canary for \(parent.isEmpty ? "(container root)" : parent) -> \(ffiTargetDir): \(canary.confirmed ? "confirmed" : "NOT confirmed") (\(canary.detail))")
+            if canary.confirmed { continue }
+            canaryFailedParents.insert(parent)
+            canaryDetail[parent] = canary.detail
+        }
+        let canaryFailedFiles = writableFiles.filter { canaryFailedParents.contains(($0.relativePath as NSString).deletingLastPathComponent) }
+
         // 1b. Clear each existing destination first, when the
         // local grant exists (iOS 26/27). AirTraffic's file
         // move does not replace a file that is already there
@@ -788,19 +875,25 @@ final class DeployManager: ObservableObject {
         // so the destination can be removed locally. Only
         // files whose backup succeeded are cleared (a file
         // whose backup failed never reached this step), and
-        // the backup + receipt from section 1 stay in place,
-        // so Deploy History can restore the original if the
-        // write below then fails. A destination that cannot
-        // be cleared is NOT written. Without a grant (iOS
-        // 17/18) nothing can be cleared — those files go
-        // through the write as before (limit 6).
+        // only in folders the canary confirmed (a folder the
+        // canary did not confirm is never touched). The backup
+        // + receipt from section 1 stay in place, so Deploy
+        // History can restore the original if the write below
+        // then fails. A destination that cannot be cleared is
+        // NOT written. Without a grant (iOS 17/18) nothing can
+        // be cleared — those files go through the write as
+        // before (limit 6).
         var clearError: [String: String] = [:]
+        var clearedFiles: Set<String> = []
         if hadGrant {
             for file in writableFiles where existedBefore[file.relativePath] == true {
+                let parent = (file.relativePath as NSString).deletingLastPathComponent
+                guard !canaryFailedParents.contains(parent) else { continue }
                 let destPath = (containerPath as NSString).appendingPathComponent(file.relativePath)
                 guard FileManager.default.fileExists(atPath: destPath) else { continue }
                 do {
                     try FileManager.default.removeItem(atPath: destPath)
+                    clearedFiles.insert(file.relativePath)
                     print("[Deploy] Airlift cleared existing file \(file.relativePath) before writing")
                 } catch {
                     clearError[file.relativePath] = error.localizedDescription
@@ -808,25 +901,18 @@ final class DeployManager: ObservableObject {
                 }
             }
         }
-        let writableAfterClear = writableFiles.filter { clearError[$0.relativePath] == nil }
+        let writableAfterClear = writableFiles.filter { clearError[$0.relativePath] == nil && !canaryFailedParents.contains(($0.relativePath as NSString).deletingLastPathComponent) }
 
-        "10.7.0.1".withCString { _ = al_set_target_host($0) }
-        let pairingPath = PairingController.pairingFilePath()
-        // Nothing writable (every file failed its backup or
-        // is a hidden file): skip the exploit calls — there
-        // is nothing to write.
+        // Nothing writable (every file failed its backup, its
+        // canary, or is a hidden file): skip the exploit calls
+        // — there is nothing to write.
         var rc: Int32 = 0
         var ffiError: String? = nil
         if !writableAfterClear.isEmpty {
-            // Group by parent directory, sorted so the Log
-            // order is stable run to run.
-            var groups: [String: [LoadedDeployFile]] = [:]
-            for file in writableAfterClear {
-                let parent = (file.relativePath as NSString).deletingLastPathComponent
-                groups[parent, default: []].append(file)
-            }
             for parent in groups.keys.sorted() {
-                let groupFiles = groups[parent] ?? []
+                guard !canaryFailedParents.contains(parent) else { continue }
+                let groupFiles = (groups[parent] ?? []).filter { clearError[$0.relativePath] == nil }
+                guard !groupFiles.isEmpty else { continue }
                 guard let flatStageDir = stageFlatFilesForAirlift(groupFiles) else {
                     if rc == 0 { rc = 1 }
                     if ffiError == nil { ffiError = "The payloads could not be staged for the Airlift write" }
@@ -835,10 +921,15 @@ final class DeployManager: ObservableObject {
                 }
                 defer { try? FileManager.default.removeItem(at: flatStageDir) }
                 let targetDir = parent.isEmpty ? containerPath : (containerPath as NSString).appendingPathComponent(parent)
+                // The FFI gets the normalized /var/... path
+                // (fix 7) — the canonical /private/var/...
+                // path stays for the local grant, backup and
+                // size checks.
+                let ffiTargetDir = airliftTargetPath(targetDir)
                 var callError: UnsafeMutablePointer<CChar>? = nil
                 let callRc = pairingPath.withCString { pairC in
                     flatStageDir.path.withCString { srcC in
-                        targetDir.withCString { tgtC in
+                        ffiTargetDir.withCString { tgtC in
                             al_exploit_write_dir(pairC, srcC, tgtC, nil, nil, &callError)
                         }
                     }
@@ -847,7 +938,7 @@ final class DeployManager: ObservableObject {
                     if ffiError == nil { ffiError = String(validatingUTF8: p) }
                     al_string_free(p)
                 }
-                print("[Deploy] Airlift write_dir rc=\(callRc) for \(parent.isEmpty ? "(container root)" : parent) (\(groupFiles.count) file(s)) -> \(containerPath)")
+                print("[Deploy] Airlift write_dir rc=\(callRc) for \(parent.isEmpty ? "(container root)" : parent) (\(groupFiles.count) file(s)) -> \(ffiTargetDir)")
                 if rc == 0 { rc = callRc }
             }
         }
@@ -881,9 +972,41 @@ final class DeployManager: ObservableObject {
             lines.append(DeployRunLine(path: file.relativePath, ok: false, message: "Could not clear the existing file before writing: \(clearError[file.relativePath] ?? "") — the original was left untouched"))
             receiptFiles.append(DeployReceiptFile(path: file.relativePath, existedBefore: true, size: file.data.count, status: "failed"))
         }
+        // Files in a folder the canary did not confirm were
+        // never cleared and never written — the originals are
+        // still in place, untouched.
+        for file in canaryFailedFiles {
+            let parent = (file.relativePath as NSString).deletingLastPathComponent
+            lines.append(DeployRunLine(path: file.relativePath, ok: false, message: "Airlift check failed for \(parent.isEmpty ? "the container root" : parent): \(canaryDetail[parent] ?? "write not confirmed") — nothing was written"))
+            receiptFiles.append(DeployReceiptFile(path: file.relativePath, existedBefore: existedBefore[file.relativePath] ?? false, size: file.data.count, status: "failed"))
+        }
+        // If a file was cleared and the write then did not
+        // land, the original is copied back from its backup
+        // at once (fix 7: fix 6 left the cleared file
+        // missing). Returns a note for the result line, or
+        // nil when no restore applied.
+        func restoreNote(for file: LoadedDeployFile) -> String? {
+            guard existedBefore[file.relativePath] == true,
+                  clearedFiles.contains(file.relativePath) else { return nil }
+            let backupPath = backupDir.appendingPathComponent(file.relativePath).path
+            let destPath = (containerPath as NSString).appendingPathComponent(file.relativePath)
+            guard FileManager.default.fileExists(atPath: backupPath) else { return nil }
+            do {
+                if FileManager.default.fileExists(atPath: destPath) {
+                    try FileManager.default.removeItem(atPath: destPath)
+                }
+                try FileManager.default.copyItem(atPath: backupPath, toPath: destPath)
+                print("[Deploy] Airlift restored \(file.relativePath) from backup after the write did not land")
+                return "the original was restored from backup"
+            } catch {
+                print("[Deploy] Airlift could NOT restore \(file.relativePath) from backup: \(error)")
+                return "the original could not be restored automatically — restore it from Deploy History"
+            }
+        }
         if rc != 0 {
             for file in writableAfterClear {
-                lines.append(DeployRunLine(path: file.relativePath, ok: false, message: "Airlift write failed: \(ffiError ?? "exploit error (rc=\(rc))")"))
+                let note = restoreNote(for: file).map { " — \($0)" } ?? ""
+                lines.append(DeployRunLine(path: file.relativePath, ok: false, message: "Airlift write failed: \(ffiError ?? "exploit error (rc=\(rc))")\(note)"))
                 receiptFiles.append(DeployReceiptFile(path: file.relativePath, existedBefore: existedBefore[file.relativePath] ?? false, size: file.data.count, status: "failed"))
             }
         } else {
@@ -910,7 +1033,8 @@ final class DeployManager: ObservableObject {
                         // own file all look different here.
                         let found = size?.int64Value
                         print("[Deploy] Airlift size check \(file.relativePath): expected \(file.data.count) bytes, found \(found.map { "\($0) bytes" } ?? "no file")")
-                        lines.append(DeployRunLine(path: file.relativePath, ok: false, message: "Size check failed after writing"))
+                        let note = restoreNote(for: file).map { " — \($0)" } ?? ""
+                        lines.append(DeployRunLine(path: file.relativePath, ok: false, message: "Size check failed after writing\(note)"))
                     }
                     receiptFiles.append(DeployReceiptFile(path: file.relativePath, existedBefore: existed, size: file.data.count, status: lines.last?.ok == true ? "ok" : "failed"))
                 } else {
@@ -941,6 +1065,62 @@ final class DeployManager: ObservableObject {
         var result = DeployRunResult(lines: lines, receiptFolderName: folderName)
         result.noteKeys = noteKeys
         return result
+    }
+
+    /// Normalize a container path for the Airlift FFI: strip a
+    /// leading "/private/var/" to "/var/". This mirrors
+    /// aircard's own exploit_find_container
+    /// (rust-core/src/exploit.rs, exploit_find_container),
+    /// which returns every container as /var/mobile/... — and
+    /// every working upstream container write (PosterBoard)
+    /// uses that form. Deploy previously passed the raw
+    /// canonical path from the local scan
+    /// (/private/var/mobile/Containers/...); the write then
+    /// reported rc=0 yet nothing landed (device-proven
+    /// 2026-11-29, fix 6). Only the string handed to the FFI
+    /// is normalized — the local grant, backup, size check and
+    /// restore keep using the canonical containerPath.
+    private static func airliftTargetPath(_ path: String) -> String {
+        if path.hasPrefix("/private/var/") {
+            return "/var/" + path.dropFirst("/private/var/".count)
+        }
+        return path
+    }
+
+    /// Run the FFI's own canary (al_exploit_run) against one
+    /// target directory: it writes a canary file into the
+    /// directory through the AirTraffic symlink and reads it
+    /// back through the reverse symlink, returning JSON with
+    /// ok / exactBytesRecovered. This is the ONLY verification
+    /// the FFI offers — write_dir never reads atc's
+    /// post-FileComplete responses, so its rc=0 proves only
+    /// that messages were sent. The canary leaves the target
+    /// directory clean (the FFI moves the canary file back out
+    /// to Media and deletes it itself).
+    private static func airliftCanaryConfirmed(targetDir: String, pairingPath: String) -> (confirmed: Bool, detail: String) {
+        var outJSON: UnsafeMutablePointer<CChar>? = nil
+        var outError: UnsafeMutablePointer<CChar>? = nil
+        let rc = pairingPath.withCString { pairC in
+            targetDir.withCString { tgtC in
+                al_exploit_run(pairC, tgtC, nil, nil, &outJSON, &outError)
+            }
+        }
+        defer {
+            if let p = outJSON { al_string_free(p) }
+            if let p = outError { al_string_free(p) }
+        }
+        if rc != 0 {
+            let err = outError.flatMap { String(validatingUTF8: $0) } ?? "exploit error (rc=\(rc))"
+            return (false, err)
+        }
+        guard let jsonStr = outJSON.flatMap({ String(validatingUTF8: $0) }),
+              let data = jsonStr.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return (false, "canary returned unreadable JSON")
+        }
+        let ok = obj["ok"] as? Bool ?? false
+        let exact = obj["exactBytesRecovered"] as? Bool ?? false
+        return (ok && exact, "ok=\(ok) exactBytesRecovered=\(exact)")
     }
 
     /// Stage one parent folder's files FLAT (leaf names
