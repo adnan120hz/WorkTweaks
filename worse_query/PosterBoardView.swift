@@ -17,9 +17,11 @@ import UniformTypeIdentifiers
 // Flake (Squair's Flake method — also finds MercuryPoster
 // descriptors and keeps their identifiers), and Via Airlift
 // (the copy step through the Airlift exploit, pairing + VPN
-// transport, iOS 26.0 .. 27.2 beta 2). Normal and Flake run
-// on iOS 26.0 .. 27.3 beta 1; on 27.3 beta 2+ the escape is
-// patched and the page shows the honest blocked state —
+// transport, iOS 17 / 18 / 26 / 27 with iOS 27 capped at
+// 27.2 beta 2 — the container is resolved over the tunnel,
+// no container scan needed, fix round 8). Normal and Flake
+// run on iOS 26.0 .. 27.3 beta 1; on 27.3 beta 2+ the escape
+// is patched and the page shows the honest blocked state —
 // there is no flake fix for 27.3 beta 2 or later. Flake is
 // pre-selected automatically on iOS 27.2, 27.2.1 and 27.3
 // beta 1 (fix round 8); on other versions the picker opens
@@ -65,7 +67,7 @@ struct PosterBoardView: View {
                 }
             }
 
-            if case .ready = manager.state {
+            if methodCardVisible {
                 methodCard
 
                 if method == .airlift, !transportStatus.isReady {
@@ -74,6 +76,31 @@ struct PosterBoardView: View {
                     }
                 }
 
+                if method == .airlift, manager.containerPath == nil {
+                    WTSectionCard(footer: wtLang.tr("Finds the PosterBoard container through the Airlift tunnel — no container scan needed.")) {
+                        Button {
+                            SoundEffects.playTap()
+                            manager.resolveViaAirlift()
+                        } label: {
+                            HStack(spacing: 10) {
+                                Label(wtLang.tr("Resolve via Airlift"), systemImage: "paperplane")
+                                    .font(.subheadline)
+                                Spacer(minLength: 0)
+                                if isResolving {
+                                    ProgressView()
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(manager.isBusy || isResolving || !transportStatus.isReady)
+                    }
+                }
+            }
+
+            if case .ready = manager.state {
                 WTSectionCard(header: wtLang.tr("Import"), footer: wtLang.tr("Each wallpaper in the package is copied into PosterBoard's data store under a fresh identifier, so it can never clash with an existing wallpaper. A respring is required before a new wallpaper appears in the gallery.")) {
                     Button {
                         showImporter = true
@@ -91,7 +118,7 @@ struct PosterBoardView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(manager.isBusy || !methodAvailable || (method == .airlift && !transportStatus.isReady))
+                    .disabled(manager.isBusy || !methodAvailable || (method == .airlift && !transportStatus.isReady) || (manager.storeVersion == nil && method != .airlift))
                 }
 
                 WTSectionCard(header: wtLang.tr("Create"), footer: wtLang.tr("Builds a PosterBoard wallpaper on-device from your photo or video — the same descriptor format as an imported .tendies package, installed and listed exactly like one.")) {
@@ -269,7 +296,7 @@ struct PosterBoardView: View {
             WTSectionCard(header: wtLang.tr("PosterBoard Data")) {
                 VStack(alignment: .leading, spacing: 6) {
                     infoRow(wtLang.tr("Container"), manager.containerPath.map { ($0 as NSString).lastPathComponent } ?? "—")
-                    infoRow(wtLang.tr("Data Store"), wtLang.tr("Version %@", manager.storeVersion ?? "—"))
+                    infoRow(wtLang.tr("Data Store"), manager.storeVersion.map { wtLang.tr("Version %@", $0) } ?? (manager.resolvedViaAirlift ? wtLang.tr("Determined from the package at import") : "—"))
                     infoRow(wtLang.tr("Descriptors"), "\(manager.descriptorCount)")
                     if let containerPath = manager.containerPath {
                         Text(containerPath)
@@ -356,6 +383,23 @@ struct PosterBoardView: View {
 
     // MARK: Method picker
 
+    /// The method picker is shown as soon as the page is not
+    /// blocked — while the scan is still running the user can
+    /// already pick Airlift and resolve over the tunnel
+    /// instead of waiting for the scan. Import / Create /
+    /// Imported stay gated on .ready below.
+    private var methodCardVisible: Bool {
+        if case .blocked = manager.state { return false }
+        return true
+    }
+
+    /// True while the manager is resolving (scan or Airlift
+    /// tunnel lookup).
+    private var isResolving: Bool {
+        if case .resolving = manager.state { return true }
+        return false
+    }
+
     /// Whether the currently selected method is offered on
     /// this device. The Import button stays disabled otherwise.
     private var methodAvailable: Bool {
@@ -391,6 +435,12 @@ struct PosterBoardView: View {
             guard available else { return }
             SoundEffects.playTap()
             method = option
+            // Back to the escape path from a no-scan Airlift
+            // resolution: the store version must be read
+            // locally, so (re)start the scan resolution.
+            if option != .airlift, manager.resolvedViaAirlift, manager.storeVersion == nil {
+                kickResolution()
+            }
         } label: {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
@@ -447,7 +497,7 @@ struct PosterBoardView: View {
     }
 
     private func methodRange(_ option: PosterBoardMethod) -> String {
-        option == .airlift ? "iOS 26.0 – iOS 27.2 beta 2" : "iOS 26.0 – iOS 27.3 beta 1"
+        option == .airlift ? "iOS 17 / 18 / 26 / 27 · iOS 27 up to 27.2 beta 2" : "iOS 26.0 – iOS 27.3 beta 1"
     }
 
     private func methodDescription(_ option: PosterBoardMethod) -> String {

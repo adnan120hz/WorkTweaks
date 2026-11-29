@@ -530,12 +530,12 @@ final class DeployManager: ObservableObject {
     }
 
     /// Application-scope container lookup over the Airlift
-    /// tunnel (al_find_app_container). UNPROVEN in-app: no
-    /// Swift caller uses it yet — it is the same FFI family as
-    /// the proven al_exploit_write_dir, and a failure here is
-    /// an honest nil, never a guessed path. Blocks; call only
-    /// off the main thread. Nil without a pairing file.
-    private static func findContainerViaAirlift(bundleID: String) -> String? {
+    /// tunnel (al_find_app_container). Also used by
+    /// PosterBoardManager's no-scan Airlift resolution (fix
+    /// round 8). A failure here is an honest nil, never a
+    /// guessed path. Blocks; call only off the main thread.
+    /// Nil without a pairing file.
+    static func findContainerViaAirlift(bundleID: String) -> String? {
         guard PairingStore.hasPairingFile else { return nil }
         "10.7.0.1".withCString { _ = al_set_target_host($0) }
         let pairingPath = PairingController.pairingFilePath()

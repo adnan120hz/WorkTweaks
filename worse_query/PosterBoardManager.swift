@@ -139,6 +139,13 @@ final class PosterBoardManager: ObservableObject {
     @Published var resolvePhase = ""
     @Published var containerPath: String?
     @Published var storeVersion: String?
+    /// True when the current container was resolved over the
+    /// Airlift tunnel (fix round 8, no scan) instead of the
+    /// local escape — the store version is then unknown until
+    /// import time, when it is read from the package's
+    /// container layout. Cleared as soon as the version is
+    /// known from a local read.
+    @Published var resolvedViaAirlift = false
     @Published var descriptorCount = 0
     @Published var receipts: [PosterBoardReceipt] = []
     @Published var isBusy = false
@@ -196,10 +203,14 @@ final class PosterBoardManager: ObservableObject {
 
     /// Resolve the PosterBoard container from the shared scan
     /// (plus mond's fallback roots), then read the data-store
-    /// status under one grant.
+    /// status under one grant. A no-scan Airlift resolution
+    /// (resolvedViaAirlift with no store version yet) may be
+    /// re-resolved here — that is how the page learns the
+    /// store version locally when the user switches back to
+    /// Normal / Flake.
     func resolve() {
-        guard !resolveInFlight else { return }
-        if case .ready = state { return }
+        guard !resolveInFlight, !isBusy else { return }
+        if case .ready = state, !(resolvedViaAirlift && storeVersion == nil) { return }
         resolveInFlight = true
         state = .resolving
         resolvePhase = "Resolving the PosterBoard container…"
@@ -217,6 +228,46 @@ final class PosterBoardManager: ObservableObject {
                 }
                 self.containerPath = found
                 self.refreshStatus()
+            }
+        }
+    }
+
+    /// Resolve the PosterBoard container over the Airlift
+    /// tunnel (al_find_app_container) — no container scan, no
+    /// escape, no local store read (fix round 8). The store
+    /// version stays unknown until import time, when it is
+    /// read from the package's container layout (see
+    /// performImportViaAirlift). Honest failure when the
+    /// transport is not ready or the tunnel lookup finds
+    /// nothing; nothing is guessed. The page stays usable
+    /// afterwards either way.
+    func resolveViaAirlift() {
+        guard !resolveInFlight else { return }
+        if case .ready = state, containerPath != nil { return }
+        guard TransportGate.check().isReady else {
+            lastResult = "Import via Airlift needs the pairing file and the VPN tunnel — fix the transport first, then try again."
+            return
+        }
+        resolveInFlight = true
+        state = .resolving
+        resolvePhase = "Resolving the PosterBoard container via Airlift…"
+        print("[PosterBoard] resolving the container via Airlift (no scan)…")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            let found = DeployManager.findContainerViaAirlift(bundleID: Self.posterBoardBundleID)
+            DispatchQueue.main.async {
+                self.resolveInFlight = false
+                guard let found else {
+                    self.state = .idle
+                    self.lastResult = "The Airlift tunnel lookup did not find a PosterBoard container — check the pairing file and the VPN tunnel, then try again. Nothing was written."
+                    print("[PosterBoard] Airlift container lookup found nothing")
+                    return
+                }
+                self.containerPath = found
+                self.resolvedViaAirlift = true
+                self.storeVersion = nil
+                self.state = .ready
+                print("[PosterBoard] container resolved via Airlift (no scan): \(found)")
             }
         }
     }
@@ -324,8 +375,33 @@ final class PosterBoardManager: ObservableObject {
         }
         storeVersion = version
         descriptorCount = Self.descriptorCount(container: containerPath, version: version)
+        // The version is now known from a local read — a
+        // no-scan Airlift resolution is over.
+        resolvedViaAirlift = false
         state = .ready
         print("[PosterBoard] ready — store version \(version), \(descriptorCount) descriptor(s)")
+    }
+
+    /// After a no-scan Airlift import, try once to read the
+    /// store version under a local grant (iOS 26/27) so later
+    /// imports know it — but never block the page when the
+    /// grant is refused (iOS 17/18): the import already
+    /// succeeded and the page stays usable. Leaves the state
+    /// alone, unlike refreshStatus().
+    private func tryRefreshStoreVersion() {
+        guard let containerPath else { return }
+        let handle = consumeExtension(containerPath)
+        guard handle > 0 else {
+            print("[PosterBoard] no local grant after no-scan Airlift import — store version stays unknown")
+            return
+        }
+        defer { releaseExtension(handle) }
+        let storePath = (containerPath as NSString).appendingPathComponent(Self.dataStoreRelativePath)
+        guard let version = Self.highestVersionFolder(in: storePath) else { return }
+        storeVersion = version
+        descriptorCount = Self.descriptorCount(container: containerPath, version: version)
+        resolvedViaAirlift = false
+        print("[PosterBoard] store version read after no-scan import: \(version)")
     }
 
     /// The existing highest-numbered version folder inside the
@@ -336,6 +412,29 @@ final class PosterBoardManager: ObservableObject {
         }
         let numeric = children.filter { !$0.isEmpty && $0.allSatisfy { $0.isNumber } }
         return numeric.max { (Int($0) ?? 0) < (Int($1) ?? 0) }
+    }
+
+    /// The data-store version carried by a .tendies package's
+    /// container layout — the highest numeric folder under
+    /// PRBPosterExtensionDataStore, in the package's
+    /// container/ mirror or a top-level Library/ mirror.
+    /// Nil for loose-descriptor packages: they carry no
+    /// version, so the version must come from local
+    /// resolution instead. Never invented, only read.
+    private static func storeVersion(in staging: URL) -> String? {
+        let fm = FileManager.default
+        let roots = [
+            staging.appendingPathComponent("container/Library/Application Support/PRBPosterExtensionDataStore"),
+            staging.appendingPathComponent("Library/Application Support/PRBPosterExtensionDataStore"),
+        ]
+        for root in roots {
+            guard let children = try? fm.contentsOfDirectory(atPath: root.path) else { continue }
+            let numeric = children.filter { !$0.isEmpty && $0.allSatisfy { $0.isNumber } }
+            if let best = numeric.max(by: { (Int($0) ?? 0) < (Int($1) ?? 0) }) {
+                return best
+            }
+        }
+        return nil
     }
 
     private static func descriptorsPath(container: String, version: String, ext: String) -> String {
@@ -405,33 +504,44 @@ final class PosterBoardManager: ObservableObject {
     // descriptors are staged into a temp dir mirroring their
     // destination relative paths (store version included) and
     // written in one call. The view gates this on the pairing
-    // + VPN transport and on iOS 26.0 .. 27.2 beta 2.
+    // + VPN transport and on iOS 17 / 18 / 26 / 27, iOS 27
+    // capped at 27.2 beta 2 (fix round 8: same range as Deploy
+    // via Airlift).
+    //
+    // NO SCAN (fix round 8): the container comes from
+    // resolveViaAirlift (al_find_app_container over the
+    // tunnel), never from the App Data scan — so this path
+    // works on iOS 17/18, where the escape cannot resolve the
+    // container at all. The store version is then unknown
+    // until import time, when it is read from the package's
+    // container layout (storeVersion(in:)); a loose-descriptor
+    // package carries no version, so that import fails
+    // honestly and tells the user to use a container-layout
+    // package or let the page resolve from the scan first.
     //
     // HONEST LIMITS:
-    //   1. The container and its store version must already be
-    //      known from local resolution — on iOS 17/18 the
-    //      escape cannot resolve the container or read the
-    //      store, so there is nothing to stage into. That is
-    //      why this method's range starts at iOS 26.0 even
-    //      though Deploy via Airlift supports iOS 17/18.
-    //   2. Verification: when the container can still be read
+    //   1. Verification: when the container can still be read
     //      locally (iOS 26/27 — the grant works), copied
     //      descriptors are verified by file count like Normal
     //      and a partial copy is removed again. Without a
     //      grant a successful exploit return (rc == 0) is
     //      reported as "Sent via Airlift", NOT as verified.
-    //   3. Nested folders are staged as-is; only flat
+    //   2. Nested folders are staged as-is; only flat
     //      (top-level) payloads are proven over Airlift so far
-    //      (Deploy's own caveat) — descriptor trees are nested
-    //      by nature, so this path is honest but unproven on
-    //      device until the user tests it.
-    //   4. Discovery is Normal's, not Flake's: MercuryPoster
+    //      (Deploy's own caveat, fixed there in rounds 4–7
+    //      with per-folder writes + /var/ normalization +
+    //      canary gating) — descriptor trees are nested by
+    //      nature, so this path needs the same Deploy-style
+    //      treatment as a follow-up before it can land on
+    //      device. This task only removes the scan
+    //      requirement; it does not touch the write.
+    //   3. Discovery is Normal's, not Flake's: MercuryPoster
     //      descriptors are only found inside a container
     //      layout, as before — Flake's Mercury discovery is
     //      not combined with this write path.
 
     func importViaAirlift(url: URL, completion: @escaping (Bool) -> Void) {
-        guard let containerPath, let version = storeVersion,
+        guard let containerPath,
               case .ready = state, !isBusy else {
             completion(false)
             return
@@ -443,6 +553,10 @@ final class PosterBoardManager: ObservableObject {
         }
         isBusy = true
         lastResult = nil
+        // The store version may be nil here (no-scan
+        // resolution) — it is derived from the package at
+        // import time, never guessed.
+        let version = storeVersion
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
             let outcome = self.performImportViaAirlift(url: url, containerPath: containerPath, version: version)
@@ -453,7 +567,11 @@ final class PosterBoardManager: ObservableObject {
                     self.receipts.append(contentsOf: outcome.newReceipts)
                     self.saveReceipts()
                     AppDataManager.shared.invalidateScanCache()
-                    self.refreshStatus()
+                    if self.resolvedViaAirlift {
+                        self.tryRefreshStoreVersion()
+                    } else {
+                        self.refreshStatus()
+                    }
                 }
                 completion(outcome.written > 0)
             }
@@ -557,7 +675,9 @@ final class PosterBoardManager: ObservableObject {
     /// then one al_exploit_write_dir call (Deploy's pattern).
     /// Verified by file count when the container can be read
     /// locally, otherwise reported as sent, not verified.
-    private func performImportViaAirlift(url: URL, containerPath: String, version: String) -> ImportOutcome {
+    /// `version` may be nil (no-scan resolution) — it is then
+    /// read from the package's container layout, never guessed.
+    private func performImportViaAirlift(url: URL, containerPath: String, version: String?) -> ImportOutcome {
         let fm = FileManager.default
         var outcome = ImportOutcome()
 
@@ -573,6 +693,18 @@ final class PosterBoardManager: ObservableObject {
             return outcome
         }
         defer { try? fm.removeItem(at: staged.staging) }
+
+        // No-scan resolution leaves the store version unknown:
+        // read it from the package's container layout. A loose
+        // package carries no version — fail honestly instead
+        // of writing into a guessed store folder.
+        let effectiveVersion = version ?? Self.storeVersion(in: staged.staging)
+        guard let effectiveVersion else {
+            print("[PosterBoard] Airlift import aborted — no store version in the package and none resolved locally")
+            outcome.message = "The PosterBoard data-store version could not be determined — this package has no container layout carrying it, and the container was resolved via Airlift without a scan. Use a container-layout package, or let the page resolve the container from the App Data scan first (Normal / Flake). Nothing was written."
+            return outcome
+        }
+        let version = effectiveVersion
 
         // Discovery is Normal's, not Flake's (see the method
         // comment on importViaAirlift).

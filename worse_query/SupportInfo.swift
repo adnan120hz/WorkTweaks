@@ -288,33 +288,34 @@ enum SupportInfo {
     // Developer Beta 2+. It will NEVER be supported on these
     // versions.") — there is no flake fix for 27.3 beta 2+.
     //
-    // Via Airlift is capped at iOS 27.2 beta 2 like Deploy via
-    // Airlift, AND it still needs the local escape to resolve
-    // the PosterBoard container and read the store version
-    // first — on iOS 17/18 the container can neither be
-    // resolved nor read, so there is nothing to stage into.
-    // Its range is therefore iOS 26.0 .. iOS 27.2 beta 2, not
-    // Deploy via Airlift's iOS 17/18/26/27 range. When the
-    // escape gate is above its maximum, both PosterBoard gates
-    // are closed and the page shows the honest blocked state.
+    // Via Airlift used to be capped the same way AND still
+    // needed the local escape to resolve the PosterBoard
+    // container and read the store version first — on iOS 17/18
+    // the container could neither be resolved nor read, so
+    // there was nothing to stage into. Since fix round 8 the
+    // container is resolved over the Airlift tunnel and the
+    // store version is read from the package at import time,
+    // so its range is Deploy via Airlift's (iOS 17/18/26/27,
+    // iOS 27 capped at 27.2 beta 2). When the escape gate is
+    // above its maximum, both PosterBoard gates are closed
+    // and the page shows the honest blocked state.
 
     /// Normal + Flake PosterBoard import (worse_query path):
     /// iOS 26.0 .. iOS 27.3 beta 1.
     static var posterBoardEscapeGate: DeployGate { normalDeployGate }
 
-    /// PosterBoard import via Airlift: iOS 26.0 .. 27.2 beta 2.
+    /// PosterBoard import via Airlift: iOS 17 / 18 / 26 / 27,
+    /// iOS 27 capped at 27.2 beta 2 — the same range as Deploy
+    /// via Airlift. It used to start at iOS 26.0 because the
+    /// container and store version were resolved through the
+    /// local escape first; since fix round 8 the container is
+    /// resolved over the Airlift tunnel (al_find_app_container)
+    /// and the store version is read from the package's
+    /// container layout at import time, so iOS 17/18 are in
+    /// range too. On 27.3 beta 2+ the gate is above its
+    /// maximum and the page shows the honest blocked state.
     static var posterBoardAirliftGate: DeployGate {
-        switch normalDeployGate {
-        case .belowMinimum:
-            return .belowMinimum
-        case .unknownBuild:
-            return .unknownBuild
-        case .aboveMaximum:
-            return .aboveMaximum
-        case .available:
-            break
-        }
-        return airliftDeployGate
+        airliftDeployGate
     }
 
     static var posterBoardEscapeAvailable: Bool { posterBoardEscapeGate == .available }
