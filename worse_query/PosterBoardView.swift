@@ -20,7 +20,10 @@ import UniformTypeIdentifiers
 // transport, iOS 26.0 .. 27.2 beta 2). Normal and Flake run
 // on iOS 26.0 .. 27.3 beta 1; on 27.3 beta 2+ the escape is
 // patched and the page shows the honest blocked state —
-// there is no flake fix for 27.3 beta 2 or later.
+// there is no flake fix for 27.3 beta 2 or later. Flake is
+// pre-selected automatically on iOS 27.2, 27.2.1 and 27.3
+// beta 1 (fix round 8); on other versions the picker opens
+// on Normal as before.
 //
 // The page renders as Liquid Glass cards (WTGlassPage /
 // WTSectionCard), like every other page since v3.8.
@@ -30,7 +33,7 @@ struct PosterBoardView: View {
     @StateObject private var manager = PosterBoardManager()
     @ObservedObject private var appData = AppDataManager.shared
 
-    @State private var method: PosterBoardMethod = .normal
+    @State private var method: PosterBoardMethod = SupportInfo.flakeAutoActive ? .flake : .normal
     @State private var transportStatus = TransportGate.check()
     @State private var showImporter = false
     @State private var showRespringChoice = false
@@ -411,6 +414,12 @@ struct PosterBoardView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    if option == .flake, SupportInfo.flakeAutoActive {
+                        Text(wtLang.tr("Selected automatically on this iOS version."))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if !available {
                         Text(gateReason(option, gate))
                             .font(.caption)

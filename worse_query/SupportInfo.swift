@@ -320,6 +320,21 @@ enum SupportInfo {
     static var posterBoardEscapeAvailable: Bool { posterBoardEscapeGate == .available }
     static var posterBoardAirliftAvailable: Bool { posterBoardAirliftGate == .available }
 
+    /// Flake is the pre-selected PosterBoard method on iOS
+    /// 27.2, 27.2.1 and 27.3 beta 1 (fix round 8, user order):
+    /// on those versions the picker opens with Flake already
+    /// active. Decided by marketing version for the 27.2 line
+    /// — systemVersion reports "27.2" for every 27.2 beta, RC
+    /// and final, and "27.2.1" for the bug-fix release — and by
+    /// build number for 27.3: only beta 1 (24C5037i). 27.3
+    /// beta 2+ (24C5049d and later) is patched, so Flake is
+    /// NOT auto-selected there. On every other version the
+    /// picker keeps its Normal default.
+    static var flakeAutoActive: Bool {
+        if deviceVersion == "27.2" || deviceVersion == "27.2.1" { return true }
+        return deviceVersion == "27.3" && deviceBuild == "24C5037i"
+    }
+
     /// Apple build-train order: year digits, train letter,
     /// finals (no letter suffix — RC / final releases) sort
     /// AFTER the betas of the same train letter, then build
