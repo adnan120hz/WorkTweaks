@@ -111,6 +111,10 @@ struct RootView: View {
         .onAppear {
             console.start()
             gestalt.load()
+            // Automatic update detection (fix round 10, Task H):
+            // once per launch, compare the latest GitHub release
+            // with the running version. Silent on failure.
+            UpdateChecker.shared.checkIfNeeded()
             // Arm the tab-switch sound after this appearance pass:
             // any selection "change" before now is TabView's own
             // initial sync, not a tap.

@@ -17,6 +17,11 @@ import SwiftUI
 struct SandboxView: View {
     @ObservedObject var console: Console
     @EnvironmentObject private var lang: WTLangStore
+    @Environment(\.openURL) private var openURL
+    /// Automatic update detection (fix round 10, Task H): the
+    /// shared checker runs once per launch from RootView; this
+    /// view only observes its result for the notice below.
+    @ObservedObject private var updateChecker = UpdateChecker.shared
     @State private var path = "/private/var/mobile/Containers/Shared/AppGroup/"
     @State private var sandboxHandle: Int64?
     @State private var groupText = AppGroupResolver.configuredGroup
@@ -128,6 +133,28 @@ struct SandboxView: View {
                                 }
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                                // Update notice (fix round 10,
+                                // Task H): shown only when a newer
+                                // release exists on GitHub. Tapping
+                                // opens the release page in Safari;
+                                // nothing is downloaded or installed.
+                                if updateChecker.updateAvailable, let latest = updateChecker.latestVersion {
+                                    Button {
+                                        SoundEffects.playTap()
+                                        if let url = updateChecker.latestReleaseURL {
+                                            openURL(url)
+                                        }
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: "arrow.down.circle.fill")
+                                            Text(lang.tr("Update available: v%@ — tap to view the release.", latest))
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.green)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
                         }
                         .padding(.horizontal, 14)
