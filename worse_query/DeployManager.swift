@@ -1080,7 +1080,10 @@ final class DeployManager: ObservableObject {
     /// 2026-11-29, fix 6). Only the string handed to the FFI
     /// is normalized — the local grant, backup, size check and
     /// restore keep using the canonical containerPath.
-    private static func airliftTargetPath(_ path: String) -> String {
+    ///
+    /// Shared with PosterBoardManager (fix round 9) — the
+    /// same normalization applies to every FFI target.
+    static func airliftTargetPath(_ path: String) -> String {
         if path.hasPrefix("/private/var/") {
             return "/var/" + path.dropFirst("/private/var/".count)
         }
@@ -1097,7 +1100,10 @@ final class DeployManager: ObservableObject {
     /// that messages were sent. The canary leaves the target
     /// directory clean (the FFI moves the canary file back out
     /// to Media and deletes it itself).
-    private static func airliftCanaryConfirmed(targetDir: String, pairingPath: String) -> (confirmed: Bool, detail: String) {
+    ///
+    /// Shared with PosterBoardManager (fix round 9) — the
+    /// same gate applies to every Airlift target folder.
+    static func airliftCanaryConfirmed(targetDir: String, pairingPath: String) -> (confirmed: Bool, detail: String) {
         var outJSON: UnsafeMutablePointer<CChar>? = nil
         var outError: UnsafeMutablePointer<CChar>? = nil
         let rc = pairingPath.withCString { pairC in
