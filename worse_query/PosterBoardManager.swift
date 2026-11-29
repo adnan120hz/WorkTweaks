@@ -826,7 +826,7 @@ final class PosterBoardManager: ObservableObject {
         let effectiveVersion = version ?? Self.storeVersion(in: staged.staging)
         guard let effectiveVersion else {
             print("[PosterBoard] Airlift import aborted — no store version in the package and none resolved locally")
-            outcome.message = "The PosterBoard data-store version could not be determined — this package has no container layout carrying it, and the container was resolved via Airlift without a scan. Use a container-layout package, or let the page resolve the container from the App Data scan first (Normal / Flake). Nothing was written."
+            outcome.message = "The PosterBoard data-store version could not be determined — this package has no container layout carrying it, and the container was resolved via Airlift without a scan. Use a container-layout package, or let the page resolve the container from the App Data scan first (Normal / Mercury Poster). Nothing was written."
             return outcome
         }
         let version = effectiveVersion

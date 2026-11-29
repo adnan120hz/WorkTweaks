@@ -122,7 +122,7 @@ struct LicenseView: View {
                         .padding(.leading, 14)
                     creditRow(
                         title: "Flake — Squair",
-                        detail: wtLang.tr("Reference — MercuryPoster wallpaper import (Flake method)."),
+                        detail: wtLang.tr("Reference — MercuryPoster wallpaper import (Mercury Poster method)."),
                         url: "https://github.com/squairdev/Flake"
                     )
                     Divider()

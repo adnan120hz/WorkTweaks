@@ -368,7 +368,7 @@ struct PosterBoardView: View {
         // found". There is no flake fix for 27.3 beta 2+.
         if SupportInfo.posterBoardEscapeGate == .aboveMaximum,
            SupportInfo.posterBoardAirliftGate == .aboveMaximum {
-            manager.state = .blocked(wtLang.tr("PosterBoard import is blocked on this iOS version — worse_query was patched in iOS 27.3 beta 2, and no Flake fix exists for iOS 27.3 beta 2 or later."))
+            manager.state = .blocked(wtLang.tr("PosterBoard import is blocked on this iOS version — worse_query was patched in iOS 27.3 beta 2, and no Mercury Poster fix exists for iOS 27.3 beta 2 or later."))
             return
         }
         if appData.didScan {
@@ -491,7 +491,7 @@ struct PosterBoardView: View {
     private func methodTitle(_ option: PosterBoardMethod) -> String {
         switch option {
         case .normal: return "Normal"
-        case .flake: return "Flake (MercuryPoster)"
+        case .flake: return "Mercury Poster"
         case .airlift: return "Via Airlift"
         }
     }
@@ -505,7 +505,7 @@ struct PosterBoardView: View {
         case .normal:
             return "The current import — descriptors from any extension in the package, with fresh identifiers."
         case .flake:
-            return "Flake's method — also finds MercuryPoster descriptors anywhere in the package and keeps their original identifiers."
+            return "Mercury Poster's method — also finds MercuryPoster descriptors anywhere in the package and keeps their original identifiers."
         case .airlift:
             return "Writes the descriptors through the Airlift exploit over the pairing + VPN tunnel. The transport below must be ready first. Descriptors are written one folder at a time, each file into the folder it belongs to, after Airlift checks the folder."
         }
