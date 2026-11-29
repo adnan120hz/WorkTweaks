@@ -81,23 +81,28 @@ struct WelcomeView: View {
             // icon and the page titles.
             .padding(.top, 40)
 
-            // Four small Tweaky mascots, one in each corner of
-            // the onboarding pages — decoration only, never
+            // Four corner mascots — Tweaky plus his friends, a
+            // different character in each corner, the lineup
+            // rotating with the page (WTCardCornerFriends'
+            // rotation, fix round 1) so every page shows a
+            // different four of the five — never the old
+            // uniform 4x-Tweaky frame. Decoration only, never
             // intercepting taps. The top pair sits in the band
             // the TabView's top padding leaves open; the
             // bottom pair floats just above the floating pill
             // and dots.
+            let kinds = WTCardCornerFriends.kinds(for: page)
             VStack {
                 HStack {
-                    TweakyMascot(size: 30)
+                    MascotFriendView(kind: kinds[0], size: 30)
                     Spacer()
-                    TweakyMascot(size: 30)
+                    MascotFriendView(kind: kinds[1], size: 30)
                 }
                 Spacer()
                 HStack {
-                    TweakyMascot(size: 30)
+                    MascotFriendView(kind: kinds[2], size: 30)
                     Spacer()
-                    TweakyMascot(size: 30)
+                    MascotFriendView(kind: kinds[3], size: 30)
                 }
             }
             .padding(.horizontal, 14)
@@ -141,6 +146,7 @@ struct WelcomeView: View {
 
             if page < 3 {
                 Button {
+                    SoundEffects.playTap()
                     page += 1
                 } label: {
                     HStack(spacing: 8) {
@@ -156,6 +162,7 @@ struct WelcomeView: View {
                 .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
             } else {
                 Button {
+                    SoundEffects.playTap()
                     onStart()
                 } label: {
                     HStack(spacing: 8) {
