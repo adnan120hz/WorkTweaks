@@ -507,7 +507,7 @@ struct PosterBoardView: View {
         case .flake:
             return "Flake's method — also finds MercuryPoster descriptors anywhere in the package and keeps their original identifiers."
         case .airlift:
-            return "Writes the descriptors through the Airlift exploit over the pairing + VPN tunnel. The transport below must be ready first. Descriptor folders are staged with their subfolders as-is."
+            return "Writes the descriptors through the Airlift exploit over the pairing + VPN tunnel. The transport below must be ready first. Descriptors are written one folder at a time, each file into the folder it belongs to, after Airlift checks the folder."
         }
     }
 

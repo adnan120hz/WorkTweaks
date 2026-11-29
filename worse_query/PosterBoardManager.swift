@@ -494,47 +494,70 @@ final class PosterBoardManager: ObservableObject {
     //
     // Same package flow as Normal (extract → find → receipt),
     // but the copy step goes through the Airlift exploit
-    // instead of the local sandbox-extension grant:
+    // instead of the local sandbox-extension grant — the
+    // Deploy via Airlift treatment (fix rounds 5–7), adapted
+    // to descriptors:
     //
-    //   al_exploit_write_dir(pairing, stageDir, containerPath)
-    //
-    // — the PROVEN FFI call behind Deploy via Airlift (and the
-    // passcode / wallet flashes), with the target host pointed
-    // at the Local Dev VPN gateway (10.7.0.1) first. The
-    // descriptors are staged into a temp dir mirroring their
-    // destination relative paths (store version included) and
-    // written in one call. The view gates this on the pairing
-    // + VPN transport and on iOS 17 / 18 / 26 / 27, iOS 27
-    // capped at 27.2 beta 2 (fix round 8: same range as Deploy
-    // via Airlift).
+    //   1. Descriptors always land under a FRESH UUID, so
+    //      nothing already in the store is ever overwritten:
+    //      there is nothing to back up and nothing to clear.
+    //      The receipt (imports.json) is the record, and
+    //      delete (local grant) is the removal path.
+    //   2. The destination folders are created locally under
+    //      the held grant first (the Normal import does
+    //      exactly this) — write_dir moves files into a
+    //      folder, it never creates one, and the FFI has no
+    //      mkdir primitive. On iOS 17/18 the grant is
+    //      refused, so the import fails honestly here instead
+    //      of attempting a write that cannot land.
+    //   3. Each target folder is canary-gated
+    //      (al_exploit_run, Deploy's shared helper) BEFORE
+    //      any write; a folder the canary does not confirm
+    //      is never written.
+    //   4. Descriptor files are grouped by parent
+    //      directory, each group staged FLAT (leaf names
+    //      only) and written with one al_exploit_write_dir
+    //      call whose target is that group's parent dir
+    //      (FFI target normalized /private/var/ → /var/,
+    //      Deploy's shared helper). Hidden files (leaf
+    //      starts with '.') are set aside and reported —
+    //      neither FFI path can carry them.
+    //   5. Every written file is size-checked against its
+    //      expected size; a descriptor with any failed file
+    //      is removed whole, so a partial wallpaper never
+    //      stays in the store.
     //
     // NO SCAN (fix round 8): the container comes from
     // resolveViaAirlift (al_find_app_container over the
-    // tunnel), never from the App Data scan — so this path
-    // works on iOS 17/18, where the escape cannot resolve the
-    // container at all. The store version is then unknown
-    // until import time, when it is read from the package's
-    // container layout (storeVersion(in:)); a loose-descriptor
-    // package carries no version, so that import fails
-    // honestly and tells the user to use a container-layout
-    // package or let the page resolve from the scan first.
+    // tunnel), never from the App Data scan — so resolution
+    // no longer needs the escape, which cannot resolve the
+    // container on iOS 17/18 at all. The store version is
+    // then unknown until import time, when it is read from
+    // the package's container layout (storeVersion(in:)); a
+    // loose-descriptor package carries no version, so that
+    // import fails honestly and tells the user to use a
+    // container-layout package or let the page resolve from
+    // the scan first. (On iOS 17/18 the write itself still
+    // cannot run — see limit 1 below — but the page reaches
+    // the honest failure instead of being blocked at the
+    // scan.)
     //
     // HONEST LIMITS:
-    //   1. Verification: when the container can still be read
-    //      locally (iOS 26/27 — the grant works), copied
-    //      descriptors are verified by file count like Normal
-    //      and a partial copy is removed again. Without a
-    //      grant a successful exploit return (rc == 0) is
-    //      reported as "Sent via Airlift", NOT as verified.
-    //   2. Nested folders are staged as-is; only flat
-    //      (top-level) payloads are proven over Airlift so far
-    //      (Deploy's own caveat, fixed there in rounds 4–7
-    //      with per-folder writes + /var/ normalization +
-    //      canary gating) — descriptor trees are nested by
-    //      nature, so this path needs the same Deploy-style
-    //      treatment as a follow-up before it can land on
-    //      device. This task only removes the scan
-    //      requirement; it does not touch the write.
+    //   1. On iOS 17/18 the import cannot land: the
+    //      fresh-UUID folders cannot be created without a
+    //      local grant, and the FFI has no mkdir primitive.
+    //      (Deploy's files land there only because their
+    //      parent folders already exist in the target app.)
+    //      The one FFI primitive that could create a fresh
+    //      folder is al_exploit_inject_folder (a directory-
+    //      asset move onto a non-existent destination) —
+    //      Deploy removed it in round 5 because its rc=0
+    //      proves nothing and it silently fails on existing
+    //      folders; it was never proven for fresh folders,
+    //      so it is NOT used here.
+    //   2. The exact atc-side refusal reason is not
+    //      observable from the app — the FFI never reads
+    //      atc's post-FileComplete responses.
     //   3. Discovery is Normal's, not Flake's: MercuryPoster
     //      descriptors are only found inside a container
     //      layout, as before — Flake's Mercury discovery is
@@ -670,13 +693,115 @@ final class PosterBoardManager: ObservableObject {
         )
     }
 
-    /// The Airlift write: stage the found descriptors into a
-    /// temp dir mirroring their destination relative paths,
-    /// then one al_exploit_write_dir call (Deploy's pattern).
-    /// Verified by file count when the container can be read
-    /// locally, otherwise reported as sent, not verified.
-    /// `version` may be nil (no-scan resolution) — it is then
-    /// read from the package's container layout, never guessed.
+    /// One file of a descriptor, planned for the Airlift
+    /// write: where it comes from on disk, which folder it
+    /// belongs to inside the target container, and how big
+    /// it must be after the write (the size check).
+    private struct PlannedFile {
+        let source: URL
+        let leaf: String
+        /// Container-relative destination parent dir.
+        let parent: String
+        /// Parent dir inside the descriptor ("" at the top)
+        /// — used to create the folders locally first.
+        let parentWithinDescriptor: String
+        /// Container-relative destination path.
+        let relativePath: String
+        let size: Int64
+        let hidden: Bool
+        let destName: String
+        let ext: String
+    }
+
+    /// One descriptor, planned for the Airlift write.
+    private struct PlannedDescriptor {
+        let ext: String
+        let destName: String
+        let files: [PlannedFile]
+    }
+
+    /// Every regular file inside one descriptor folder, with
+    /// its parent inside the descriptor ("" at the top), its
+    /// leaf name, its size, and whether it is hidden (leaf
+    /// starts with '.'). Hidden files are listed so they can
+    /// be reported — neither FFI path can carry them
+    /// (write_dir skips them in Rust). Sizes are read here,
+    /// AFTER identifier randomization, because
+    /// re-serializing a plist can change its byte count.
+    private static func descriptorFiles(in folder: URL, ext: String, destName: String, version: String) -> [PlannedFile] {
+        let fm = FileManager.default
+        var out: [PlannedFile] = []
+        guard let enumerator = fm.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: []) else {
+            return out
+        }
+        let folderPath = folder.path
+        let storeParent = "\(dataStoreRelativePath)/\(version)/Extensions/\(ext)/descriptors/\(destName)"
+        for case let file as URL in enumerator {
+            guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            guard file.path.hasPrefix(folderPath + "/") else { continue }
+            let rel = String(file.path.dropFirst(folderPath.count + 1))
+            guard !rel.split(separator: "/").map(String.init).contains("__MACOSX") else { continue }
+            let leaf = file.lastPathComponent
+            let parentWithin = (rel as NSString).deletingLastPathComponent
+            let parent = parentWithin.isEmpty ? storeParent : storeParent + "/\(parentWithin)"
+            let size = Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            out.append(PlannedFile(
+                source: file,
+                leaf: leaf,
+                parent: parent,
+                parentWithinDescriptor: parentWithin,
+                relativePath: parent + "/\(leaf)",
+                size: size,
+                hidden: leaf.hasPrefix("."),
+                destName: destName,
+                ext: ext
+            ))
+        }
+        return out
+    }
+
+    /// Stage one parent folder's files FLAT (leaf names
+    /// only) into a fresh temp dir, ready for a single
+    /// al_exploit_write_dir call whose target is that
+    /// folder. Flat is a hard requirement: write_dir only
+    /// collects files sitting directly at the top level of
+    /// its source dir. The files are read from disk (unlike
+    /// Deploy's in-memory payloads), so a symlink resolves
+    /// to its target bytes. Nil when staging fails.
+    private static func stageFlatFilesForAirlift(_ files: [PlannedFile]) -> URL? {
+        let stageDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("posterboard-airlift-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: stageDir, withIntermediateDirectories: true)
+            for file in files {
+                let data = try Data(contentsOf: file.source)
+                try data.write(to: stageDir.appendingPathComponent(file.leaf))
+            }
+            return stageDir
+        } catch {
+            print("[PosterBoard] Airlift staging failed: \(error)")
+            try? FileManager.default.removeItem(at: stageDir)
+            return nil
+        }
+    }
+
+    /// The Airlift write, Deploy-style (fix round 9): the
+    /// descriptors are grouped by parent directory, each
+    /// group staged FLAT (leaf names only) and written with
+    /// one al_exploit_write_dir call whose target is that
+    /// group's parent dir — after the folders are created
+    /// locally under the held grant and each folder is
+    /// canary-gated. Every written file is size-checked
+    /// afterwards; a descriptor with any failed file is
+    /// removed whole. `version` may be nil (no-scan
+    /// resolution) — it is then read from the package's
+    /// container layout, never guessed.
+    ///
+    /// No backup, no clear: descriptors always land under a
+    /// FRESH UUID, so nothing already in the store is ever
+    /// overwritten — there is nothing to back up and nothing
+    /// to clear. The receipt (imports.json) is the record,
+    /// and delete (local grant) is the removal path.
     private func performImportViaAirlift(url: URL, containerPath: String, version: String?) -> ImportOutcome {
         let fm = FileManager.default
         var outcome = ImportOutcome()
@@ -717,90 +842,217 @@ final class PosterBoardManager: ObservableObject {
         }
         print("[PosterBoard] Airlift \(staged.packageName): \(total) descriptor(s) found")
 
-        // Stage every descriptor under its destination relative
-        // path (fresh UUID folder names, identifiers randomized
-        // like Normal), then one exploit write.
-        let airliftStage = fm.temporaryDirectory.appendingPathComponent("posterboard-airlift-\(UUID().uuidString)", isDirectory: true)
-        defer { try? fm.removeItem(at: airliftStage) }
-        var planned: [(ext: String, destName: String, fileCount: Int)] = []
-        do {
-            try fm.createDirectory(at: airliftStage, withIntermediateDirectories: true)
-            for (ext, folders) in found {
-                for folder in folders {
-                    Self.randomizeIdentifier(in: folder)
-                    let destName = UUID().uuidString
-                    let relPath = "\(Self.dataStoreRelativePath)/\(version)/Extensions/\(ext)/descriptors/\(destName)"
-                    let stagedDest = airliftStage.appendingPathComponent(relPath)
-                    try fm.createDirectory(at: stagedDest.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try fm.copyItem(atPath: folder.path, toPath: stagedDest.path)
-                    planned.append((ext: ext, destName: destName, fileCount: Self.recursiveFileCount(folder)))
-                }
+        // Plan every descriptor: fresh UUID, identifiers
+        // randomized like Normal (sizes are read AFTER
+        // randomization — re-serializing a plist can change
+        // its byte count), every regular file listed with
+        // its parent inside the descriptor and its size.
+        var planned: [PlannedDescriptor] = []
+        var hiddenTotal = 0
+        for (ext, folders) in found {
+            for folder in folders {
+                Self.randomizeIdentifier(in: folder)
+                let destName = UUID().uuidString
+                let files = Self.descriptorFiles(in: folder, ext: ext, destName: destName, version: version)
+                hiddenTotal += files.filter { $0.hidden }.count
+                planned.append(PlannedDescriptor(ext: ext, destName: destName, files: files))
             }
-        } catch {
-            print("[PosterBoard] Airlift staging failed for \(staged.packageName): \(error)")
-            outcome.message = "Staging \(staged.packageName) for the Airlift write failed: \(error.localizedDescription) — nothing was written."
-            return outcome
         }
+        // A descriptor with no writable files (only hidden
+        // ones, or an empty folder) can never land — count
+        // it failed, without creating folders for it.
+        let writableDescriptors = planned.filter { $0.files.contains { !$0.hidden } }
 
-        // The grant is held across the write so the post-write
-        // file-count check can use it (Deploy's pattern). When
-        // it is refused the write is still attempted — the
-        // exploit does not need the grant — but nothing can be
-        // verified afterwards.
+        // 1. Hold the grant across the whole import (folder
+        // creation / canary / write / verification all need
+        // it — Deploy's pattern). When the grant is refused
+        // (iOS 17/18) the destination folders cannot be
+        // created at all — write_dir moves files into a
+        // folder, it never creates one, and the FFI has no
+        // mkdir primitive — so the import fails honestly
+        // here instead of attempting a write that cannot
+        // land and reporting it "Sent".
         let handle = consumeExtension(containerPath)
         let hadGrant = handle > 0
         print("[PosterBoard] Airlift grant for \(containerPath) -> \(handle)")
-        defer { if hadGrant { releaseExtension(handle) } }
+        guard hadGrant else {
+            print("[PosterBoard] Airlift import aborted — no local grant, the destination folders cannot be created (iOS 17/18)")
+            outcome.message = "Import via Airlift cannot prepare the destination folders on this iOS version — the PosterBoard container needs a local grant to create the new wallpaper folders, and the Airlift exploit has no way to create folders. Nothing was written."
+            return outcome
+        }
+        defer { releaseExtension(handle) }
 
-        "10.7.0.1".withCString { _ = al_set_target_host($0) }
-        let pairingPath = PairingController.pairingFilePath()
-        var outError: UnsafeMutablePointer<CChar>? = nil
-        let rc = pairingPath.withCString { pairC in
-            airliftStage.path.withCString { srcC in
-                containerPath.withCString { tgtC in
-                    al_exploit_write_dir(pairC, srcC, tgtC, nil, nil, &outError)
-                }
-            }
-        }
-        var ffiError: String? = nil
-        if let p = outError {
-            ffiError = String(validatingUTF8: p)
-            al_string_free(p)
-        }
-        print("[PosterBoard] Airlift write_dir rc=\(rc) for \(containerPath)\(ffiError.map { " — \($0)" } ?? "")")
-        guard rc == 0 else {
-            outcome.message = "Airlift write failed: \(ffiError ?? "exploit error (rc=\(rc))") — nothing was imported."
+        guard !writableDescriptors.isEmpty else {
+            print("[PosterBoard] Airlift import aborted — no writable files in \(staged.packageName) (only hidden files)")
+            outcome.message = "Import via Airlift failed — \(staged.packageName) holds only hidden files, which the Airlift exploit cannot carry (it skips files whose name starts with '.'). Nothing was written."
             return outcome
         }
 
-        for item in planned {
-            let dest = Self.descriptorsPath(container: containerPath, version: version, ext: item.ext) + "/\(item.destName)"
-            if hadGrant {
-                let destCount = Self.recursiveFileCount(URL(fileURLWithPath: dest))
-                guard destCount == item.fileCount else {
-                    try? fm.removeItem(atPath: dest)
-                    outcome.failed += 1
-                    print("[PosterBoard] Airlift verify failed for \(item.destName) (\(destCount) of \(item.fileCount) files) — partial copy removed")
-                    continue
+        // 2. Create every destination parent folder locally
+        // under the grant (the Normal import does exactly
+        // this). Only empty folders for fresh UUIDs are
+        // created; nothing already in the store is touched.
+        // A descriptor whose tree cannot be created fails
+        // honestly and is never written.
+        var createFailed: Set<String> = []
+        for desc in writableDescriptors {
+            let root = Self.descriptorsPath(container: containerPath, version: version, ext: desc.ext) + "/\(desc.destName)"
+            var parents = Set<String>([root])
+            for file in desc.files where !file.hidden {
+                if file.parentWithinDescriptor.isEmpty {
+                    parents.insert(root)
+                } else {
+                    parents.insert((root as NSString).appendingPathComponent(file.parentWithinDescriptor))
                 }
-                outcome.written += 1
-                outcome.newReceipts.append(Self.receipt(ext: item.ext, destName: item.destName, version: version, sourcePackage: staged.packageName))
-                print("[PosterBoard] Airlift imported \(item.destName) (\(item.ext), \(item.fileCount) file(s))")
-            } else {
-                outcome.written += 1
-                outcome.newReceipts.append(Self.receipt(ext: item.ext, destName: item.destName, version: version, sourcePackage: staged.packageName))
-                print("[PosterBoard] Airlift sent \(item.destName) (\(item.ext)) — unverified, the exploit reported success")
+            }
+            for parent in parents {
+                do {
+                    try fm.createDirectory(atPath: parent, withIntermediateDirectories: true)
+                } catch {
+                    print("[PosterBoard] Airlift could not create \(parent): \(error) — descriptor \(desc.destName) will not be written")
+                    createFailed.insert(desc.destName)
+                    break
+                }
+            }
+        }
+        let creatableDescriptors = writableDescriptors.filter { !createFailed.contains($0.destName) }
+
+        // 3. Canary-gate each target folder BEFORE any write
+        // (Deploy fix 7, shared helper). write_dir's rc=0
+        // proves only that FileComplete messages were sent —
+        // the FFI never reads atc's post-FileComplete
+        // responses — so a folder is only written after the
+        // FFI's own canary (al_exploit_run) confirms a write
+        // lands there. A folder the canary does not confirm
+        // is never written; its descriptor fails as a whole.
+        "10.7.0.1".withCString { _ = al_set_target_host($0) }
+        let pairingPath = PairingController.pairingFilePath()
+        var groups: [String: [PlannedFile]] = [:]
+        for desc in creatableDescriptors {
+            for file in desc.files where !file.hidden {
+                groups[file.parent, default: []].append(file)
+            }
+        }
+        var canaryFailedParents: Set<String> = []
+        var canaryDetail: [String: String] = [:]
+        for parent in groups.keys.sorted() {
+            let targetDir = (containerPath as NSString).appendingPathComponent(parent)
+            let ffiTargetDir = DeployManager.airliftTargetPath(targetDir)
+            let canary = DeployManager.airliftCanaryConfirmed(targetDir: ffiTargetDir, pairingPath: pairingPath)
+            print("[PosterBoard] Airlift canary for \(parent) -> \(ffiTargetDir): \(canary.confirmed ? "confirmed" : "NOT confirmed") (\(canary.detail))")
+            if canary.confirmed { continue }
+            canaryFailedParents.insert(parent)
+            canaryDetail[parent] = canary.detail
+        }
+
+        // 4. Write one parent folder at a time (Deploy fix
+        // 5): each group stages its files FLAT (leaf names
+        // only) and goes through al_exploit_write_dir with
+        // the target set to that group's parent dir (FFI
+        // target normalized /private/var/ → /var/, Deploy
+        // fix 7). A folder the canary did not confirm is
+        // never written.
+        var writeFailedParents: Set<String> = []
+        var writeError: [String: String] = [:]
+        for parent in groups.keys.sorted() {
+            guard !canaryFailedParents.contains(parent) else { continue }
+            let groupFiles = groups[parent] ?? []
+            guard let flatStageDir = Self.stageFlatFilesForAirlift(groupFiles) else {
+                writeFailedParents.insert(parent)
+                writeError[parent] = "The files could not be staged for the Airlift write"
+                print("[PosterBoard] Airlift staging failed for folder \(parent)")
+                continue
+            }
+            defer { try? fm.removeItem(at: flatStageDir) }
+            let targetDir = (containerPath as NSString).appendingPathComponent(parent)
+            let ffiTargetDir = DeployManager.airliftTargetPath(targetDir)
+            var callError: UnsafeMutablePointer<CChar>? = nil
+            let callRc = pairingPath.withCString { pairC in
+                flatStageDir.path.withCString { srcC in
+                    ffiTargetDir.withCString { tgtC in
+                        al_exploit_write_dir(pairC, srcC, tgtC, nil, nil, &callError)
+                    }
+                }
+            }
+            if let p = callError {
+                if writeError[parent] == nil { writeError[parent] = String(validatingUTF8: p) ?? "exploit error" }
+                al_string_free(p)
+            }
+            print("[PosterBoard] Airlift write_dir rc=\(callRc) for \(parent) (\(groupFiles.count) file(s)) -> \(ffiTargetDir)")
+            if callRc != 0 {
+                writeFailedParents.insert(parent)
+                if writeError[parent] == nil { writeError[parent] = "exploit error (rc=\(callRc))" }
             }
         }
 
+        // 5. Verify every written file by size (Deploy fix
+        // 5): expected vs actual bytes in the Log. A
+        // descriptor with ANY failed file is removed whole
+        // — a partial wallpaper must never stay in the
+        // store. (No auto-restore: nothing pre-existed at
+        // a fresh UUID, so there is no original to restore.)
+        var failedDescriptors: Set<String> = []
+        for desc in creatableDescriptors {
+            var ok = true
+            for file in desc.files where !file.hidden {
+                if canaryFailedParents.contains(file.parent) {
+                    print("[PosterBoard] Airlift \(desc.destName)/\(file.leaf) not written — canary failed for \(file.parent): \(canaryDetail[file.parent] ?? "write not confirmed")")
+                    ok = false
+                    continue
+                }
+                if writeFailedParents.contains(file.parent) {
+                    print("[PosterBoard] Airlift \(desc.destName)/\(file.leaf) not written — write failed for \(file.parent): \(writeError[file.parent] ?? "exploit error")")
+                    ok = false
+                    continue
+                }
+                let destPath = (containerPath as NSString).appendingPathComponent(file.relativePath)
+                let size = (try? fm.attributesOfItem(atPath: destPath))?[.size] as? NSNumber
+                if size?.int64Value == file.size {
+                    continue
+                }
+                let foundSize = size?.int64Value
+                print("[PosterBoard] Airlift size check \(file.relativePath): expected \(file.size) bytes, found \(foundSize.map { "\($0) bytes" } ?? "no file")")
+                ok = false
+            }
+            guard ok else {
+                failedDescriptors.insert(desc.destName)
+                let root = Self.descriptorsPath(container: containerPath, version: version, ext: desc.ext) + "/\(desc.destName)"
+                try? fm.removeItem(atPath: root)
+                print("[PosterBoard] Airlift removed partial descriptor \(desc.destName)")
+                continue
+            }
+        }
+
+        // Receipts only for fully verified descriptors.
+        for desc in planned {
+            if createFailed.contains(desc.destName) {
+                outcome.failed += 1
+                print("[PosterBoard] Airlift \(desc.destName) failed — destination folders could not be created")
+                continue
+            }
+            if !desc.files.contains(where: { !$0.hidden }) {
+                outcome.failed += 1
+                print("[PosterBoard] Airlift \(desc.destName) failed — only hidden files, which Airlift cannot carry")
+                continue
+            }
+            if failedDescriptors.contains(desc.destName) {
+                outcome.failed += 1
+                continue
+            }
+            outcome.written += 1
+            outcome.newReceipts.append(Self.receipt(ext: desc.ext, destName: desc.destName, version: version, sourcePackage: staged.packageName))
+            let writableCount = desc.files.filter { !$0.hidden }.count
+            print("[PosterBoard] Airlift imported \(desc.destName) (\(desc.ext), \(writableCount) file(s))")
+        }
+
         if outcome.written > 0, outcome.failed == 0 {
-            outcome.message = hadGrant
-                ? "Imported \(outcome.written) wallpaper(s) from \(staged.packageName) via Airlift."
-                : "Sent \(outcome.written) wallpaper(s) from \(staged.packageName) via Airlift — the exploit reported success, but they could not be verified on-device."
+            outcome.message = hiddenTotal > 0
+                ? "Imported \(outcome.written) wallpaper(s) from \(staged.packageName) via Airlift — \(hiddenTotal) hidden file(s) could not be written via Airlift (details in the Log)."
+                : "Imported \(outcome.written) wallpaper(s) from \(staged.packageName) via Airlift."
         } else if outcome.written > 0 {
-            outcome.message = "Imported \(outcome.written) wallpaper(s) from \(staged.packageName) via Airlift — \(outcome.failed) could not be verified (details in the Log)."
+            outcome.message = "Imported \(outcome.written) wallpaper(s) from \(staged.packageName) via Airlift — \(outcome.failed) could not be written (details in the Log)."
         } else {
-            outcome.message = "Import via Airlift failed — none of the \(total) descriptor(s) in \(staged.packageName) could be verified. Nothing was imported."
+            outcome.message = "Import via Airlift failed — none of the \(total) descriptor(s) in \(staged.packageName) could be written. Nothing was imported."
         }
         return outcome
     }
