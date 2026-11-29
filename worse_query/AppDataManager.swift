@@ -55,6 +55,16 @@ struct AppDataEntry: Identifiable {
 final class AppDataManager: ObservableObject {
     static let rootPath = "/var/mobile/Containers/Data/Application"
 
+    /// How the container list is built (fix round 10, Task G).
+    /// Normal = the fork's pathleak scan (iOS 26.0–27.3 beta 1,
+    /// needs the escape). Airlift = one container per bundle ID
+    /// over the pairing + VPN tunnel (iOS 17/18/26/27, 27 capped
+    /// at 27.2 beta 2) — the FFI has no list-all-containers
+    /// primitive, so Airlift can only resolve, never enumerate.
+    enum ScanMethod: String, CaseIterable {
+        case normal, airlift
+    }
+
     /// The one session-wide instance. The scan takes about a
     /// minute, so its result is cached for the whole app
     /// session: this shared manager outlives any single App
@@ -70,6 +80,26 @@ final class AppDataManager: ObservableObject {
     @Published var didScan = false
     @Published var scanPhase = ""
     @Published var scanSummary: String?
+
+    /// The scan method the App Data page is showing. Defaults
+    /// to Normal where the escape works, otherwise Airlift
+    /// where the tunnel works (iOS 17/18); on 27.3 beta 2+
+    /// neither works and both methods show their honest
+    /// "not available" reason.
+    @Published var scanMethod: ScanMethod = SupportInfo.normalDeployAvailable ? .normal : .airlift
+    /// A Via-Airlift resolve in flight.
+    @Published var isResolvingAirlift = false
+    /// The last Via-Airlift resolve result (success clears it;
+    /// failures explain themselves). Shown under the Resolve
+    /// button, never as a popup. The message is a WTLang key —
+    /// `airliftResolveMessageArg` holds its %@ argument, if any,
+    /// so the view can translate it (the manager has no lang
+    /// store of its own).
+    @Published var airliftResolveMessage: String?
+    @Published var airliftResolveMessageArg: String?
+    /// Bundle IDs resolved over Airlift this session — their
+    /// containers survive a Normal rescan (see rescan()).
+    @Published var airliftResolvedIDs: [String] = []
 
     // MARK: Scan
 
@@ -139,11 +169,95 @@ final class AppDataManager: ObservableObject {
 
             let totalElapsed = Date().timeIntervalSince(started)
             DispatchQueue.main.async {
-                self.containers = result
+                // Airlift-resolved containers survive a Normal
+                // rescan: the pathleak scan cannot identify them
+                // on 17/18 (no identifier xattr without a grant),
+                // so they would vanish from the list otherwise.
+                // Same path wins over the Airlift entry.
+                var merged = result
+                for existing in self.containers where self.airliftResolvedIDs.contains(existing.bundleID) {
+                    if !merged.contains(where: { $0.path == existing.path }) {
+                        merged.append(existing)
+                    }
+                }
+                merged.sort {
+                    $0.bundleID.localizedCaseInsensitiveCompare($1.bundleID) == .orderedAscending
+                }
+                self.containers = merged
                 self.isScanning = false
                 self.didScan = true
-                self.scanSummary = String(format: "%d container(s) found in %.1fs.", result.count, totalElapsed)
-                print(String(format: "[AppData] scan finished: %d container(s) in %.1fs", result.count, totalElapsed))
+                self.scanSummary = String(format: "%d container(s) found in %.1fs.", merged.count, totalElapsed)
+                print(String(format: "[AppData] scan finished: %d container(s) in %.1fs", merged.count, totalElapsed))
+            }
+        }
+    }
+
+    // MARK: - Scan via Airlift
+
+    /// Resolve one container over the Airlift tunnel by bundle
+    /// ID and merge it into the list (fix round 10, Task G).
+    /// The FFI has no list-all-containers primitive, so the
+    /// Airlift scan is one resolve per bundle ID — from the
+    /// text field or from Deploy History. Works wherever
+    /// airliftDeployGate is available (17/18/26/27, 27 capped
+    /// at 27.2 beta 2) and needs the pairing file + VPN tunnel.
+    /// Browsing a resolved container still needs the local
+    /// grant, so on 17/18 it lists but cannot be opened — the
+    /// browser shows that failure honestly instead of guessing.
+    func resolveContainerViaAirlift(bundleID: String) {
+        let id = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { return }
+        guard !isResolvingAirlift else { return }
+        guard SupportInfo.airliftDeployAvailable else {
+            airliftResolveMessage = "Airlift is not available on this iOS version."
+            print("[AppData] Airlift resolve refused — gate closed on \(SupportInfo.deviceSummary)")
+            return
+        }
+        guard TransportGate.check().isReady else {
+            airliftResolveMessage = "Pairing file and VPN tunnel are required to resolve containers over Airlift."
+            print("[AppData] Airlift resolve refused — transport not ready")
+            return
+        }
+        if containers.contains(where: { $0.bundleID == id }) {
+            airliftResolveMessage = "%@ is already in the list."
+            airliftResolveMessageArg = id
+            print("[AppData] Airlift resolve skipped — \(id) already listed")
+            return
+        }
+        isResolvingAirlift = true
+        airliftResolveMessage = nil
+        airliftResolveMessageArg = nil
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let path = DeployManager.findContainerViaAirlift(bundleID: id)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isResolvingAirlift = false
+                guard let path else {
+                    self.airliftResolveMessage = "No container found for %@ over Airlift."
+                    self.airliftResolveMessageArg = id
+                    print("[AppData] Airlift resolve found nothing for \(id)")
+                    return
+                }
+                if self.containers.contains(where: { $0.path == path }) {
+                    self.airliftResolveMessage = "%@ is already in the list."
+                    self.airliftResolveMessageArg = id
+                    return
+                }
+                let directoryName = (path as NSString).lastPathComponent
+                let count = Self.topLevelCount(atPath: path)
+                self.containers.append(AppContainer(
+                    path: path,
+                    bundleID: id,
+                    directoryName: directoryName,
+                    itemCount: count
+                ))
+                self.containers.sort {
+                    $0.bundleID.localizedCaseInsensitiveCompare($1.bundleID) == .orderedAscending
+                }
+                self.airliftResolvedIDs.append(id)
+                self.airliftResolveMessage = nil
+                self.airliftResolveMessageArg = nil
+                print("[AppData] Airlift resolved \(id) -> \(path)")
             }
         }
     }

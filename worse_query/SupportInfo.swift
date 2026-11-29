@@ -108,8 +108,22 @@ enum SupportInfo {
     }
 
     /// The allowlist entry matching this device, if any.
+    /// iOS 17 builds match the Airlift table too (fix round 10,
+    /// Task G): the App Data scan via Airlift needs the app to
+    /// launch on iOS 17 as partially supported, instead of
+    /// showing the unsupported screen. Every 17 row is partial,
+    /// so the app opens in its App Data + Airlift-only mode.
     static var matchedRelease: SupportedRelease? {
         supportedReleases.first { $0.build == deviceBuild }
+            ?? airliftIOS17Releases.first { $0.build == deviceBuild }
+    }
+
+    /// Every build the app launches on — the main table plus
+    /// the iOS 17 rows. License & Credits lists this table, so
+    /// what the app says and what it enforces can never drift
+    /// apart.
+    static var displayedReleases: [SupportedRelease] {
+        airliftIOS17Releases + supportedReleases
     }
 
     /// True only when the device's build is on the allowlist.
@@ -132,9 +146,11 @@ enum SupportInfo {
     // MARK: - Deploy method availability (v8.0)
     //
     // Deploy package has exactly two methods, each gated to its
-    // own iOS range. The main launch gate above (isSupported,
-    // 18+) is NOT touched: these rows and gates only decide
-    // which Deploy method a device is offered.
+    // own iOS range. The main launch gate above (isSupported)
+    // now also opens for iOS 17 (fix round 10, Task G — the
+    // App Data scan via Airlift needs the app to launch there);
+    // these rows and gates only decide which Deploy method a
+    // device is offered.
     //
     //   Normal — iOS 26.0 (23A341) to iOS 27.3 beta 1 (24C5037i).
     //     worse_query is patched in iOS 27.3 beta 2 (24C5049d).
@@ -148,10 +164,12 @@ enum SupportInfo {
     // build. iOS 18/26/27 rows are the supportedReleases table
     // above (already in v7.0) — no new tables for them.
 
-    /// The iOS 17 builds Airlift Deploy supports. Kept apart
-    /// from supportedReleases on purpose: iOS 17 is NOT a
-    /// launch-supported version, it only gets Deploy via
-    /// Airlift. One row per unique build (an RC and its final
+    /// The iOS 17 builds Airlift supports. Kept apart from
+    /// supportedReleases on purpose: iOS 17 is NOT a fully
+    /// supported version, it only gets App Data + Airlift
+    /// (partial) — and matchedRelease above matches it so the
+    /// app launches there instead of showing the unsupported
+    /// screen. One row per unique build (an RC and its final
     /// release share a build, so they merge into one row with
     /// both names in the notes, like the table above).
     static let airliftIOS17Releases: [SupportedRelease] = [

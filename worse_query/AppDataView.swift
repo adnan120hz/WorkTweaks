@@ -21,11 +21,58 @@ struct AppDataView: View {
     // session (a per-view manager would forget it on every
     // pop and rescan for a minute each time).
     @ObservedObject private var manager = AppDataManager.shared
+    @State private var transportStatus = TransportGate.check()
+    @State private var airliftBundleID = ""
+    @State private var historyBundleIDs: [String] = []
+
+    /// Why the selected scan method is not offered on this
+    /// device — the same Deploy gate reasons, so the scan and
+    /// Deploy never disagree about a version.
+    private var scanGateReason: String? {
+        let gate = manager.scanMethod == .normal ? SupportInfo.normalDeployGate : SupportInfo.airliftDeployGate
+        switch gate {
+        case .available:
+            return nil
+        case .belowMinimum:
+            return wtLang.tr(manager.scanMethod == .normal ? "Requires iOS 26.0 or later." : "Requires iOS 17 or later.")
+        case .aboveMaximum:
+            return wtLang.tr(manager.scanMethod == .normal
+                ? "Blocked above iOS 27.3 beta 1 — worse_query is patched in iOS 27.3 beta 2."
+                : "Blocked above iOS 27.2 beta 2.")
+        case .unknownBuild:
+            return wtLang.tr("Could not read this iPhone's iOS build number.")
+        }
+    }
 
     var body: some View {
         WTGlassPage {
-            WTSectionCard(header: wtLang.tr("Containers"), footer: wtLang.tr("Containers are enumerated with the fork's pathleak scan — the kernel refuses a grant on the container root itself, so there is no faster way to list them.")) {
-                Group {
+            WTSectionCard(header: wtLang.tr("Containers"), footer: wtLang.tr(manager.scanMethod == .airlift
+                ? "Containers are resolved over the Airlift tunnel by bundle ID — one at a time."
+                : "Containers are enumerated with the fork's pathleak scan — the kernel refuses a grant on the container root itself, so there is no faster way to list them.")) {
+                VStack(alignment: .leading, spacing: 10) {
+                    // Scan method — Normal (pathleak via the
+                    // escape) or Via Airlift (one container per
+                    // bundle ID over the tunnel). Each method is
+                    // gated to its own iOS range, the same ranges
+                    // Deploy uses; an unavailable method shows
+                    // its reason instead of a bare "unavailable".
+                    Picker(wtLang.tr("Scan method"), selection: $manager.scanMethod) {
+                        Text(wtLang.tr("Normal")).tag(AppDataManager.ScanMethod.normal)
+                        Text(wtLang.tr("Via Airlift")).tag(AppDataManager.ScanMethod.airlift)
+                    }
+                    .pickerStyle(.segmented)
+                    Text(manager.scanMethod == .normal
+                        ? "iOS 26.0 – iOS 27.3 beta 1"
+                        : "iOS 17 / 18 / 26 / 27 · iOS 27 up to 27.2 beta 2")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    if let reason = scanGateReason {
+                        Text(reason)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Group {
                     if manager.isScanning {
                         HStack(spacing: 10) {
                             ProgressView()
@@ -52,9 +99,86 @@ struct AppDataView: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
+                    }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
+            }
+
+            // Via Airlift: resolve containers one bundle ID at a
+            // time over the pairing + VPN tunnel. Shown only in
+            // Airlift mode; the transport card above it lists
+            // exactly what is missing when the tunnel is down.
+            if manager.scanMethod == .airlift && !transportStatus.isReady {
+                TransportGateCard(status: transportStatus) {
+                    transportStatus = TransportGate.check()
+                }
+            }
+
+            if manager.scanMethod == .airlift {
+                WTSectionCard(header: wtLang.tr("Via Airlift")) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(wtLang.tr("Enter a bundle ID, or pick one from Deploy History."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 8) {
+                            TextField(wtLang.tr("Bundle ID"), text: $airliftBundleID)
+                                .textFieldStyle(.roundedBorder)
+                                .autocapitalization(.none)
+                                .disableAutocorrection(true)
+                            Button(wtLang.tr("Resolve")) {
+                                SoundEffects.playTap()
+                                manager.resolveContainerViaAirlift(bundleID: airliftBundleID)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(airliftBundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || manager.isResolvingAirlift || !transportStatus.isReady || !SupportInfo.airliftDeployAvailable)
+                        }
+                        if manager.isResolvingAirlift {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                Text(wtLang.tr("Resolving over Airlift…"))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        if let message = manager.airliftResolveMessage {
+                            Text(wtLang.tr(message, manager.airliftResolveMessageArg ?? ""))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if !historyBundleIDs.isEmpty {
+                            Text(wtLang.tr("From Deploy History"))
+                                .font(.subheadline.weight(.semibold))
+                            ForEach(historyBundleIDs, id: \.self) { id in
+                                Button {
+                                    SoundEffects.playTap()
+                                    airliftBundleID = id
+                                    manager.resolveContainerViaAirlift(bundleID: id)
+                                } label: {
+                                    HStack {
+                                        Text(id)
+                                            .font(.subheadline)
+                                        Spacer(minLength: 0)
+                                        if manager.airliftResolvedIDs.contains(id) {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .foregroundStyle(.green)
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(manager.isResolvingAirlift || !transportStatus.isReady || !SupportInfo.airliftDeployAvailable)
+                            }
+                        }
+                        Text(wtLang.tr("Airlift resolves one container per bundle ID — there is no list-all-containers call in the Airlift interface."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
             }
 
             // Instruction: Deploy resolves its target app from
@@ -152,6 +276,8 @@ struct AppDataView: View {
             // Back at the list: any browsing grant is released.
             manager.leaveContainer()
             manager.scanIfNeeded()
+            transportStatus = TransportGate.check()
+            historyBundleIDs = Array(Set(DeployManager.loadHistory().map { $0.receipt.bundleID })).sorted()
         }
     }
 
