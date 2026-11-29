@@ -197,6 +197,10 @@ struct WTPageHeader: View {
     /// side. Nil keeps the header text-only.
     var friend: MascotFriendKind? = nil
 
+    /// Mascot master switch (fix round 10, Task F): the header
+    /// friend hides with the rest of the mascots when off.
+    @AppStorage("wt.mascotsEnabled") private var mascotsEnabled = true
+
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
@@ -213,7 +217,7 @@ struct WTPageHeader: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
-            if let friend {
+            if let friend, mascotsEnabled {
                 MascotFriendView(kind: friend, size: 30)
                     .padding(.top, 4)
                     .allowsHitTesting(false)

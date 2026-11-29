@@ -34,6 +34,9 @@ struct SandboxView: View {
     /// UI sounds on/off (v5.1): soft tap on menus and
     /// features, soft swipe on tab switches. On by default.
     @AppStorage("wt.soundEffectsEnabled") private var soundEffectsEnabled = true
+    /// Mascots on/off (fix round 10, Task F): when off, Tweaky
+    /// and friends disappear from the UI. On by default.
+    @AppStorage("wt.mascotsEnabled") private var mascotsEnabled = true
 
     /// This build's version as recorded in the bundle
     /// (CFBundleShortVersionString), e.g. "3.7" — the same
@@ -222,6 +225,21 @@ struct SandboxView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
+
+                        Divider()
+                            .padding(.vertical, 4)
+
+                        // Mascots — Tweaky and friends on cards,
+                        // page headers and the intro. Off removes
+                        // them from the UI (fix round 10, Task F).
+                        VStack(alignment: .leading, spacing: 6) {
+                            Toggle(lang.tr("Mascots"), isOn: $mascotsEnabled)
+                                .font(.subheadline.weight(.semibold))
+                                .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+                            Text(lang.tr("Show Tweaky and friends on cards and in the intro."))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
@@ -230,6 +248,7 @@ struct SandboxView: View {
                     .animation(.wtMenu, value: tweaksEnabled)
                     .animation(.wtMenu, value: tweaksUIVersion)
                     .animation(.wtMenu, value: soundEffectsEnabled)
+                    .animation(.wtMenu, value: mascotsEnabled)
                 }
 
                 // Utility menus — each opens its own page.

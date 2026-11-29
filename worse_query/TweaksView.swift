@@ -136,6 +136,9 @@ struct TweaksView: View {
     /// (wt.tweaksUIVersion: "new" or "old"). Applies to this
     /// tab only — every other tab is untouched.
     @AppStorage("wt.tweaksUIVersion") private var uiVersionRaw = "new"
+    /// Mascot master switch (fix round 10, Task F): the locked
+    /// page's Tweaky greeting hides when mascots are off.
+    @AppStorage("wt.mascotsEnabled") private var mascotsEnabled = true
 
     private var useOldUI: Bool { uiVersionRaw == "old" }
 
@@ -277,7 +280,10 @@ struct TweaksView: View {
             Spacer()
             // Tweaky greets the user on the locked page
             // (v8.0 revamp) — the lock itself stays below.
-            TweakyMascot(size: 64)
+            // Hidden when mascots are off (fix round 10, Task F).
+            if mascotsEnabled {
+                TweakyMascot(size: 64)
+            }
             Image(systemName: "lock.fill")
                 .font(.title2)
                 .foregroundStyle(.secondary)

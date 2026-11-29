@@ -35,6 +35,17 @@ enum MascotFriendKind: CaseIterable {
     case tweaky, star, cloud, cat, rocket
 }
 
+/// Master mascot switch (wt.mascotsEnabled, on by default) —
+/// the Sandbox tab toggle next to Sound Effects (fix round 10,
+/// Task F). Views read it through @AppStorage so toggling
+/// re-renders them; the getter is for non-view code.
+enum MascotSettings {
+    static let enabledKey = "wt.mascotsEnabled"
+    static var enabled: Bool {
+        UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
+    }
+}
+
 /// One mascot character, drawn at the given body size.
 struct MascotFriendView: View {
     var kind: MascotFriendKind
@@ -464,6 +475,8 @@ struct WTCardCornerFriends: ViewModifier {
     var variant: Int = 0
     var size: CGFloat = 24
 
+    @AppStorage("wt.mascotsEnabled") private var mascotsEnabled = true
+
     /// The four characters for a variant, in corner order
     /// (top-leading, top-trailing, bottom-leading,
     /// bottom-trailing) — a rotating window over the five
@@ -475,28 +488,36 @@ struct WTCardCornerFriends: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let kinds = Self.kinds(for: variant)
-        content
-            .overlay(alignment: .topLeading) {
-                MascotFriendView(kind: kinds[0], size: size)
-                    .offset(x: -10, y: -12)
-                    .allowsHitTesting(false)
+        // Group (a @ViewBuilder) so the two branches may return
+        // different view types; a bare if/else cannot.
+        Group {
+            if mascotsEnabled {
+                let kinds = Self.kinds(for: variant)
+                content
+                    .overlay(alignment: .topLeading) {
+                        MascotFriendView(kind: kinds[0], size: size)
+                            .offset(x: -10, y: -12)
+                            .allowsHitTesting(false)
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        MascotFriendView(kind: kinds[1], size: size)
+                            .offset(x: 10, y: -12)
+                            .allowsHitTesting(false)
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        MascotFriendView(kind: kinds[2], size: size)
+                            .offset(x: -10, y: 12)
+                            .allowsHitTesting(false)
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        MascotFriendView(kind: kinds[3], size: size)
+                            .offset(x: 10, y: 12)
+                            .allowsHitTesting(false)
+                    }
+            } else {
+                content
             }
-            .overlay(alignment: .topTrailing) {
-                MascotFriendView(kind: kinds[1], size: size)
-                    .offset(x: 10, y: -12)
-                    .allowsHitTesting(false)
-            }
-            .overlay(alignment: .bottomLeading) {
-                MascotFriendView(kind: kinds[2], size: size)
-                    .offset(x: -10, y: 12)
-                    .allowsHitTesting(false)
-            }
-            .overlay(alignment: .bottomTrailing) {
-                MascotFriendView(kind: kinds[3], size: size)
-                    .offset(x: 10, y: 12)
-                    .allowsHitTesting(false)
-            }
+        }
     }
 }
 

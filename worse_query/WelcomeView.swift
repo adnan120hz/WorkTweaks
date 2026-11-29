@@ -52,6 +52,9 @@ struct WelcomeView: View {
     @State private var page = 0
     @State private var showLicense = false
 
+    /// Mascot master switch (fix round 10, Task F).
+    @AppStorage("wt.mascotsEnabled") private var mascotsEnabled = true
+
     private var versionText: String {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "8.0"
         return "WorkTweaks v\(v)"
@@ -90,9 +93,11 @@ struct WelcomeView: View {
             // intercepting taps. The top pair sits in the band
             // the TabView's top padding leaves open; the
             // bottom pair floats just above the floating pill
-            // and dots.
-            let kinds = WTCardCornerFriends.kinds(for: page)
-            VStack {
+            // and dots. Hidden entirely when mascots are off
+            // (fix round 10, Task F).
+            if mascotsEnabled {
+                let kinds = WTCardCornerFriends.kinds(for: page)
+                VStack {
                 HStack {
                     MascotFriendView(kind: kinds[0], size: 30)
                     Spacer()
@@ -109,6 +114,7 @@ struct WelcomeView: View {
             .padding(.top, 2)
             .padding(.bottom, 118)
             .allowsHitTesting(false)
+            }
 
             floatingControls
         }
