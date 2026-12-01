@@ -27,6 +27,11 @@ struct SandboxView: View {
     @State private var groupText = AppGroupResolver.configuredGroup
     /// Language picker sheet (v7.0 flag-themed UI).
     @State private var showLanguagePicker = false
+    /// Get Subscriptions sheet (v8.0 Premium).
+    @State private var showSubscriptions = false
+    /// Premium state, observed so the Get Subscriptions row
+    /// shows the unlocked state.
+    @AppStorage("wt.premiumUnlocked") private var isPremium = false
 
     /// Master switch for the Tweaks tab (v2.0): the Tweaks tab
     /// stays locked until this is turned on. Shared with the
@@ -267,6 +272,36 @@ struct SandboxView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
+
+                        Divider()
+                            .padding(.vertical, 4)
+
+                        // Get Subscriptions — Premium unlocks
+                        // unlimited Deploy Package via Airlift
+                        // (free for 2 uses per install).
+                        Button {
+                            SoundEffects.playTap()
+                            showSubscriptions = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(lang.tr("Get Subscriptions"))
+                                        .font(.subheadline.weight(.semibold))
+                                    Text(isPremium
+                                        ? lang.tr("Premium active — unlimited Deploy via Airlift.")
+                                        : lang.tr("Unlock unlimited Deploy via Airlift."))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
@@ -410,6 +445,9 @@ struct SandboxView: View {
             }
             .navigationTitle("Sandbox")
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $showSubscriptions) {
+                GetSubscriptionsView(paywall: false)
+            }
         }
     }
 

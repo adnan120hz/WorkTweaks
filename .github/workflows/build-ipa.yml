@@ -32,6 +32,27 @@ jobs:
           xcodebuild -version
           xcodebuild -project worse_query.xcodeproj -list
 
+      - name: Generate RedeemSecret.swift
+        env:
+          REDEEM_SUBSCRIPTIONS: ${{ secrets.REDEEM_SUBSCRIPTIONS }}
+        run: |
+          set -euo pipefail
+          # Premium redeem-code secret (Actions secret
+          # REDEEM_SUBSCRIPTIONS). Written to a build-time-only
+          # file the synchronized group picks up — never
+          # committed, never echoed: the value is only ever
+          # passed as a quoted argument, never printed.
+          # Empty when the secret is not configured (fork
+          # builds): the file still holds an empty string so
+          # the build succeeds and redeem validation fails
+          # closed (no code validates with an empty secret).
+          ESCAPED="$(printf '%s' "${REDEEM_SUBSCRIPTIONS:-}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+          {
+            echo 'enum RedeemSecret {'
+            printf '    static let value = "%s"\n' "$ESCAPED"
+            echo '}'
+          } > worse_query/RedeemSecret.swift
+
       - name: Build (unsigned)
         run: |
           set -euo pipefail

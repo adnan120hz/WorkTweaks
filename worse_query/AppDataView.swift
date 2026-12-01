@@ -24,6 +24,13 @@ struct AppDataView: View {
     @State private var transportStatus = TransportGate.check()
     @State private var airliftBundleID = ""
     @State private var historyBundleIDs: [String] = []
+    /// Premium state, observed so the Airlift menu row shows
+    /// the free uses left and opens the paywall once they are
+    /// spent.
+    @AppStorage("wt.premiumUnlocked") private var isPremium = false
+    @AppStorage("wt.airliftDeployCount") private var airliftDeployCount = 0
+    @State private var showAirliftDeploy = false
+    @State private var showSubscriptions = false
 
     /// Why the selected scan method is not offered on this
     /// device — the same Deploy gate reasons, so the scan and
@@ -262,10 +269,28 @@ struct AppDataView: View {
                     } label: {
                         Label(wtLang.tr("Deploy History"), systemImage: "clock.arrow.circlepath")
                     }
-                    NavigationLink {
-                        DeployView(appDataManager: manager, forcedMethod: .airlift, zipImportOnly: true)
+                    // Deploy via Airlift is free for 2 uses per
+                    // install, then needs Premium: with free
+                    // uses left this opens the Airlift deploy
+                    // page; spent, it opens Get Subscriptions
+                    // instead. The row shows the free uses left
+                    // while the user is not premium.
+                    Button {
+                        SoundEffects.playTap()
+                        if PremiumStore.canUseAirliftDeploy {
+                            showAirliftDeploy = true
+                        } else {
+                            showSubscriptions = true
+                        }
                     } label: {
-                        Label(wtLang.tr("Deploy Package via Airlift…"), systemImage: "paperplane")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label(wtLang.tr("Deploy Package via Airlift…"), systemImage: "paperplane")
+                            if !isPremium {
+                                Text(wtLang.tr("Free Airlift deploys left: %d of 2", PremiumStore.freeUsesLeft))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -278,6 +303,14 @@ struct AppDataView: View {
             manager.scanIfNeeded()
             transportStatus = TransportGate.check()
             historyBundleIDs = Array(Set(DeployManager.loadHistory().map { $0.receipt.bundleID })).sorted()
+        }
+        .background(
+            NavigationLink(destination: DeployView(appDataManager: manager, forcedMethod: .airlift, zipImportOnly: true), isActive: $showAirliftDeploy) {
+                EmptyView()
+            }
+        )
+        .sheet(isPresented: $showSubscriptions) {
+            GetSubscriptionsView(paywall: true)
         }
     }
 

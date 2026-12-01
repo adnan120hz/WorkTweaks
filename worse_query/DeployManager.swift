@@ -756,6 +756,11 @@ final class DeployManager: ObservableObject {
                 self?.lastResult = result
                 if result.succeeded > 0 {
                     AppDataManager.shared.invalidateScanCache()
+                    // A successful Airlift deploy consumes one
+                    // of the 2 free uses (Premium: no counting).
+                    // Failures never reach this branch, so a
+                    // failed attempt costs nothing.
+                    PremiumStore.recordAirliftDeploySuccess()
                 }
             }
         }

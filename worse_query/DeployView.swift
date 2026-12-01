@@ -420,6 +420,12 @@ struct DeployPreviewSection: View {
     @State private var method: DeployMethod = DeployMethod.defaultMethod
     /// Pairing + VPN status, for the Airlift transport gate.
     @State private var transportStatus = TransportGate.check()
+    /// Premium state, observed so the Airlift Apply button
+    /// opens the paywall once the 2 free uses are spent, and
+    /// the free uses left show under it.
+    @AppStorage("wt.premiumUnlocked") private var isPremium = false
+    @AppStorage("wt.airliftDeployCount") private var airliftDeployCount = 0
+    @State private var showSubscriptions = false
 
     private var isResolving: Bool {
         deployManager.isResolving || (wantsResolve && appDataManager.isScanning)
@@ -574,7 +580,12 @@ struct DeployPreviewSection: View {
 
                             Button {
                                 SoundEffects.playTap()
-                                if method == .airlift {
+                                if method == .airlift && !PremiumStore.canUseAirliftDeploy {
+                                    // Free uses spent and no
+                                    // Premium: the paywall, not
+                                    // the deploy.
+                                    showSubscriptions = true
+                                } else if method == .airlift {
                                     deployManager.deployViaAirlift(package: package)
                                 } else {
                                     deployManager.deploy(package: package)
@@ -597,6 +608,14 @@ struct DeployPreviewSection: View {
                                 .contentShape(Rectangle())
                             }
                             .disabled(deployManager.isDeploying || !methodAvailable || (method == .airlift && !transportStatus.isReady))
+
+                            if method == .airlift && !isPremium {
+                                Text(wtLang.tr("Free Airlift deploys left: %d of 2", PremiumStore.freeUsesLeft))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 14)
+                                    .padding(.bottom, 10)
+                            }
                         } else {
                             Button {
                                 autoResolve()
@@ -663,6 +682,9 @@ struct DeployPreviewSection: View {
                 wantsResolve = false
                 deployManager.resolveTarget(package: package, containers: appDataManager.containers, viaAirlift: method == .airlift)
             }
+        }
+        .sheet(isPresented: $showSubscriptions) {
+            GetSubscriptionsView(paywall: true)
         }
     }
 
