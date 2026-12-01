@@ -64,17 +64,7 @@ import AirliftFFI
 // the real code/message, a partially copied descriptor is
 // removed again, and nothing claims success that did not
 // verify. Every step logs with a [PosterBoard] prefix.
-//
-// Flake (v8.0, Squair — squairdev/Flake, GPL-3.0) adds
-// MercuryPoster support: its mercuryhelper finds a
-// descriptors folder under a com.apple.MercuryPoster
-// container dir and copies each descriptor into the
-// MercuryPoster descriptors store under a fresh UUID,
-// WITHOUT randomizing identifiers (only its
-// descriptorhelper randomizes). That discovery is ported
-// here as the Flake method; Flake's hardcoded store "61"
-// is NOT copied — the highest version folder is still read
-// dynamically. Via Airlift writes the same descriptors
+// Via Airlift writes those descriptors
 // through al_exploit_write_dir (Deploy's pattern).
 
 struct PosterBoardReceipt: Codable, Identifiable {
@@ -93,17 +83,12 @@ struct PosterBoardReceipt: Codable, Identifiable {
     var id: String { descriptorUUID }
 }
 
-/// The three PosterBoard import methods (v8.0). Normal is the
-/// v7.0 method, unchanged. Flake ports Squair's Flake
-/// (squairdev/Flake, GPL-3.0): MercuryPoster descriptor
-/// discovery (mercuryhelper) plus no identifier randomization
-/// for Mercury descriptors — Flake's mercuryhelper never
-/// randomizes, only its descriptorhelper does. Via Airlift
-/// writes the descriptors through the Airlift exploit instead
-/// of the local sandbox-extension grant.
+/// The two PosterBoard import methods (v8.0). Normal is the
+/// v7.0 method, unchanged. Via Airlift writes the descriptors
+/// through the Airlift exploit instead of the local
+/// sandbox-extension grant.
 enum PosterBoardMethod: String, CaseIterable, Identifiable {
     case normal
-    case flake
     case airlift
 
     var id: String { rawValue }
@@ -113,13 +98,6 @@ final class PosterBoardManager: ObservableObject {
     static let posterBoardBundleID = "com.apple.PosterBoard"
     static let collectionsExtension = "com.apple.WallpaperKit.CollectionsPoster"
     static let photosExtension = "com.apple.PhotosUIPrivate.PhotosPosterProvider"
-    /// Flake's MercuryPoster extension — WorkTweaks had zero
-    /// Mercury support before v8.0 (verified by grep: no
-    /// "mercury" anywhere in the app). Ported from Squair's
-    /// Flake (squairdev/Flake, GPL-3.0), mercuryhelper /
-    /// mercurycopy, but with the store version read
-    /// dynamically (Flake hardcodes "61" — never copied).
-    static let mercuryExtension = "com.apple.MercuryPoster"
     static let dataStoreRelativePath = "Library/Application Support/PRBPosterExtensionDataStore"
     /// mond's container search order: Application first (via
     /// the App Data scan), then these two roots.
@@ -207,7 +185,7 @@ final class PosterBoardManager: ObservableObject {
     /// (resolvedViaAirlift with no store version yet) may be
     /// re-resolved here — that is how the page learns the
     /// store version locally when the user switches back to
-    /// Normal / Flake.
+    /// Normal.
     func resolve() {
         guard !resolveInFlight, !isBusy else { return }
         if case .ready = state, !(resolvedViaAirlift && storeVersion == nil) { return }
@@ -444,7 +422,7 @@ final class PosterBoardManager: ObservableObject {
 
     private static func descriptorCount(container: String, version: String) -> Int {
         var total = 0
-        for ext in [collectionsExtension, photosExtension, mercuryExtension] {
+        for ext in [collectionsExtension, photosExtension] {
             let path = descriptorsPath(container: container, version: version, ext: ext)
             guard let children = try? FileManager.default.contentsOfDirectory(atPath: path) else { continue }
             for child in children {
@@ -463,8 +441,7 @@ final class PosterBoardManager: ObservableObject {
     /// Import one .tendies package. The completion reports
     /// whether at least one descriptor was written and
     /// verified (the view then offers the respring prompt).
-    /// Normal is the v7.0 import, unchanged; Flake adds
-    /// MercuryPoster discovery and keeps Mercury identifiers.
+    /// Normal is the v7.0 import, unchanged.
     func importPackage(url: URL, method: PosterBoardMethod = .normal, completion: @escaping (Bool) -> Void) {
         guard let containerPath, let version = storeVersion,
               case .ready = state, !isBusy else {
@@ -558,10 +535,6 @@ final class PosterBoardManager: ObservableObject {
     //   2. The exact atc-side refusal reason is not
     //      observable from the app — the FFI never reads
     //      atc's post-FileComplete responses.
-    //   3. Discovery is Normal's, not Flake's: MercuryPoster
-    //      descriptors are only found inside a container
-    //      layout, as before — Flake's Mercury discovery is
-    //      not combined with this write path.
 
     func importViaAirlift(url: URL, completion: @escaping (Bool) -> Void) {
         guard let containerPath,
@@ -681,8 +654,8 @@ final class PosterBoardManager: ObservableObject {
 
     /// One import record for a descriptor written under a
     /// fresh UUID. The stored relative path (store version
-    /// included) is what delete uses, so it works for
-    /// MercuryPoster descriptors exactly like the others.
+    /// included) is what delete uses, so delete works for
+    /// descriptors from any extension.
     private static func receipt(ext: String, destName: String, version: String, sourcePackage: String) -> PosterBoardReceipt {
         PosterBoardReceipt(
             descriptorUUID: destName,
@@ -826,14 +799,12 @@ final class PosterBoardManager: ObservableObject {
         let effectiveVersion = version ?? Self.storeVersion(in: staged.staging)
         guard let effectiveVersion else {
             print("[PosterBoard] Airlift import aborted — no store version in the package and none resolved locally")
-            outcome.message = "The PosterBoard data-store version could not be determined — this package has no container layout carrying it, and the container was resolved via Airlift without a scan. Use a container-layout package, or let the page resolve the container from the App Data scan first (Normal / Mercury Poster). Nothing was written."
+            outcome.message = "The PosterBoard data-store version could not be determined — this package has no container layout carrying it, and the container was resolved via Airlift without a scan. Use a container-layout package, or let the page resolve the container from the App Data scan first (Normal). Nothing was written."
             return outcome
         }
         let version = effectiveVersion
 
-        // Discovery is Normal's, not Flake's (see the method
-        // comment on importViaAirlift).
-        let found = Self.findDescriptors(in: staged.staging, includeMercury: false)
+        let found = Self.findDescriptors(in: staged.staging)
         let total = found.values.reduce(0) { $0 + $1.count }
         guard total > 0 else {
             print("[PosterBoard] no descriptors found in \(staged.packageName)")
@@ -1067,7 +1038,7 @@ final class PosterBoardManager: ObservableObject {
 
     /// Read a .tendies package (ZIP check, entry read, safe
     /// extraction into our own temp dir). Shared by the Normal
-    /// / Flake import and the Airlift import, so a bad package
+    /// import and the Airlift import, so a bad package
     /// is rejected exactly the same way by both. Returns nil
     /// with the honest message when the package cannot be used.
     private func stagePackage(url: URL, message: inout String) -> StagedPackage? {
@@ -1141,12 +1112,9 @@ final class PosterBoardManager: ObservableObject {
         }
         defer { try? fm.removeItem(at: staged.staging) }
 
-        // Flake is the only method that looks for MercuryPoster
-        // descriptors outside a container layout — Normal is
-        // the v7.0 discovery, unchanged (a container-layout
-        // package can still carry a Mercury extension there,
-        // exactly as before).
-        let found = Self.findDescriptors(in: staged.staging, includeMercury: method == .flake)
+        // Descriptor discovery is the v7.0 Normal discovery,
+        // unchanged.
+        let found = Self.findDescriptors(in: staged.staging)
         let total = found.values.reduce(0) { $0 + $1.count }
         guard total > 0 else {
             print("[PosterBoard] no descriptors found in \(staged.packageName)")
@@ -1174,13 +1142,9 @@ final class PosterBoardManager: ObservableObject {
                 continue
             }
             for folder in folders {
-                // Flake's mercuryhelper never randomizes
-                // Mercury descriptors — they keep their original
-                // identifiers. Every other descriptor is
-                // randomized exactly like mond's randomize_id.
-                if !(method == .flake && ext == Self.mercuryExtension) {
-                    Self.randomizeIdentifier(in: folder)
-                }
+                // Every descriptor is randomized exactly like
+                // mond's randomize_id.
+                Self.randomizeIdentifier(in: folder)
                 let destName = UUID().uuidString
                 let dest = (destDir as NSString).appendingPathComponent(destName)
                 do {
@@ -1278,16 +1242,7 @@ final class PosterBoardManager: ObservableObject {
     /// descriptor(s) / video-descriptor(s) folders, or a deep
     /// search for descriptor containers and for folders that
     /// hold a descriptor identifier file.
-    ///
-    /// With includeMercury (the Flake method only) two more
-    /// layouts are found, ported from Flake's mercuryhelper:
-    /// a top-level com.apple.MercuryPoster folder holding a
-    /// descriptors folder, and — in the deep search — any
-    /// "descriptors" folder whose path runs through
-    /// com.apple.MercuryPoster. Flake's descriptorhelper flow
-    /// (loose descriptors + identifier randomization) is NOT
-    /// ported: the current code already does exactly that.
-    private static func findDescriptors(in root: URL, includeMercury: Bool = false) -> [String: [URL]] {
+    private static func findDescriptors(in root: URL) -> [String: [URL]] {
         let fm = FileManager.default
         var result: [String: [URL]] = [:]
         guard let top = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles) else {
@@ -1326,18 +1281,6 @@ final class PosterBoardManager: ObservableObject {
                 continue
             }
         }
-        // Flake's mercuryhelper: a top-level
-        // com.apple.MercuryPoster folder holding a descriptors
-        // folder. (Flake only looks for Mercury inside a
-        // container layout or this loose folder — the deep
-        // search below is the same idea for packages that bury
-        // it deeper.)
-        if includeMercury,
-           let mercuryDir = top.first(where: { $0.lastPathComponent.lowercased() == mercuryExtension.lowercased() }),
-           let mercuryChildren = try? fm.contentsOfDirectory(at: mercuryDir, includingPropertiesForKeys: nil, options: .skipsHiddenFiles),
-           let mercuryDescriptors = mercuryChildren.first(where: { $0.lastPathComponent.lowercased() == "descriptors" }) {
-            result[mercuryExtension, default: []].append(contentsOf: descriptorFolders(in: mercuryDescriptors))
-        }
         if !result.isEmpty { return result }
 
         // The package root itself can be one bare descriptor.
@@ -1350,20 +1293,6 @@ final class PosterBoardManager: ObservableObject {
             for case let dir as URL in enumerator {
                 guard dir.lastPathComponent != "__MACOSX",
                       (try? dir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { continue }
-                // Flake's mercuryhelper search, exactly: a
-                // "descriptors" folder whose path runs through
-                // com.apple.MercuryPoster. Checked first, so a
-                // Mercury descriptor is never misread as a
-                // Collections one — its path contains the
-                // MercuryPoster container too.
-                if includeMercury, dir.path.lowercased().contains("com.apple.mercuryposter") {
-                    if isDescriptorContainer(dir) {
-                        result[mercuryExtension, default: []].append(contentsOf: descriptorFolders(in: dir))
-                    } else if isDescriptor(dir) {
-                        result[mercuryExtension, default: []].append(dir)
-                    }
-                    continue
-                }
                 if isDescriptorContainer(dir) {
                     let ext = dir.lastPathComponent.lowercased().hasPrefix("video") ? photosExtension : collectionsExtension
                     result[ext, default: []].append(contentsOf: descriptorFolders(in: dir))

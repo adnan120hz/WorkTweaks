@@ -13,19 +13,13 @@ import UniformTypeIdentifiers
 // app's standard respring prompt, because SpringBoard only
 // reloads the wallpaper store when it (re)starts.
 //
-// Three import methods (v8.0): Normal (the v7.0 import),
-// Flake (Squair's Flake method — also finds MercuryPoster
-// descriptors and keeps their identifiers), and Via Airlift
-// (the copy step through the Airlift exploit, pairing + VPN
-// transport, iOS 17 / 18 / 26 / 27 with iOS 27 capped at
-// 27.2 beta 2 — the container is resolved over the tunnel,
-// no container scan needed, fix round 8). Normal and Flake
-// run on iOS 26.0 .. 27.3 beta 1; on 27.3 beta 2+ the escape
-// is patched and the page shows the honest blocked state —
-// there is no flake fix for 27.3 beta 2 or later. Flake is
-// pre-selected automatically on iOS 27.2, 27.2.1 and 27.3
-// beta 1 (fix round 8); on other versions the picker opens
-// on Normal as before.
+// Two import methods (v8.0): Normal (the v7.0 import) and
+// Via Airlift (the copy step through the Airlift exploit,
+// pairing + VPN transport, iOS 17 / 18 / 26 / 27 with iOS 27
+// capped at 27.2 beta 2 — the container is resolved over the
+// tunnel, no container scan needed, fix round 8). Normal runs
+// on iOS 26.0 .. 27.3 beta 1; on 27.3 beta 2+ the escape is
+// patched and the page shows the honest blocked state.
 //
 // The page renders as Liquid Glass cards (WTGlassPage /
 // WTSectionCard), like every other page since v3.8.
@@ -35,7 +29,7 @@ struct PosterBoardView: View {
     @StateObject private var manager = PosterBoardManager()
     @ObservedObject private var appData = AppDataManager.shared
 
-    @State private var method: PosterBoardMethod = SupportInfo.flakeAutoActive ? .flake : .normal
+    @State private var method: PosterBoardMethod = .normal
     @State private var transportStatus = TransportGate.check()
     @State private var showImporter = false
     @State private var showRespringChoice = false
@@ -197,10 +191,6 @@ struct PosterBoardView: View {
                     manager.importPackage(url: url, method: .normal) { ok in
                         if ok { showRespringChoice = true }
                     }
-                case .flake:
-                    manager.importPackage(url: url, method: .flake) { ok in
-                        if ok { showRespringChoice = true }
-                    }
                 case .airlift:
                     manager.importViaAirlift(url: url) { ok in
                         if ok { showRespringChoice = true }
@@ -330,7 +320,7 @@ struct PosterBoardView: View {
                 Text(receipt.sourcePackage)
                     .font(.subheadline.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
-                Text("\(receipt.descriptorUUID)\(receipt.ext == PosterBoardManager.mercuryExtension ? " • MercuryPoster" : "") • \(Self.displayDate(receipt.importedAt))")
+                Text("\(receipt.descriptorUUID) • \(Self.displayDate(receipt.importedAt))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -365,10 +355,10 @@ struct PosterBoardView: View {
         // iOS 27.3 beta 2+ (worse_query patched): neither the
         // escape methods nor Airlift can run — show the honest
         // blocked state instead of a confusing "container not
-        // found". There is no flake fix for 27.3 beta 2+.
+        // found".
         if SupportInfo.posterBoardEscapeGate == .aboveMaximum,
            SupportInfo.posterBoardAirliftGate == .aboveMaximum {
-            manager.state = .blocked(wtLang.tr("PosterBoard import is blocked on this iOS version — worse_query was patched in iOS 27.3 beta 2, and no Mercury Poster fix exists for iOS 27.3 beta 2 or later."))
+            manager.state = .blocked(wtLang.tr("PosterBoard is blocked on this iOS version because worse_query was patched in iOS 27.3 beta 2."))
             return
         }
         if appData.didScan {
@@ -404,7 +394,7 @@ struct PosterBoardView: View {
     /// this device. The Import button stays disabled otherwise.
     private var methodAvailable: Bool {
         switch method {
-        case .normal, .flake:
+        case .normal:
             return SupportInfo.posterBoardEscapeAvailable
         case .airlift:
             return SupportInfo.posterBoardAirliftAvailable
@@ -415,8 +405,6 @@ struct PosterBoardView: View {
         WTSectionCard(header: wtLang.tr("PosterBoard Method")) {
             VStack(alignment: .leading, spacing: 0) {
                 methodRow(.normal)
-                Divider().padding(.leading, 14)
-                methodRow(.flake)
                 Divider().padding(.leading, 14)
                 methodRow(.airlift)
             }
@@ -464,12 +452,6 @@ struct PosterBoardView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    if option == .flake, SupportInfo.flakeAutoActive {
-                        Text(wtLang.tr("Selected automatically on this iOS version."))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
                     if !available {
                         Text(gateReason(option, gate))
                             .font(.caption)
@@ -491,7 +473,6 @@ struct PosterBoardView: View {
     private func methodTitle(_ option: PosterBoardMethod) -> String {
         switch option {
         case .normal: return "Normal"
-        case .flake: return "Mercury Poster"
         case .airlift: return "Via Airlift"
         }
     }
@@ -504,8 +485,6 @@ struct PosterBoardView: View {
         switch option {
         case .normal:
             return "The current import — descriptors from any extension in the package, with fresh identifiers."
-        case .flake:
-            return "Mercury Poster's method — also finds MercuryPoster descriptors anywhere in the package and keeps their original identifiers."
         case .airlift:
             return "Writes the descriptors through the Airlift exploit over the pairing + VPN tunnel. The transport below must be ready first. Descriptors are written one folder at a time, each file into the folder it belongs to, after Airlift checks the folder."
         }

@@ -298,13 +298,9 @@ enum SupportInfo {
 
     // MARK: - PosterBoard method availability (v8.0)
     //
-    // Normal and Flake both write through the worse_query
-    // escape, so they share Normal Deploy's range: iOS 26.0 ..
-    // iOS 27.3 beta 1. worse_query is patched in iOS 27.3 beta 2
-    // (24C5049d), and Flake's README says the same about Flake
-    // itself ("This tool does NOT support iOS 18- and 27.3
-    // Developer Beta 2+. It will NEVER be supported on these
-    // versions.") — there is no flake fix for 27.3 beta 2+.
+    // Normal writes through the worse_query escape, so it
+    // shares Normal Deploy's range: iOS 26.0 .. iOS 27.3 beta 1.
+    // worse_query is patched in iOS 27.3 beta 2 (24C5049d).
     //
     // Via Airlift used to be capped the same way AND still
     // needed the local escape to resolve the PosterBoard
@@ -318,7 +314,7 @@ enum SupportInfo {
     // above its maximum, both PosterBoard gates are closed
     // and the page shows the honest blocked state.
 
-    /// Normal + Flake PosterBoard import (worse_query path):
+    /// Normal PosterBoard import (worse_query path):
     /// iOS 26.0 .. iOS 27.3 beta 1.
     static var posterBoardEscapeGate: DeployGate { normalDeployGate }
 
@@ -338,21 +334,6 @@ enum SupportInfo {
 
     static var posterBoardEscapeAvailable: Bool { posterBoardEscapeGate == .available }
     static var posterBoardAirliftAvailable: Bool { posterBoardAirliftGate == .available }
-
-    /// Flake is the pre-selected PosterBoard method on iOS
-    /// 27.2, 27.2.1 and 27.3 beta 1 (fix round 8, user order):
-    /// on those versions the picker opens with Flake already
-    /// active. Decided by marketing version for the 27.2 line
-    /// — systemVersion reports "27.2" for every 27.2 beta, RC
-    /// and final, and "27.2.1" for the bug-fix release — and by
-    /// build number for 27.3: only beta 1 (24C5037i). 27.3
-    /// beta 2+ (24C5049d and later) is patched, so Flake is
-    /// NOT auto-selected there. On every other version the
-    /// picker keeps its Normal default.
-    static var flakeAutoActive: Bool {
-        if deviceVersion == "27.2" || deviceVersion == "27.2.1" { return true }
-        return deviceVersion == "27.3" && deviceBuild == "24C5037i"
-    }
 
     /// Apple build-train order: year digits, train letter,
     /// finals (no letter suffix — RC / final releases) sort

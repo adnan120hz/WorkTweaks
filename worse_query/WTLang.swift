@@ -1116,13 +1116,10 @@ enum WTStrings {
 
         "PosterBoard Method": "Metode PosterBoard",
         "Normal": "Normal",
-        "Mercury Poster": "Mercury Poster",
         "Via Airlift": "Via Airlift",
         "The current import — descriptors from any extension in the package, with fresh identifiers.": "Impor saat ini — deskriptor dari ekstensi apa pun di dalam paket, dengan identifier baru.",
-        "Mercury Poster's method — also finds MercuryPoster descriptors anywhere in the package and keeps their original identifiers.": "Metode Mercury Poster — juga menemukan deskriptor MercuryPoster di mana saja dalam paket dan mempertahankan identifier aslinya.",
         "Writes the descriptors through the Airlift exploit over the pairing + VPN tunnel. The transport below must be ready first. Descriptors are written one folder at a time, each file into the folder it belongs to, after Airlift checks the folder.": "Menulis deskriptor melalui exploit Airlift lewat tunnel pairing + VPN. Transport di bawah harus siap dulu. Deskriptor ditulis satu folder sekali, tiap file ke foldernya masing-masing, setelah Airlift memeriksa foldernya.",
-        "PosterBoard import is blocked on this iOS version — worse_query was patched in iOS 27.3 beta 2, and no Mercury Poster fix exists for iOS 27.3 beta 2 or later.": "Impor PosterBoard diblokir di versi iOS ini — worse_query sudah ditambal di iOS 27.3 beta 2, dan tidak ada perbaikan Mercury Poster untuk iOS 27.3 beta 2 atau yang lebih baru.",
-        "Reference — MercuryPoster wallpaper import (Mercury Poster method).": "Referensi — impor wallpaper MercuryPoster (metode Mercury Poster).",
+        "PosterBoard is blocked on this iOS version because worse_query was patched in iOS 27.3 beta 2.": "PosterBoard diblokir di versi iOS ini karena worse_query sudah ditambal di iOS 27.3 beta 2.",
 
         "Deploy Package via Airlift…": "Deploy Paket via Airlift…",
 
@@ -2108,13 +2105,10 @@ enum WTStrings {
 
         "PosterBoard Method": "PosterBoard 方式",
         "Normal": "常规",
-        "Mercury Poster": "Mercury Poster",
         "Via Airlift": "通过 Airlift",
         "The current import — descriptors from any extension in the package, with fresh identifiers.": "当前导入方式——从安装包中任意扩展导入描述符，并赋予新的标识符。",
-        "Mercury Poster's method — also finds MercuryPoster descriptors anywhere in the package and keeps their original identifiers.": "Mercury Poster 方式——还会查找安装包中任何位置的 MercuryPoster 描述符，并保留其原始标识符。",
         "Writes the descriptors through the Airlift exploit over the pairing + VPN tunnel. The transport below must be ready first. Descriptors are written one folder at a time, each file into the folder it belongs to, after Airlift checks the folder.": "通过配对 + VPN 通道，使用 Airlift 漏洞写入描述符。须先准备好下方的传输通道。描述符每次写入一个文件夹，每个文件写入其所属文件夹，须先经 Airlift 检查确认文件夹。",
-        "PosterBoard import is blocked on this iOS version — worse_query was patched in iOS 27.3 beta 2, and no Mercury Poster fix exists for iOS 27.3 beta 2 or later.": "此 iOS 版本上 PosterBoard 导入已被阻止——worse_query 已在 iOS 27.3 beta 2 中被修复，且 Mercury Poster 没有针对 iOS 27.3 beta 2 或更高版本的修复。",
-        "Reference — MercuryPoster wallpaper import (Mercury Poster method).": "参考——MercuryPoster 壁纸导入（Mercury Poster 方法）。",
+        "PosterBoard is blocked on this iOS version because worse_query was patched in iOS 27.3 beta 2.": "PosterBoard 在此 iOS 版本上已被阻止，因为 worse_query 已在 iOS 27.3 beta 2 中被修复。",
 
         "Deploy Package via Airlift…": "通过 Airlift 部署安装包…",
 
@@ -3100,13 +3094,10 @@ enum WTStrings {
 
         "PosterBoard Method": "Phương thức PosterBoard",
         "Normal": "Thường",
-        "Mercury Poster": "Mercury Poster",
         "Via Airlift": "Qua Airlift",
         "The current import — descriptors from any extension in the package, with fresh identifiers.": "Cách nhập hiện tại — descriptor từ mọi extension trong gói, với định danh mới.",
-        "Mercury Poster's method — also finds MercuryPoster descriptors anywhere in the package and keeps their original identifiers.": "Phương thức Mercury Poster — còn tìm descriptor MercuryPoster ở bất cứ đâu trong gói và giữ nguyên định danh gốc của chúng.",
         "Writes the descriptors through the Airlift exploit over the pairing + VPN tunnel. The transport below must be ready first. Descriptors are written one folder at a time, each file into the folder it belongs to, after Airlift checks the folder.": "Ghi descriptor qua exploit Airlift trên đường hầm pairing + VPN. Transport bên dưới phải sẵn sàng trước. Descriptor được ghi từng thư mục một, mỗi tệp vào đúng thư mục của nó, sau khi Airlift kiểm tra thư mục.",
-        "PosterBoard import is blocked on this iOS version — worse_query was patched in iOS 27.3 beta 2, and no Mercury Poster fix exists for iOS 27.3 beta 2 or later.": "Nhập PosterBoard bị chặn trên phiên bản iOS này — worse_query đã bị vá trong iOS 27.3 beta 2 và không có bản sửa Mercury Poster nào cho iOS 27.3 beta 2 trở lên.",
-        "Reference — MercuryPoster wallpaper import (Mercury Poster method).": "Tham khảo — nhập hình nền MercuryPoster (phương thức Mercury Poster).",
+        "PosterBoard is blocked on this iOS version because worse_query was patched in iOS 27.3 beta 2.": "PosterBoard bị chặn trên phiên bản iOS này vì worse_query đã bị vá trong iOS 27.3 beta 2.",
 
         "Deploy Package via Airlift…": "Triển khai gói qua Airlift…",
 
@@ -4092,13 +4083,10 @@ enum WTStrings {
 
         "PosterBoard Method": "Метод PosterBoard",
         "Normal": "Обычный",
-        "Mercury Poster": "Mercury Poster",
         "Via Airlift": "Через Airlift",
         "The current import — descriptors from any extension in the package, with fresh identifiers.": "Текущий импорт — дескрипторы из любого расширения в пакете, с новыми идентификаторами.",
-        "Mercury Poster's method — also finds MercuryPoster descriptors anywhere in the package and keeps their original identifiers.": "Метод Mercury Poster — также находит дескрипторы MercuryPoster в любом месте пакета и сохраняет их исходные идентификаторы.",
         "Writes the descriptors through the Airlift exploit over the pairing + VPN tunnel. The transport below must be ready first. Descriptors are written one folder at a time, each file into the folder it belongs to, after Airlift checks the folder.": "Записывает дескрипторы через эксплойт Airlift по туннелю сопряжения + VPN. Сначала должен быть готов транспорт ниже. Дескрипторы записываются по одной папке, каждый файл — в свою папку, после проверки папки Airlift.",
-        "PosterBoard import is blocked on this iOS version — worse_query was patched in iOS 27.3 beta 2, and no Mercury Poster fix exists for iOS 27.3 beta 2 or later.": "Импорт PosterBoard заблокирован в этой версии iOS — worse_query исправлен в iOS 27.3 beta 2, и исправления Mercury Poster для iOS 27.3 beta 2 и новее не существует.",
-        "Reference — MercuryPoster wallpaper import (Mercury Poster method).": "Справочник — импорт обоев MercuryPoster (метод Mercury Poster).",
+        "PosterBoard is blocked on this iOS version because worse_query was patched in iOS 27.3 beta 2.": "PosterBoard заблокирован в этой версии iOS, потому что worse_query исправлен в iOS 27.3 beta 2.",
 
         "Deploy Package via Airlift…": "Deploy пакета через Airlift…",
 
@@ -5075,13 +5063,10 @@ enum WTStrings {
 
         "PosterBoard Method": "طريقة PosterBoard",
         "Normal": "عادي",
-        "Mercury Poster": "Mercury Poster",
         "Via Airlift": "عبر Airlift",
         "The current import — descriptors from any extension in the package, with fresh identifiers.": "الاستيراد الحالي — واصفات من أي امتداد في الحزمة، بمعرّفات جديدة.",
-        "Mercury Poster's method — also finds MercuryPoster descriptors anywhere in the package and keeps their original identifiers.": "طريقة Mercury Poster — تعثر أيضًا على واصفات MercuryPoster في أي مكان داخل الحزمة وتحتفظ بمعرّفاتها الأصلية.",
         "Writes the descriptors through the Airlift exploit over the pairing + VPN tunnel. The transport below must be ready first. Descriptors are written one folder at a time, each file into the folder it belongs to, after Airlift checks the folder.": "يكتب الواصفات عبر ثغرة Airlift من خلال نفق الاقتران + VPN. يجب أن يكون النقل أدناه جاهزًا أولًا. تُكتب الواصفات مجلدًا واحدًا في كل مرة، كل ملف في مجلده، بعد أن يتحقق Airlift من المجلد.",
-        "PosterBoard import is blocked on this iOS version — worse_query was patched in iOS 27.3 beta 2, and no Mercury Poster fix exists for iOS 27.3 beta 2 or later.": "استيراد PosterBoard محظور في إصدار iOS هذا — تم إصلاح worse_query في iOS 27.3 beta 2، ولا يوجد إصلاح Mercury Poster لنظام iOS 27.3 beta 2 أو الأحدث.",
-        "Reference — MercuryPoster wallpaper import (Mercury Poster method).": "مرجع — استيراد خلفية MercuryPoster (طريقة Mercury Poster).",
+        "PosterBoard is blocked on this iOS version because worse_query was patched in iOS 27.3 beta 2.": "تم حظر PosterBoard في إصدار iOS هذا لأن worse_query تم إصلاحه في iOS 27.3 beta 2.",
 
         "Deploy Package via Airlift…": "نشر الحزمة عبر Airlift…",
 
@@ -6058,13 +6043,10 @@ enum WTStrings {
 
         "PosterBoard Method": "Método PosterBoard",
         "Normal": "Normal",
-        "Mercury Poster": "Mercury Poster",
         "Via Airlift": "Via Airlift",
         "The current import — descriptors from any extension in the package, with fresh identifiers.": "A importação atual — descritores de qualquer extensão do pacote, com novos identificadores.",
-        "Mercury Poster's method — also finds MercuryPoster descriptors anywhere in the package and keeps their original identifiers.": "Método Mercury Poster — também encontra descritores MercuryPoster em qualquer lugar do pacote e mantém seus identificadores originais.",
         "Writes the descriptors through the Airlift exploit over the pairing + VPN tunnel. The transport below must be ready first. Descriptors are written one folder at a time, each file into the folder it belongs to, after Airlift checks the folder.": "Grava os descritores pelo exploit Airlift através do túnel de pareamento + VPN. O transporte abaixo precisa estar pronto primeiro. Os descritores são gravados uma pasta por vez, cada arquivo na sua pasta, depois que o Airlift verifica a pasta.",
-        "PosterBoard import is blocked on this iOS version — worse_query was patched in iOS 27.3 beta 2, and no Mercury Poster fix exists for iOS 27.3 beta 2 or later.": "A importação do PosterBoard está bloqueada nesta versão do iOS — o worse_query foi corrigido no iOS 27.3 beta 2 e não existe correção Mercury Poster para o iOS 27.3 beta 2 ou posterior.",
-        "Reference — MercuryPoster wallpaper import (Mercury Poster method).": "Referência — importação de papel de parede MercuryPoster (método Mercury Poster).",
+        "PosterBoard is blocked on this iOS version because worse_query was patched in iOS 27.3 beta 2.": "O PosterBoard está bloqueado nesta versão do iOS porque o worse_query foi corrigido no iOS 27.3 beta 2.",
 
         "Deploy Package via Airlift…": "Pacote Deploy via Airlift…",
 
@@ -7041,13 +7023,10 @@ enum WTStrings {
 
         "PosterBoard Method": "Método PosterBoard",
         "Normal": "Normal",
-        "Mercury Poster": "Mercury Poster",
         "Via Airlift": "Vía Airlift",
         "The current import — descriptors from any extension in the package, with fresh identifiers.": "La importación actual — descriptores de cualquier extensión del paquete, con identificadores nuevos.",
-        "Mercury Poster's method — also finds MercuryPoster descriptors anywhere in the package and keeps their original identifiers.": "Método Mercury Poster — también encuentra descriptores MercuryPoster en cualquier parte del paquete y conserva sus identificadores originales.",
         "Writes the descriptors through the Airlift exploit over the pairing + VPN tunnel. The transport below must be ready first. Descriptors are written one folder at a time, each file into the folder it belongs to, after Airlift checks the folder.": "Escribe los descriptores a través del exploit Airlift por el túnel de emparejamiento + VPN. El transporte de abajo debe estar listo primero. Los descriptores se escriben una carpeta a la vez, cada archivo en su carpeta, después de que Airlift compruebe la carpeta.",
-        "PosterBoard import is blocked on this iOS version — worse_query was patched in iOS 27.3 beta 2, and no Mercury Poster fix exists for iOS 27.3 beta 2 or later.": "La importación de PosterBoard está bloqueada en esta versión de iOS — worse_query fue corregido en iOS 27.3 beta 2 y no existe una corrección de Mercury Poster para iOS 27.3 beta 2 o posterior.",
-        "Reference — MercuryPoster wallpaper import (Mercury Poster method).": "Referencia — importación de fondos MercuryPoster (método Mercury Poster).",
+        "PosterBoard is blocked on this iOS version because worse_query was patched in iOS 27.3 beta 2.": "PosterBoard está bloqueado en esta versión de iOS porque worse_query fue corregido en iOS 27.3 beta 2.",
 
         "Deploy Package via Airlift…": "Paquete Deploy vía Airlift…",
 
@@ -8024,13 +8003,10 @@ enum WTStrings {
 
         "PosterBoard Method": "Méthode PosterBoard",
         "Normal": "Normal",
-        "Mercury Poster": "Mercury Poster",
         "Via Airlift": "Via Airlift",
         "The current import — descriptors from any extension in the package, with fresh identifiers.": "L'import actuel — descripteurs de n'importe quelle extension du paquet, avec de nouveaux identifiants.",
-        "Mercury Poster's method — also finds MercuryPoster descriptors anywhere in the package and keeps their original identifiers.": "Méthode Mercury Poster — trouve aussi les descripteurs MercuryPoster n'importe où dans le paquet et conserve leurs identifiants d'origine.",
         "Writes the descriptors through the Airlift exploit over the pairing + VPN tunnel. The transport below must be ready first. Descriptors are written one folder at a time, each file into the folder it belongs to, after Airlift checks the folder.": "Écrit les descripteurs via l'exploit Airlift à travers le tunnel d'appairage + VPN. Le transport ci-dessous doit d'abord être prêt. Les descripteurs sont écrits un dossier à la fois, chaque fichier dans son dossier, après qu'Airlift a vérifié le dossier.",
-        "PosterBoard import is blocked on this iOS version — worse_query was patched in iOS 27.3 beta 2, and no Mercury Poster fix exists for iOS 27.3 beta 2 or later.": "L'import PosterBoard est bloqué sur cette version d'iOS — worse_query est corrigé dans iOS 27.3 bêta 2 et aucun correctif Mercury Poster n'existe pour iOS 27.3 bêta 2 ou version ultérieure.",
-        "Reference — MercuryPoster wallpaper import (Mercury Poster method).": "Référence — import de fond d'écran MercuryPoster (méthode Mercury Poster).",
+        "PosterBoard is blocked on this iOS version because worse_query was patched in iOS 27.3 beta 2.": "PosterBoard est bloqué sur cette version d'iOS car worse_query est corrigé dans iOS 27.3 bêta 2.",
 
         "Deploy Package via Airlift…": "Paquet Deploy via Airlift…",
 

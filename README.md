@@ -42,7 +42,6 @@
 
 - **UI revamp** — menus rearranged in a Sileo-inspired layout, built fresh on the v7.0 material. The five tabs (Sandbox, Tweaks, Extra, Backup, Log) are unchanged.
 - **Deploy via Airlift** — Deploy now offers two options: **Normal** (the worse_query flow, iOS 26.0–27.3 beta 1) and **Airlift** (the same package flow through the Airlift exploit over the pairing + VPN tunnel, iOS 17/18/26/27 with iOS 27 capped at 27.2 beta 2). Airlift cannot back up files it replaces on iOS 17/18 — the exploit writes but cannot read them back — and files replaced without a backup cannot be restored from Deploy History.
-- **PosterBoard Mercury Poster option** — alongside Normal, PosterBoard import now offers **Mercury Poster**, which also finds MercuryPoster descriptors anywhere in a package and keeps their original identifiers. It works on iOS 26.0–27.3 beta 1; on iOS 27.3 beta 2 and later it is blocked — the worse_query escape is patched there and no Mercury Poster fix exists for those versions.
 - **Repository** — 24 packages (dialer themes and pass themes removed), with a credit to [adnan120hz](https://github.com/adnan120hz) on GitHub.
 - **Tweaky, sounds, and motion** — small Tweaky mascots on the corners of icons, calmer ASMR-style menu sounds, smooth animations on small menus, and an animated Tweaky success popup on Apply.
 - **3105 → zip conversion** — the 3105 package conversion was verified against the Deploy package system: `manifest.json` at the top level, relative paths only, stored and deflated entries only, no encryption, no ZIP64.
@@ -133,7 +132,6 @@ The two apps' credits are kept separate — they are different projects built on
 | [3105](https://github.com/YangJiiii/3105) | YangJiii | Reference & Patch Files | GPL-3.0 |
 | Xo File | — | Reference — cache data cleaner | — |
 | [Pocket Poster](https://github.com/leminlimez/Pocket-Poster) | leminlimez | Reference — video-to-wallpaper (CAML) builder used by the PosterBoard wallpaper maker | GPL-3.0 |
-| [Flake](https://github.com/squairdev/Flake) | Squair | Reference — MercuryPoster wallpaper import (Mercury Poster method) | GPL-3.0 |
 | [CAPlayground](https://github.com/CAPlayground/CAPlayground) | CAPlayground | Reference — PosterBoard wallpaper format the maker was verified against | — |
 | [Erosion-CN](https://github.com/Kianuni/Erosion-CN) | Kianuni | Reference — Splash Ad Cache Lock mechanism (ad SDK cache lock, save vault, diagnostics, Wi-Fi file sharing, Voice Memos export, AI cache probes) | GPL-3.0 |
 | [WCMigrate](https://github.com/yangokok886/WCMigrate) | yangokok886 | Reference — APFS save-vault idea (clonefile staging, atomic swap with rollback) | GPL-3.0 |
