@@ -138,7 +138,7 @@ struct TweaksView: View {
     @AppStorage("wt.tweaksUIVersion") private var uiVersionRaw = "new"
     /// Mascot master switch (fix round 10, Task F): the locked
     /// page's Tweaky greeting hides when mascots are off.
-    @AppStorage("wt.mascotsEnabled") private var mascotsEnabled = true
+    @AppStorage("wt.mascotsEnabled") private var mascotsEnabled = false
 
     private var useOldUI: Bool { uiVersionRaw == "old" }
 

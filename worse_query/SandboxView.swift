@@ -41,7 +41,7 @@ struct SandboxView: View {
     @AppStorage("wt.soundEffectsEnabled") private var soundEffectsEnabled = true
     /// Mascots on/off (fix round 10, Task F): when off, Tweaky
     /// and friends disappear from the UI. On by default.
-    @AppStorage("wt.mascotsEnabled") private var mascotsEnabled = true
+    @AppStorage("wt.mascotsEnabled") private var mascotsEnabled = false
 
     /// This build's version as recorded in the bundle
     /// (CFBundleShortVersionString), e.g. "3.7" — the same

@@ -53,7 +53,7 @@ struct WelcomeView: View {
     @State private var showLicense = false
 
     /// Mascot master switch (fix round 10, Task F).
-    @AppStorage("wt.mascotsEnabled") private var mascotsEnabled = true
+    @AppStorage("wt.mascotsEnabled") private var mascotsEnabled = false
 
     private var versionText: String {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "8.0"

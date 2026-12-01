@@ -35,14 +35,14 @@ enum MascotFriendKind: CaseIterable {
     case tweaky, star, cloud, cat, rocket
 }
 
-/// Master mascot switch (wt.mascotsEnabled, on by default) —
+/// Master mascot switch (wt.mascotsEnabled, off by default) —
 /// the Sandbox tab toggle next to Sound Effects (fix round 10,
 /// Task F). Views read it through @AppStorage so toggling
 /// re-renders them; the getter is for non-view code.
 enum MascotSettings {
     static let enabledKey = "wt.mascotsEnabled"
     static var enabled: Bool {
-        UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
+        UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? false
     }
 }
 
@@ -475,7 +475,7 @@ struct WTCardCornerFriends: ViewModifier {
     var variant: Int = 0
     var size: CGFloat = 24
 
-    @AppStorage("wt.mascotsEnabled") private var mascotsEnabled = true
+    @AppStorage("wt.mascotsEnabled") private var mascotsEnabled = false
 
     /// The four characters for a variant, in corner order
     /// (top-leading, top-trailing, bottom-leading,

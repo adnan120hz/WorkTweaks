@@ -199,7 +199,7 @@ struct WTPageHeader: View {
 
     /// Mascot master switch (fix round 10, Task F): the header
     /// friend hides with the rest of the mascots when off.
-    @AppStorage("wt.mascotsEnabled") private var mascotsEnabled = true
+    @AppStorage("wt.mascotsEnabled") private var mascotsEnabled = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
