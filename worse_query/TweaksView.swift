@@ -816,6 +816,7 @@ struct TweaksView: View {
 
         if section == .addFeature {
             footnoteCard
+            SilentIconGuideCard(manager: manager)
         }
     }
 

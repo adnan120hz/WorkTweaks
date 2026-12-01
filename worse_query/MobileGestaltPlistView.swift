@@ -1010,6 +1010,84 @@ struct SiriGuideCard: View {
     }
 }
 
+/// The "Add Silent Icon to Status Bar" guide card (New UI).
+/// GUIDE ONLY — there is no toggle, no automatic patch and
+/// no MobileGestalt key for this: the silent icon is added by
+/// hand in the Mobile Gestalt.plist text editor, one
+/// character on line 101 (E -> A), exactly like the Siri AI
+/// Cache Patch guide. English only, by the user's order —
+/// no WTLang keys: the plist editor stays English, like
+/// CacheExtra.
+struct SilentIconGuideCard: View {
+    @ObservedObject var manager: GestaltManager
+    @State private var expanded = false
+
+    /// The user's own steps, verbatim in order.
+    private static let steps: [String] = [
+        "Find \"Mobile Gestalt.plist\" in the Apple Intelligence section (below the Siri AI Cache Patch card).",
+        "Open it with the text editor.",
+        "In the editor, use Go to line and jump to line 101.",
+        "Change E to A.",
+        "Then save.",
+        "Apply and restart.",
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 6) {
+                RowIcon(systemImage: "bell.slash")
+                Spacer(minLength: 0)
+            }
+            Text("Add Silent Icon to Status Bar")
+                .font(.subheadline.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+            Text("A manual guide — add the silent icon to the Status Bar by changing one character in Mobile Gestalt.plist.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                SoundEffects.playTap()
+                expanded.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    Text("Read Tutorial")
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.accentColor)
+            }
+            .buttonStyle(.plain)
+            if expanded {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(Self.steps.enumerated()), id: \.offset) { index, step in
+                        HStack(alignment: .top, spacing: 8) {
+                            Text("\(index + 1).")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.secondary)
+                            Text(step)
+                                .font(.caption)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    NavigationLink {
+                        MobileGestaltPlistView(manager: manager)
+                    } label: {
+                        Label("Open Mobile Gestalt.plist", systemImage: "doc.text")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        // The tutorial steps expand/collapse with motion
+        // instead of snapping (v8.0 menu motion).
+        .animation(.wtMenu, value: expanded)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .wtGlassCard(cornerRadius: 14)
+    }
+}
+
 /// The "Mobile Gestalt.plist" menu row, placed directly below
 /// the Siri AI Cache Patch card (New UI + search results).
 struct MobileGestaltPlistMenuRow: View {
