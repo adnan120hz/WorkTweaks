@@ -3,15 +3,18 @@ import SwiftUI
 // MARK: - Welcome (v7.0 four-page Introducing, redesigned)
 //
 // Shown exactly once per install: the first time WorkTweaks is
-// opened. Four swipeable pages with a smooth slide per page:
-// 1. the developer (Adnan, GitHub, TikTok), 2. Terms &
-// Conditions (English only, with the sign-in notice for the
-// official web page), 3. every feature in v7.0, 4. license &
-// credits. "Next" advances, and on the
-// last page it becomes "Get Started" — that is the only way
-// out. There is NO Skip anywhere: the user asked for the Skip
-// menu to be gone entirely, so the welcome must be walked
-// through page by page. Either button records that the
+// opened. Four swipeable pages with a smooth slide per page,
+// and the introducing text on each page drops in from the
+// top (a short downward slide + fade) whenever the page
+// changes — the user asked for a smooth top-to-bottom
+// transition on the intro text. 1. the developer (Adnan,
+// GitHub, TikTok), 2. Terms & Conditions (English only, with
+// the sign-in notice for the official web page), 3. every
+// feature in v7.0, 4. license & credits. "Next" advances, and
+// on the last page it becomes "Get Started" — that is the only
+// way out. There is NO Skip anywhere: the user asked for the
+// Skip menu to be gone entirely, so the welcome must be
+// walked through page by page. Either button records that the
 // welcome has been seen (UserDefaults key wt.welcomeV2Seen,
 // see RootView) and it never appears again — unless the app
 // is deleted and reinstalled. The gating is unchanged from
@@ -63,13 +66,13 @@ struct WelcomeView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             TabView(selection: $page) {
-                DeveloperPage(versionText: versionText)
+                DeveloperPage(versionText: versionText, isActive: page == 0)
                     .tag(0)
-                TermsPage()
+                TermsPage(isActive: page == 1)
                     .tag(1)
-                FeaturesPage()
+                FeaturesPage(isActive: page == 2)
                     .tag(2)
-                CreditsPage(onShowFullLicense: { showLicense = true })
+                CreditsPage(onShowFullLicense: { showLicense = true }, isActive: page == 3)
                     .tag(3)
             }
             // The system page dots are off: the floating
@@ -189,6 +192,31 @@ struct WelcomeView: View {
     }
 }
 
+// MARK: - Intro hero drop-in
+//
+// The introducing text on every page (title + subtitle)
+// drops in from the top when its page becomes current: it
+// starts 28pt above its final place, transparent, and slides
+// down into place with a smooth easeOut — a little slower
+// than the TabView's 0.35s page slide, so the text settles
+// just after the page lands. When the page is not current
+// the hero sits up and faded, so the next page's text always
+// enters from the top, swipe or tap, forward or back. The
+// rest of the page (cards, rows) keeps the plain horizontal
+// page slide — only the introducing text gets the vertical
+// drop, as the user asked.
+
+private struct IntroDropIn: ViewModifier {
+    var isActive: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .offset(y: isActive ? 0 : -28)
+            .opacity(isActive ? 1 : 0)
+            .animation(.easeOut(duration: 0.5), value: isActive)
+    }
+}
+
 // MARK: - Page 1: Developer
 //
 // Leading-aligned hero (icon, title, subtitle) then one
@@ -202,6 +230,7 @@ private struct DeveloperPage: View {
     @EnvironmentObject private var wtLang: WTLangStore
 
     var versionText: String
+    var isActive: Bool
 
     var body: some View {
         ScrollView {
@@ -229,6 +258,7 @@ private struct DeveloperPage: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .modifier(IntroDropIn(isActive: isActive))
 
                 WTSectionCard(header: wtLang.tr("Meet the Developer")) {
                     VStack(alignment: .leading, spacing: 0) {
@@ -330,6 +360,8 @@ private struct DeveloperPage: View {
 // itself never signs anyone in.
 
 private struct TermsPage: View {
+    var isActive: Bool
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
@@ -337,6 +369,7 @@ private struct TermsPage: View {
                     .font(.largeTitle.weight(.bold))
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 16)
+                    .modifier(IntroDropIn(isActive: isActive))
 
                 TermsContent()
             }
@@ -359,6 +392,8 @@ private struct TermsPage: View {
 
 private struct FeaturesPage: View {
     @EnvironmentObject private var wtLang: WTLangStore
+
+    var isActive: Bool
 
     /// Every v7.0 feature, one short row each, grouped by
     /// what it does. Titles reuse the app's existing
@@ -407,6 +442,7 @@ private struct FeaturesPage: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.top, 16)
+                .modifier(IntroDropIn(isActive: isActive))
 
                 ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
                     WTSectionCard(header: wtLang.tr(group.title)) {
@@ -472,6 +508,7 @@ private struct CreditsPage: View {
     @EnvironmentObject private var wtLang: WTLangStore
 
     var onShowFullLicense: () -> Void
+    var isActive: Bool
 
     /// Same rows as LicenseView's License card.
     private var licenseRows: [(name: String, license: String)] {
@@ -517,6 +554,7 @@ private struct CreditsPage: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.top, 16)
+                .modifier(IntroDropIn(isActive: isActive))
 
                 WTSectionCard(header: wtLang.tr("License"), footer: wtLang.tr("Free and open source — the projects below made it possible.")) {
                     VStack(alignment: .leading, spacing: 0) {
