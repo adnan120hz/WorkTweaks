@@ -387,7 +387,7 @@ struct FullBackupBrowserView: View {
     /// Library/Preferences/FeatureFlags/Domain/SwiftUI.plist
     /// (SwiftUI.Solarium Enabled = false, same flag as in
     /// Global.plist, one file per domain).
-    static let liquidGlassTargets: [JumpTarget] = [
+    private static let liquidGlassTargets: [JumpTarget] = [
         JumpTarget(domain: "RootDomain", relativePath: "preferences/FeatureFlags/Global.plist", strictDomain: true),
         JumpTarget(domain: "HomeDomain", relativePath: "Library/Preferences/FeatureFlags/Domain/SwiftUI.plist", strictDomain: false),
     ]
