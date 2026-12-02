@@ -1,4 +1,17 @@
+// NOTE (2026-12-02): this single file declares BOTH modules.
+// Xcode flattens every linked static xcframework's headers into one
+// build-products include/ dir, so a module.modulemap in each framework
+// collides ("Multiple commands produce .../include/module.modulemap").
+// WorkTweaksBackupFFI therefore ships NO module.modulemap of its own —
+// its module is declared here, next to AirliftFFI's. Both umbrella
+// headers (airlift.h, worktweaks_backup.h) land in the same include/
+// dir, so both declarations resolve.
 module AirliftFFI {
     umbrella header "airlift.h"
+    export *
+}
+
+module WorkTweaksBackupFFI {
+    umbrella header "worktweaks_backup.h"
     export *
 }

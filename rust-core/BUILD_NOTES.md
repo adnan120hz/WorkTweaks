@@ -184,3 +184,19 @@ user's 2026-12-02 ~17:52 decision ("kita kan bahas worktweaks").
 - The `target/` build directory (1.6 GB) was removed after
   verification so the tree stays clean; CI rebuilds from
   scratch.
+
+## Module map collision (fixed 2026-12-02, CI-proven)
+
+Xcode flattens every linked static xcframework's headers into one
+build-products `include/` dir. Two frameworks each shipping a
+`module.modulemap` therefore collide: `error: Multiple commands
+produce '.../Release-iphoneos/include/module.modulemap'` (seen in
+build-ipa run 46870100217). Fix: this crate ships NO
+`module.modulemap` (none in `rust-core/include/`, none in the
+xcframework skeleton). The `WorkTweaksBackupFFI` module is declared
+in AirliftFFI's committed
+`worse_query/AirliftFFI.xcframework/ios-arm64/Headers/module.modulemap`,
+next to the `AirliftFFI` declaration — one file, both modules. Both
+umbrella headers land in the same `include/` dir, so both resolve.
+Do NOT re-add a modulemap to this crate: the next build-ipa will
+fail the same way.

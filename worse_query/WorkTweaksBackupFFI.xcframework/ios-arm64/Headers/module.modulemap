@@ -1,4 +1,0 @@
-module WorkTweaksBackupFFI {
-    umbrella header "worktweaks_backup.h"
-    export *
-}

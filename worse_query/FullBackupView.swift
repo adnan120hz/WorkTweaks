@@ -1,0 +1,866 @@
+import SwiftUI
+
+// MARK: - Full Device Backup page (Phase 1 + Phase 2)
+//
+// Lists full backups of this iPhone, starts a new one, and
+// opens the backup browser. Restore is NOT here: Phase 3
+// is gated off (FullBackupRestore.gateEnabled == false)
+// and no UI calls it.
+//
+// iOS range 26.0 – 27.3 beta 1, enforced by
+// SupportInfo.normalDeployGate — the same gate as Normal
+// Deploy, so the feature can never disagree with Deploy
+// about a version. Outside the range the page shows the
+// honest blocked state instead of a Start button.
+//
+// Honest caveat, shown on the page and never softened:
+// whether the Liquid Glass keys do anything on iOS 27 is
+// UNVERIFIED. This feature delivers the mechanism (full
+// backup → browse → edit → restore the modified backup);
+// it does not promise the effect.
+
+struct FullBackupView: View {
+    @EnvironmentObject private var wtLang: WTLangStore
+    @ObservedObject private var manager = FullBackupManager.shared
+    @State private var transportStatus = TransportGate.check()
+
+    var body: some View {
+        WTGlassPage {
+            if let reason = manager.gateReason {
+                WTSectionCard(header: wtLang.tr("Full Device Backup"), headerIcon: "externaldrive.fill") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("iOS 26.0 – iOS 27.3 beta 1")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Text(reason)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+            } else {
+                WTSectionCard(
+                    header: wtLang.tr("Full Device Backup"),
+                    headerIcon: "externaldrive.fill",
+                    footer: wtLang.tr("A full backup of this iPhone, made on-device — browse every file in it and edit the Liquid Glass keys inside it.")
+                ) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(wtLang.tr("Whether these keys disable Liquid Glass on iOS 27 is unverified — editing the backup does not promise the effect."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(wtLang.tr("This backup does not take the iTunes/Finder sync lock — a sync running at the same time could interfere with it. Do not sync with iTunes or Finder while a backup is running."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let free = manager.freeSpaceBytes, free >= 0 {
+                            Text(wtLang.tr("Free space on this iPhone: %@", ByteCountFormatter.string(fromByteCount: free, countStyle: .file)))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        if manager.isBackingUp {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 10) {
+                                    ProgressView()
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(wtLang.tr("Backing up…"))
+                                            .font(.subheadline.weight(.semibold))
+                                        if !manager.progressStage.isEmpty {
+                                            Text(manager.progressStage)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
+                                if manager.progressBytesTotal > 0 {
+                                    ProgressView(value: Double(manager.progressBytesDone), total: Double(manager.progressBytesTotal))
+                                    Text(wtLang.tr("Downloaded: %@", ByteCountFormatter.string(fromByteCount: Int64(manager.progressBytesDone), countStyle: .file)))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Text(wtLang.tr("Files: %d", Int(manager.progressFilesDone)))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Button(role: .destructive) {
+                                    manager.cancelBackup()
+                                } label: {
+                                    Text(wtLang.tr("Cancel Backup"))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 11)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                        } else {
+                            Button {
+                                SoundEffects.playTap()
+                                manager.startBackup()
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "externaldrive.badge.timemachine")
+                                        .font(.title2)
+                                        .foregroundStyle(Color.accentColor)
+                                    Text(wtLang.tr("Start Full Backup"))
+                                        .font(.subheadline.weight(.semibold))
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!manager.isTransportReady)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+
+                if !manager.isTransportReady {
+                    TransportGateCard(status: transportStatus) {
+                        transportStatus = TransportGate.check()
+                    }
+                }
+            }
+
+            if manager.backups.isEmpty {
+                WTSectionCard(header: wtLang.tr("Backups"), headerIcon: "externaldrive") {
+                    Text(wtLang.tr("No full backups yet. Start one above — it takes a while, so keep WorkTweaks open."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                }
+            } else {
+                WTSectionCard(header: wtLang.tr("Backups"), headerIcon: "externaldrive") {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(manager.backups.enumerated()), id: \.element.id) { index, backup in
+                            if index > 0 {
+                                Divider()
+                                    .padding(.leading, 14)
+                            }
+                            NavigationLink {
+                                FullBackupBrowserView(backup: backup)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    RowIcon(systemImage: backup.finished ? "externaldrive.fill.checkmark" : "externaldrive.fill")
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(backup.deviceName)
+                                            .font(.subheadline.weight(.medium))
+                                        Text("iOS \(backup.productVersion)")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                        if let date = backup.date {
+                                            Text(date, format: .dateTime.day().month().year().hour().minute())
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Text("\(backup.formattedSize) · \(wtLang.tr(backup.finished ? "Finished" : "Unfinished"))")
+                                            .font(.caption)
+                                            .foregroundStyle(backup.finished ? .secondary : .orange)
+                                    }
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+
+            if let status = manager.statusMessage {
+                WTSectionCard {
+                    Text(status)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                }
+            }
+
+            if let error = manager.lastError {
+                WTSectionCard {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                }
+            }
+        }
+        .navigationTitle(wtLang.tr("Full Device Backup"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button {
+                    manager.refreshBackups()
+                    transportStatus = TransportGate.check()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+            }
+        }
+        .onAppear {
+            manager.refreshBackups()
+            manager.refreshFreeSpace()
+            transportStatus = TransportGate.check()
+        }
+    }
+}
+
+// MARK: - Backup browser
+//
+// Lists ALL files in the backup from Manifest.db — grouped
+// by domain, searchable across domain + path. No filtered
+// subset: every row in the manifest is shown. The browser
+// reads the EDITED duplicate when one exists (so staged
+// edits are visible) and the pristine backup otherwise;
+// the pristine copy is never written by any path here.
+//
+// Jump-to shortcuts go to the two Liquid Glass target
+// locations only — they are shortcuts, not hardcoded edits:
+//   HomeDomain/Library/Preferences/.GlobalPreferences.plist
+//   HomeDomain/Library/Preferences/com.apple.SwiftUI.plist
+
+struct FullBackupBrowserView: View {
+    @EnvironmentObject private var wtLang: WTLangStore
+    @ObservedObject private var manager = FullBackupManager.shared
+    let backup: FullBackupSummary
+
+    @State private var entries: [FullBackupFileEntry] = []
+    @State private var loadError: String? = nil
+    @State private var searchText = ""
+    @State private var showAddFile = false
+
+    /// The dir being browsed: the edited duplicate when one
+    /// exists, else the pristine backup.
+    private var browseDir: URL {
+        manager.hasEditedCopy(for: backup.udid)
+            ? manager.editedDir(for: backup.udid)
+            : manager.pristineDir(for: backup.udid)
+    }
+
+    private var isBrowsingEditedCopy: Bool {
+        manager.hasEditedCopy(for: backup.udid)
+    }
+
+    private var filteredEntries: [FullBackupFileEntry] {
+        guard !searchText.isEmpty else { return entries }
+        let needle = searchText.lowercased()
+        return entries.filter {
+            $0.domain.lowercased().contains(needle)
+                || $0.relativePath.lowercased().contains(needle)
+        }
+    }
+
+    private var groupedEntries: [(domain: String, files: [FullBackupFileEntry])] {
+        let grouped = Dictionary(grouping: filteredEntries, by: \.domain)
+        return grouped.keys.sorted().map { (domain: $0, files: grouped[$0] ?? []) }
+    }
+
+    var body: some View {
+        WTGlassPage {
+            WTSectionCard(
+                header: backup.deviceName,
+                footer: isBrowsingEditedCopy
+                    ? wtLang.tr("Edited copy") + " — " + manager.editedDir(for: backup.udid).path
+                    : wtLang.tr("Pristine copy") + " — " + manager.pristineDir(for: backup.udid).path
+            ) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("iOS \(backup.productVersion) · \(backup.formattedSize) · \(wtLang.tr("Files: %d", entries.count))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(wtLang.tr(backup.finished ? "Finished" : "Unfinished"))
+                        .font(.caption)
+                        .foregroundStyle(backup.finished ? .secondary : .orange)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            }
+
+            // Jump to the Liquid Glass target locations.
+            WTSectionCard(header: wtLang.tr("Jump to Liquid Glass keys"), headerIcon: "magnifyingglass") {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(FullBackupBrowserView.liquidGlassTargets, id: \.self) { target in
+                        Button {
+                            searchText = target
+                        } label: {
+                            Text(target)
+                                .font(.system(.caption, design: .monospaced))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 9)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            WTSectionCard(header: wtLang.tr("Search all files"), headerIcon: "magnifyingglass") {
+                TextField(wtLang.tr("Search"), text: $searchText)
+                    .disableAutocorrection(true)
+                    .textInputAutocapitalization(.never)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+            }
+
+            if let loadError {
+                WTSectionCard {
+                    Text(loadError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                }
+            } else if entries.isEmpty {
+                WTSectionCard {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text(wtLang.tr("Reading the backup…"))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+            } else {
+                ForEach(groupedEntries, id: \.domain) { group in
+                    WTSectionCard(header: group.domain) {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(group.files.enumerated()), id: \.element.id) { index, entry in
+                                if index > 0 {
+                                    Divider()
+                                        .padding(.leading, 14)
+                                }
+                                NavigationLink {
+                                    FullBackupFileDetailView(backup: backup, entry: entry)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(entry.relativePath)
+                                            .font(.system(.caption, design: .monospaced))
+                                            .lineLimit(2)
+                                        Text(ByteCountFormatter.string(fromByteCount: entry.blobSize, countStyle: .file))
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+
+            WTSectionCard {
+                Button {
+                    showAddFile = true
+                } label: {
+                    Label(wtLang.tr("Add File"), systemImage: "plus")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .sheet(isPresented: $showAddFile) {
+                FullBackupAddFileSheet(backup: backup)
+            }
+        }
+        .navigationTitle(wtLang.tr("Browse Backup"))
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            loadEntries()
+        }
+    }
+
+    static let liquidGlassTargets: [String] = [
+        "Library/Preferences/.GlobalPreferences.plist",
+        "Library/Preferences/com.apple.SwiftUI.plist",
+    ]
+
+    private func loadEntries() {
+        let dir = browseDir
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let found = try FullBackupManifestReader.listFiles(backupDir: dir)
+                Task { @MainActor in
+                    self.entries = found
+                    self.loadError = nil
+                }
+            } catch {
+                Task { @MainActor in
+                    self.loadError = (error as? FullBackupManifestError)?.message
+                        ?? wtLang.tr("Could not read this backup's Manifest.db.")
+                }
+            }
+        }
+    }
+}
+
+// MARK: - File detail
+//
+// Shows the blob for one manifest row: domain, path,
+// fileID, size, SHA-1. Plist files open in the general
+// PlistEditor engine (on the EDITED duplicate — the editor
+// never sees the pristine blob); text files open in a plain
+// viewer; anything else shows size + blob hash only.
+//
+// The Manifest inspector dumps the decoded MBFile blob keys
+// for the selected file — that dump is how the first real
+// iOS 27 backup answers the manifest question, and it is
+// recorded to the Log.
+
+struct FullBackupFileDetailView: View {
+    @EnvironmentObject private var wtLang: WTLangStore
+    @ObservedObject private var manager = FullBackupManager.shared
+    let backup: FullBackupSummary
+    let entry: FullBackupFileEntry
+
+    @State private var blobData: Data? = nil
+    @State private var blobMissing = false
+    @State private var inspectorDump: String? = nil
+    @State private var commitMessage: String? = nil
+    @State private var commitFailed = false
+    @State private var isCommitting = false
+    @State private var isPreparingCopy = false
+    @State private var editedBlobPath: String? = nil
+    @State private var showPlistEditor = false
+    @State private var prepareError: String? = nil
+
+    private var isStaged: Bool {
+        manager.isFileStaged(udid: backup.udid, fileID: entry.fileID)
+    }
+
+    private var schemaVerified: Bool {
+        FullBackupManifestSchema.current.verified
+    }
+
+    private var editedBlobURL: URL {
+        manager.editedDir(for: backup.udid).appendingPathComponent(entry.fileID)
+    }
+
+    var body: some View {
+        WTGlassPage {
+            WTSectionCard(header: wtLang.tr("File"), headerIcon: "doc") {
+                VStack(alignment: .leading, spacing: 0) {
+                    detailRow(wtLang.tr("Domain"), entry.domain)
+                    Divider().padding(.leading, 14)
+                    detailRow("Path", entry.relativePath)
+                    Divider().padding(.leading, 14)
+                    detailRow(wtLang.tr("File ID"), entry.fileID)
+                    Divider().padding(.leading, 14)
+                    if let data = blobData {
+                        detailRow(wtLang.tr("Size"), ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file))
+                        Divider().padding(.leading, 14)
+                        detailRow("SHA-1", FullBackupHash.sha1Hex(of: data))
+                    }
+                }
+            }
+
+            if blobMissing {
+                WTSectionCard {
+                    Text(wtLang.tr("Could not read this backup's Manifest.db."))
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                }
+            }
+
+            // Manifest inspector — dumps the decoded
+            // `file`-blob plist keys for this file and
+            // records the dump to the Log.
+            WTSectionCard(footer: wtLang.tr("Manifest dump saved to the Log.")) {
+                Button {
+                    inspectorDump = FullBackupManifestReader.inspectFileBlob(
+                        backupDir: manager.pristineDir(for: backup.udid),
+                        entry: entry
+                    )
+                } label: {
+                    Label(wtLang.tr("Manifest inspector"), systemImage: "list.bullet.rectangle")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            if let inspectorDump {
+                WTSectionCard(header: wtLang.tr("Manifest inspector")) {
+                    Text(inspectorDump)
+                        .font(.system(.caption, design: .monospaced))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                }
+            }
+
+            if entry.isPlist {
+                WTSectionCard(
+                    header: wtLang.tr("Property List"),
+                    footer: wtLang.tr("Edits happen in the edited copy — the pristine backup is never touched.")
+                ) {
+                    Button {
+                        openInPlistEditor()
+                    } label: {
+                        Label(wtLang.tr("Open in Plist Editor"), systemImage: "square.and.pencil")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isPreparingCopy)
+                }
+                .background(
+                    NavigationLink("", destination: Group {
+                        if let editedBlobPath {
+                            PlistEditorView(manager: AppDataManager.shared, path: editedBlobPath, name: entry.relativePath)
+                        }
+                    }, isActive: $showPlistEditor)
+                )
+                if let prepareError {
+                    WTSectionCard {
+                        Text(prepareError)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                    }
+                }
+            } else if let data = blobData, isTextData(data) {
+                NavigationLink {
+                    FullBackupTextViewerView(title: entry.relativePath, data: data)
+                } label: {
+                    WTSectionCard {
+                        HStack {
+                            Image(systemName: "doc.text")
+                                .foregroundStyle(.secondary)
+                            Text(wtLang.tr("Text File"))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .contentShape(Rectangle())
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+
+            // Staged edit + gated commit. While the schema
+            // gate is closed the commit stays disabled with
+            // the honest explanation; the edited file can
+            // still be exported and checked.
+            if isStaged {
+                WTSectionCard(
+                    header: wtLang.tr("Edited copy"),
+                    footer: schemaVerified
+                        ? nil
+                        : wtLang.tr("Manifest.db has not been verified from a real iOS 27 backup yet — whether the device accepts an updated Size on restore is still unknown, so this edit is staged, not committed.")
+                ) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(wtLang.tr("Edit staged — the edited file is saved in the edited copy, but the backup manifest has not been updated yet."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                        Divider().padding(.leading, 14)
+                        Button {
+                            commitEdit()
+                        } label: {
+                            Text(isCommitting ? wtLang.tr("Saving…") : wtLang.tr("Save to backup"))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!schemaVerified || isCommitting)
+                        Divider().padding(.leading, 14)
+                        ShareLink(item: editedBlobURL, preview: SharePreview(entry.relativePath)) {
+                            Label(wtLang.tr("Export Edited File"), systemImage: "square.and.arrow.up")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 11)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if let commitMessage {
+                    WTSectionCard {
+                        Text(commitMessage)
+                            .font(.caption)
+                            .foregroundStyle(commitFailed ? .orange : .secondary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                    }
+                }
+            }
+        }
+        .navigationTitle(entry.relativePath)
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            loadBlob()
+        }
+    }
+
+    private func detailRow(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(label)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 72, alignment: .leading)
+            Text(value)
+                .font(.system(.caption, design: .monospaced))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+    }
+
+    private func loadBlob() {
+        let dir = manager.hasEditedCopy(for: backup.udid)
+            ? manager.editedDir(for: backup.udid)
+            : manager.pristineDir(for: backup.udid)
+        DispatchQueue.global(qos: .userInitiated).async {
+            var data = try? Data(contentsOf: FullBackupManifestReader.blobURL(backupDir: dir, fileID: entry.fileID))
+            if data == nil {
+                data = FullBackupManifestReader.fileBlob(backupDir: dir, fileID: entry.fileID)
+            }
+            let loaded = data
+            Task { @MainActor in
+                self.blobData = loaded
+                self.blobMissing = loaded == nil
+            }
+        }
+    }
+
+    /// Prepare the edited duplicate, then open the blob
+    /// inside it in the general PlistEditor engine.
+    private func openInPlistEditor() {
+        prepareError = nil
+        isPreparingCopy = true
+        manager.prepareEditedCopy(for: backup.udid) { result in
+            Task { @MainActor in
+                self.isPreparingCopy = false
+                switch result {
+                case .success(let dir):
+                    self.editedBlobPath = dir.appendingPathComponent(entry.fileID).path
+                    self.showPlistEditor = true
+                case .failure(let message):
+                    self.prepareError = message
+                }
+            }
+        }
+    }
+
+    /// Commit the staged edit: sync Manifest.db's Size to
+    /// the edited blob's byte count. Gated — see
+    /// FullBackupManifestWriter.
+    private func commitEdit() {
+        guard !isCommitting else { return }
+        isCommitting = true
+        commitMessage = nil
+        commitFailed = false
+        let dir = manager.editedDir(for: backup.udid)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = FullBackupManifestWriter.commitEditedBlob(backupDir: dir, fileID: entry.fileID)
+            Task { @MainActor in
+                self.isCommitting = false
+                switch result {
+                case .success(let message):
+                    self.commitMessage = message
+                    self.commitFailed = false
+                    print("[FullBackup] commit: \(message)")
+                case .failure(let error):
+                    self.commitMessage = error.message
+                    self.commitFailed = true
+                    print("[FullBackup] commit failed: \(error.message)")
+                }
+            }
+        }
+    }
+
+    /// Text when the blob decodes as UTF-8 and holds no NUL
+    /// bytes (a binary file that happens to decode is not
+    /// shown as text).
+    private func isTextData(_ data: Data) -> Bool {
+        guard !data.isEmpty, !data.contains(0),
+              String(data: data, encoding: .utf8) != nil else { return false }
+        return true
+    }
+}
+
+// MARK: - Plain text viewer
+
+struct FullBackupTextViewerView: View {
+    let title: String
+    let data: Data
+
+    var body: some View {
+        ScrollView {
+            Text(String(data: data, encoding: .utf8) ?? "")
+                .font(.system(.body, design: .monospaced))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - Add file to the edited backup
+//
+// New blob + new Manifest.db row. The content is typed as
+// text (plist / text adds). Gated on the manifest schema
+// like the commit: while unverified the button stays
+// disabled with the honest explanation.
+
+struct FullBackupAddFileSheet: View {
+    @EnvironmentObject private var wtLang: WTLangStore
+    @ObservedObject private var manager = FullBackupManager.shared
+    let backup: FullBackupSummary
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var domain = "HomeDomain"
+    @State private var relativePath = ""
+    @State private var content = ""
+    @State private var message: String? = nil
+    @State private var failed = false
+    @State private var isWorking = false
+    @State private var isPreparingCopy = false
+
+    private var schemaVerified: Bool {
+        FullBackupManifestSchema.current.verified
+    }
+
+    var body: some View {
+        NavigationStack {
+            WTGlassPage {
+                WTSectionCard(
+                    header: wtLang.tr("Add File"),
+                    footer: schemaVerified
+                        ? wtLang.tr("Edits happen in the edited copy — the pristine backup is never touched.")
+                        : wtLang.tr("Manifest.db has not been verified from a real iOS 27 backup yet — whether the device accepts an updated Size on restore is still unknown, so this edit is staged, not committed.")
+                ) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        TextField("HomeDomain", text: $domain)
+                            .disableAutocorrection(true)
+                            .textInputAutocapitalization(.never)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                        Divider().padding(.leading, 14)
+                        TextField("Library/Preferences/com.example.plist", text: $relativePath)
+                            .disableAutocorrection(true)
+                            .textInputAutocapitalization(.never)
+                            .font(.system(.body, design: .monospaced))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                        Divider().padding(.leading, 14)
+                        TextEditor(text: $content)
+                            .font(.system(.body, design: .monospaced))
+                            .frame(minHeight: 160)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                    }
+                }
+
+                if let message {
+                    WTSectionCard {
+                        Text(message)
+                            .font(.caption)
+                            .foregroundStyle(failed ? .orange : .secondary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                    }
+                }
+
+                WTSectionCard {
+                    Button {
+                        addFile()
+                    } label: {
+                        Text(isWorking ? wtLang.tr("Saving…") : wtLang.tr("Add File"))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 11)
+                            .contentShape(Rectangle())
+                    }
+                    .disabled(!schemaVerified || isWorking || isPreparingCopy
+                        || domain.trimmingCharacters(in: .whitespaces).isEmpty
+                        || relativePath.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .navigationTitle(wtLang.tr("Add File"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(wtLang.tr("Cancel")) { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func addFile() {
+        guard !isWorking else { return }
+        isWorking = true
+        isPreparingCopy = true
+        message = nil
+        failed = false
+        let domain = domain.trimmingCharacters(in: .whitespaces)
+        let relativePath = relativePath.trimmingCharacters(in: .whitespaces)
+        let data = Data(content.utf8)
+        manager.prepareEditedCopy(for: backup.udid) { result in
+            switch result {
+            case .failure(let error):
+                Task { @MainActor in
+                    self.isWorking = false
+                    self.isPreparingCopy = false
+                    self.message = error
+                    self.failed = true
+                }
+            case .success(let dir):
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let addResult = FullBackupManifestWriter.addFile(
+                        backupDir: dir, domain: domain, relativePath: relativePath, data: data
+                    )
+                    Task { @MainActor in
+                        self.isWorking = false
+                        self.isPreparingCopy = false
+                        switch addResult {
+                        case .success(let message):
+                            self.message = message
+                            self.failed = false
+                            print("[FullBackup] add file: \(message)")
+                        case .failure(let error):
+                            self.message = error.message
+                            self.failed = true
+                            print("[FullBackup] add file failed: \(error.message)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -146,6 +146,36 @@ struct BackupView: View {
                     PhotoRestoreView()
                 }
 
+                // Full Device Backup: a complete backup of
+                // this iPhone made on-device, browsed and
+                // edited in-app (Liquid Glass keys) — the
+                // FullBackupView owns the whole flow.
+                WTSectionCard(header: wtLang.tr("Full Device Backup"), headerIcon: "externaldrive.fill") {
+                    NavigationLink {
+                        FullBackupView()
+                    } label: {
+                        HStack {
+                            Image(systemName: "externaldrive.fill")
+                                .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(wtLang.tr("Full Device Backup"))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Text(wtLang.tr("A full backup of this iPhone, made on-device — browse every file in it and edit the Liquid Glass keys inside it."))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 if let error = manager.lastError {
                     WTSectionCard {
                         Text(error)
