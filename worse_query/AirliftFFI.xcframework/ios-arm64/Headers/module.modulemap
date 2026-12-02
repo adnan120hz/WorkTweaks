@@ -3,15 +3,20 @@
 // build-products include/ dir, so a module.modulemap in each framework
 // collides ("Multiple commands produce .../include/module.modulemap").
 // WorkTweaksBackupFFI therefore ships NO module.modulemap of its own —
-// its module is declared here, next to AirliftFFI's. Both umbrella
-// headers (airlift.h, worktweaks_backup.h) land in the same include/
-// dir, so both declarations resolve.
+// its module is declared here, next to AirliftFFI's.
+//
+// One umbrella per directory: Clang rejects two umbrella headers in
+// the SAME directory ("umbrella for module 'AirliftFFI' already covers
+// this directory"), so the backup umbrella lives in a subdirectory:
+// the header is at include/WorkTweaksBackupFFI/worktweaks_backup.h and
+// is named here by its relative path. Both modules resolve from this
+// one file.
 module AirliftFFI {
     umbrella header "airlift.h"
     export *
 }
 
 module WorkTweaksBackupFFI {
-    umbrella header "worktweaks_backup.h"
+    umbrella header "WorkTweaksBackupFFI/worktweaks_backup.h"
     export *
 }

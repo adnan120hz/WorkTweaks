@@ -196,7 +196,15 @@ build-ipa run 46870100217). Fix: this crate ships NO
 xcframework skeleton). The `WorkTweaksBackupFFI` module is declared
 in AirliftFFI's committed
 `worse_query/AirliftFFI.xcframework/ios-arm64/Headers/module.modulemap`,
-next to the `AirliftFFI` declaration — one file, both modules. Both
-umbrella headers land in the same `include/` dir, so both resolve.
-Do NOT re-add a modulemap to this crate: the next build-ipa will
-fail the same way.
+next to the `AirliftFFI` declaration — one file, both modules.
+
+Second half of the fix (build-ipa run 46872101835): one umbrella per
+directory — Clang rejects two umbrella headers in the SAME directory
+(`umbrella for module 'AirliftFFI' already covers this directory`), so
+a combined map with both umbrellas at the top level does NOT work.
+The backup header therefore lives in a subdirectory:
+`rust-core/include/WorkTweaksBackupFFI/worktweaks_backup.h`, and the
+combined map names it by its relative path
+(`umbrella header "WorkTweaksBackupFFI/worktweaks_backup.h"`). Do NOT
+move the header back to the top level and do NOT re-add a modulemap
+to this crate: the next build-ipa will fail the same way.
