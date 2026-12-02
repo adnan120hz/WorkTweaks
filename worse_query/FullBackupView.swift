@@ -1,11 +1,15 @@
 import SwiftUI
 
-// MARK: - Disable Full Liquid Glass page (Phase 1 + Phase 2)
+// MARK: - Disable Full Liquid Glass page (Phase 1 + Phase 2 + Phase 3)
 //
 // Lists full backups of this iPhone, starts a new one, and
-// opens the backup browser. Restore is NOT here: Phase 3
-// is gated off (FullBackupRestore.gateEnabled == false)
-// and no UI calls it.
+// opens the backup browser. Restore IS here: the Restore
+// section lists ONLY backups with saved modifications, and
+// the confirm view (FullBackupRestoreConfirmView) runs the
+// pre-restore checks before a full restore of the MODIFIED
+// backup. A raw/unmodified backup is never restorable —
+// it does not appear in the Restore section and no restore
+// action exists for it anywhere on this page.
 //
 // iOS range 26.0 – 27.3 beta 1, enforced by
 // SupportInfo.normalDeployGate — the same gate as Normal
@@ -23,6 +27,7 @@ struct FullBackupView: View {
     @EnvironmentObject private var wtLang: WTLangStore
     @ObservedObject private var manager = FullBackupManager.shared
     @State private var transportStatus = TransportGate.check()
+    @State private var restoreBackup: FullBackupSummary? = nil
 
     var body: some View {
         WTGlassPage {
@@ -192,6 +197,79 @@ struct FullBackupView: View {
                 }
             }
 
+            // Restore — MODIFIED backups only (user hard rule
+            // 2026-12-02). A backup with no saved modifications
+            // never appears here, and no restore action exists
+            // for a raw backup anywhere on this page. The list
+            // is filtered by manager.hasSavedModifications, and
+            // the confirm view re-checks before restoring.
+            if manager.gateReason == nil {
+                let modifiedBackups = manager.backups.filter { manager.hasSavedModifications(udid: $0.udid) }
+                WTSectionCard(header: wtLang.tr("Restore"), headerIcon: "arrow.counterclockwise") {
+                    if modifiedBackups.isEmpty {
+                        Text(wtLang.tr("No modified backups yet — save an edit first."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                    } else {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(modifiedBackups.enumerated()), id: \.element.id) { pair in
+                                let index = pair.offset
+                                let backup = pair.element
+                                if index > 0 {
+                                    Divider()
+                                        .padding(.leading, 14)
+                                }
+                                let modified = manager.modifiedFiles(udid: backup.udid)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 12) {
+                                        RowIcon(systemImage: "externaldrive.fill.checkmark")
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(backup.deviceName)
+                                                .font(.subheadline.weight(.medium))
+                                            Text("iOS \(backup.productVersion)")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                            if let date = backup.date {
+                                                Text(date, format: .dateTime.day().month().year().hour().minute())
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            Text("\(backup.formattedSize) · \(wtLang.tr(backup.finished ? "Finished" : "Unfinished"))")
+                                                .font(.caption)
+                                                .foregroundStyle(backup.finished ? Color.secondary : Color.orange)
+                                            Text(wtLang.tr("%d modified file(s)", modified.count))
+                                                .font(.caption.weight(.semibold))
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                    ForEach(modified.prefix(3)) { file in
+                                        Text("\(file.domain)/\(file.relativePath)")
+                                            .font(.system(.caption, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Button {
+                                        SoundEffects.playTap()
+                                        restoreBackup = backup
+                                    } label: {
+                                        Label(wtLang.tr("Restore"), systemImage: "arrow.counterclockwise")
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 11)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+
             if let status = manager.statusMessage {
                 WTSectionCard {
                     Text(status)
@@ -229,6 +307,9 @@ struct FullBackupView: View {
             manager.refreshFreeSpace()
             transportStatus = TransportGate.check()
         }
+        .sheet(item: $restoreBackup) { backup in
+            FullBackupRestoreConfirmView(backup: backup, modifiedFiles: manager.modifiedFiles(udid: backup.udid))
+        }
     }
 }
 
@@ -237,7 +318,7 @@ struct FullBackupView: View {
 // Lists ALL files in the backup from Manifest.db — grouped
 // by domain, searchable across domain + path. No filtered
 // subset: every row in the manifest is shown. The browser
-// reads the EDITED duplicate when one exists (so staged
+// reads the EDITED duplicate when one exists (so saved
 // edits are visible) and the pristine backup otherwise;
 // the pristine copy is never written by any path here.
 //
@@ -457,13 +538,15 @@ struct FullBackupFileDetailView: View {
     @State private var editedBlobPath: String? = nil
     @State private var showPlistEditor = false
     @State private var prepareError: String? = nil
+    @State private var showRestorePrompt = false
+    @State private var showRestoreConfirm = false
 
-    private var isStaged: Bool {
+    /// True when the blob in the edited copy differs from the
+    /// pristine blob — i.e. this file has a saved edit.
+    /// (The manager API is still named isFileStaged; this
+    /// view-local name is the view's own wording.)
+    private var isEdited: Bool {
         manager.isFileStaged(udid: backup.udid, fileID: entry.fileID)
-    }
-
-    private var schemaVerified: Bool {
-        FullBackupManifestSchema.current.verified
     }
 
     private var editedBlobURL: URL {
@@ -582,19 +665,19 @@ struct FullBackupFileDetailView: View {
                 .buttonStyle(.plain)
             }
 
-            // Staged edit + gated commit. While the schema
-            // gate is closed the commit stays disabled with
-            // the honest explanation; the edited file can
-            // still be exported and checked.
-            if isStaged {
+            // Saved edit + commit. Save writes the edit into
+            // the backup for real (blob rewritten, Manifest.db
+            // Size updated) — the honest caveat is that the
+            // device has not yet proven it accepts the edit
+            // on restore. The edited file can still be
+            // exported and checked.
+            if isEdited {
                 WTSectionCard(
                     header: wtLang.tr("Edited copy"),
-                    footer: schemaVerified
-                        ? nil
-                        : wtLang.tr("Manifest.db has not been verified from a real iOS 27 backup yet — whether the device accepts an updated Size on restore is still unknown, so this edit is staged, not committed.")
+                    footer: wtLang.tr("This edit is saved into the backup. Whether the device accepts it on restore is unverified until a restore is tested.")
                 ) {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(wtLang.tr("Edit staged — the edited file is saved in the edited copy, but the backup manifest has not been updated yet."))
+                        Text(wtLang.tr("Edit saved — the edited file is saved in the edited copy and the backup manifest has been updated."))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -610,7 +693,7 @@ struct FullBackupFileDetailView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(!schemaVerified || isCommitting)
+                        .disabled(isCommitting)
                         Divider().padding(.leading, 14)
                         ShareLink(item: editedBlobURL, preview: SharePreview(entry.relativePath)) {
                             Label(wtLang.tr("Export Edited File"), systemImage: "square.and.arrow.up")
@@ -638,6 +721,17 @@ struct FullBackupFileDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             loadBlob()
+        }
+        // "Ready to restore?" — hardcoded English, exactly as
+        // the user worded it (not via WTLang). "Later" dismisses
+        // only; "Now" opens the restore confirm sheet for this
+        // backup, which lists the saved modifications.
+        .alert("Ready to restore?", isPresented: $showRestorePrompt) {
+            Button("Later", role: .cancel) {}
+            Button("Now") { showRestoreConfirm = true }
+        }
+        .sheet(isPresented: $showRestoreConfirm) {
+            FullBackupRestoreConfirmView(backup: backup, modifiedFiles: manager.modifiedFiles(udid: backup.udid))
         }
     }
 
@@ -692,9 +786,10 @@ struct FullBackupFileDetailView: View {
         }
     }
 
-    /// Commit the staged edit: sync Manifest.db's Size to
-    /// the edited blob's byte count. Gated — see
-    /// FullBackupManifestWriter.
+    /// Save the edit into the backup: sync Manifest.db's Size
+    /// to the edited blob's byte count (FullBackupManifestWriter
+    /// does the write). On success the "Ready to restore?"
+    /// popup offers the restore flow for this backup.
     private func commitEdit() {
         guard !isCommitting else { return }
         isCommitting = true
@@ -710,6 +805,7 @@ struct FullBackupFileDetailView: View {
                     self.commitMessage = message
                     self.commitFailed = false
                     print("[FullBackup] commit: \(message)")
+                    self.showRestorePrompt = true
                 case .failure(let error):
                     self.commitMessage = error.message
                     self.commitFailed = true
@@ -750,9 +846,9 @@ struct FullBackupTextViewerView: View {
 // MARK: - Add file to the edited backup
 //
 // New blob + new Manifest.db row. The content is typed as
-// text (plist / text adds). Gated on the manifest schema
-// like the commit: while unverified the button stays
-// disabled with the honest explanation.
+// text (plist / text adds). The add writes into the edited
+// copy for real; whether the device accepts it on restore
+// is unverified until a restore is tested.
 
 struct FullBackupAddFileSheet: View {
     @EnvironmentObject private var wtLang: WTLangStore
@@ -767,19 +863,15 @@ struct FullBackupAddFileSheet: View {
     @State private var failed = false
     @State private var isWorking = false
     @State private var isPreparingCopy = false
-
-    private var schemaVerified: Bool {
-        FullBackupManifestSchema.current.verified
-    }
+    @State private var showRestorePrompt = false
+    @State private var showRestoreConfirm = false
 
     var body: some View {
         NavigationStack {
             WTGlassPage {
                 WTSectionCard(
                     header: wtLang.tr("Add File"),
-                    footer: schemaVerified
-                        ? wtLang.tr("Edits happen in the edited copy — the pristine backup is never touched.")
-                        : wtLang.tr("Manifest.db has not been verified from a real iOS 27 backup yet — whether the device accepts an updated Size on restore is still unknown, so this edit is staged, not committed.")
+                    footer: wtLang.tr("This edit is saved into the backup. Whether the device accepts it on restore is unverified until a restore is tested.")
                 ) {
                     VStack(alignment: .leading, spacing: 0) {
                         TextField("HomeDomain", text: $domain)
@@ -822,7 +914,7 @@ struct FullBackupAddFileSheet: View {
                             .padding(.vertical, 11)
                             .contentShape(Rectangle())
                     }
-                    .disabled(!schemaVerified || isWorking || isPreparingCopy
+                    .disabled(isWorking || isPreparingCopy
                         || domain.trimmingCharacters(in: .whitespaces).isEmpty
                         || relativePath.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
@@ -833,6 +925,17 @@ struct FullBackupAddFileSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(wtLang.tr("Cancel")) { dismiss() }
                 }
+            }
+            // Same "Ready to restore?" popup as after Save
+            // (hardcoded English, exactly as the user worded
+            // it — not via WTLang). "Later" dismisses only;
+            // "Now" opens the restore confirm sheet.
+            .alert("Ready to restore?", isPresented: $showRestorePrompt) {
+                Button("Later", role: .cancel) {}
+                Button("Now") { showRestoreConfirm = true }
+            }
+            .sheet(isPresented: $showRestoreConfirm) {
+                FullBackupRestoreConfirmView(backup: backup, modifiedFiles: manager.modifiedFiles(udid: backup.udid))
             }
         }
     }
@@ -868,6 +971,7 @@ struct FullBackupAddFileSheet: View {
                             self.message = message
                             self.failed = false
                             print("[FullBackup] add file: \(message)")
+                            self.showRestorePrompt = true
                         case .failure(let error):
                             self.message = error.message
                             self.failed = true

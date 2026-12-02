@@ -35,8 +35,12 @@ import WorkTweaksBackupFFI
 //       relative_path, dest_path, out_error) -> Int32
 //   al_backup_will_encrypt(pairing_path,
 //       out_will_encrypt, out_error) -> Int32
-//   al_restore_start(...) — EXISTS in Rust but Swift must
-//       NEVER call it in this build; see FullBackupRestore.
+//   al_restore_start(...) — called ONLY from
+//       FullBackupRestore.restore, which
+//       FullBackupManager.startRestore runs after the
+//       modified-only checks (edited duplicate + saved
+//       modifications vs the pristine copy). A raw backup
+//       is never restorable.
 //
 // Logging follows the codebase style: print with a
 // [FullBackup] prefix.
@@ -87,6 +91,21 @@ final class FullBackupManager: ObservableObject {
     @Published var lastError: String? = nil
     @Published var freeSpaceBytes: Int64? = nil
     @Published var isPreparingEditedCopy = false
+
+    // MARK: - Restore state (Phase 3)
+    //
+    // Written by handleRestoreProgress during a restore
+    // run and by startRestore on completion. The restore
+    // progress fields are separate from the backup ones
+    // so a restore never overwrites backup progress.
+
+    @Published var isRestoring = false
+    @Published var restoreBytesDone: UInt64 = 0
+    @Published var restoreBytesTotal: UInt64 = 0
+    @Published var restoreFilesDone: UInt32 = 0
+    @Published var restoreStage: String = ""
+    @Published var restoreStatusMessage: String? = nil
+    @Published var restoreError: String? = nil
 
     /// Set when the user taps Cancel Backup; the running
     /// FFI call's completion reports "cancelled" instead of
@@ -459,6 +478,90 @@ final class FullBackupManager: ObservableObject {
         // keep-alive stops there too.
     }
 
+    // MARK: - Restore start (Phase 3)
+    //
+    // Restores the MODIFIED backup only. Same pre-check
+    // shape as startBackup (iOS gate, then transport),
+    // plus the modified-only verification: a backup with no
+    // saved modifications is refused honestly and no
+    // restore runs. The FFI restore runs off the main
+    // thread with the audio keep-alive held, like a backup
+    // run. Restore has never run on any device — the first
+    // restore on the test phone is the real test.
+
+    func startRestore(backup: FullBackupSummary) {
+        guard !isRestoring else { return }
+        restoreError = nil
+        restoreStatusMessage = nil
+        if let reason = gateReason {
+            restoreError = reason
+            print("[FullBackup] restore refused (iOS gate): \(reason)")
+            return
+        }
+        guard isTransportReady else {
+            restoreError = "Pairing file and VPN tunnel are required before a restore. Go to Sandbox → Utilities → Get Pairing File + VPN Status."
+            print("[FullBackup] restore refused (transport not ready)")
+            return
+        }
+        guard hasSavedModifications(udid: backup.udid) else {
+            restoreError = "This backup has no saved changes — restore runs only on the modified backup."
+            print("[FullBackup] restore refused (no saved modifications for \(backup.udid))")
+            return
+        }
+
+        isRestoring = true
+        restoreBytesDone = 0
+        restoreBytesTotal = 0
+        restoreFilesDone = 0
+        restoreStage = ""
+        keepAlive.startAudio()
+        print("[FullBackup] starting restore of the edited backup for \(backup.udid)")
+
+        let edited = editedDir(for: backup.udid)
+        let udid = backup.udid
+        let pairingPath = PairingController.pairingFilePath()
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            let result = FullBackupRestore.restore(backupDir: edited, udid: udid, pairingPath: pairingPath)
+            Task { @MainActor in
+                // `self` is already the non-optional value unwrapped by
+                // the outer `[weak self]` guard above; no second unwrap.
+                self.keepAlive.stopAudio()
+                self.isRestoring = false
+                switch result {
+                case .success(let message):
+                    self.restoreStatusMessage = L("Restore finished. The iPhone is rebooting.")
+                    print("[FullBackup] restore finished: \(message)")
+                case .failure(let error):
+                    let detail: String
+                    switch error {
+                    case .preCheckFailed(let message), .restoreFailed(let message):
+                        detail = message
+                    }
+                    self.restoreError = detail
+                    print("[FullBackup] restore failed: \(detail)")
+                }
+            }
+        }
+    }
+
+    // MARK: - Modified-backup detection (Phase 3)
+
+    /// True when the edited duplicate for this UDID has
+    /// saved modifications vs the pristine backup. False
+    /// when there is no edited copy or no differences.
+    func hasSavedModifications(udid: String) -> Bool {
+        !modifiedFiles(udid: udid).isEmpty
+    }
+
+    /// The files that differ between the edited duplicate
+    /// and the pristine backup, sorted by domain then path.
+    /// [] when there is no edited copy or no differences.
+    func modifiedFiles(udid: String) -> [FullBackupModifiedFile] {
+        FullBackupModifiedFiles.modifiedFiles(pristineDir: pristineDir(for: udid), editedDir: editedDir(for: udid))
+    }
+
     // MARK: - C-callback trampolines (nonisolated)
     //
     // The FFI callbacks cannot capture Swift state, so they
@@ -478,6 +581,20 @@ final class FullBackupManager: ObservableObject {
             shared.progressBytesTotal = bytesTotal
             shared.progressFilesDone = filesDone
             shared.progressStage = stage
+        }
+    }
+
+    /// Restore-progress trampoline: mirrors handleProgress
+    /// but writes the RESTORE fields, so a restore run never
+    /// overwrites backup progress. Called from the
+    /// al_restore_start progress callback in
+    /// FullBackupRestore.restore.
+    nonisolated static func handleRestoreProgress(bytesDone: UInt64, bytesTotal: UInt64, filesDone: UInt32, stage: String) {
+        Task { @MainActor in
+            shared.restoreBytesDone = bytesDone
+            shared.restoreBytesTotal = bytesTotal
+            shared.restoreFilesDone = filesDone
+            shared.restoreStage = stage
         }
     }
 

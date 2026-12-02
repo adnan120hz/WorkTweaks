@@ -1,43 +1,36 @@
 import Foundation
 import WorkTweaksBackupFFI
 
-// MARK: - Full backup restore (Phase 3 — GATED OFF)
+// MARK: - Full backup restore (Phase 3)
 //
-// The restore entry point exists so the Phase 3 task has
-// the checks and the FFI call wired up — but it can NEVER
-// run in this build:
+// Restores the MODIFIED backup — the edited duplicate
+// (<UDID>-edited) — and ONLY that. A raw/unmodified backup
+// must NEVER be restored: preRestoreChecks refuses it
+// (checkIsModified verifies the dir name AND that the
+// edited manifest actually differs from the pristine copy).
+// There is no unmodified-restore test — the first restore
+// on the test phone uses a modified backup (user hard rule
+// 2026-12-02).
 //
-//   * gateEnabled is false, and restore() refuses with an
-//     honest error unless it is true.
-//   * NO UI calls restore(). There is no restore button,
-//     no restore row, and no confirmation screen in this
-//     build.
-//
-// Why: restore is whole-backup-or-nothing, reboots the
-// device, and the worst case is a failed boot needing a
-// recovery-mode firmware restore (data loss without a valid
-// backup elsewhere). Per the design doc, restore is only
-// offered after an unmodified-backup restore test succeeds
-// on the test phone. Until then the backup that gets
-// restored is the MODIFIED backup in principle — but no
-// restore runs at all.
+// Why restore is high risk: it is whole-backup-or-nothing,
+// reboots the device, and the worst case is a failed boot
+// needing a recovery-mode firmware restore (data loss
+// without a valid backup elsewhere). The UI must show the
+// plain-language High Risk confirmation before restore
+// starts, and restore has never run on any device yet —
+// the first restore on the test phone is the real test.
 
 enum FullBackupRestore {
 
-    /// Hard gate. False in this build; flipping it alone
-    /// enables nothing in the UI (there is no UI that calls
-    /// restore()).
-    static let gateEnabled = false
-
     enum RestoreError: Error {
-        case gateClosed(String)
         case preCheckFailed(String)
         case restoreFailed(String)
     }
 
-    /// Restore the backup at `backupDir` (the MODIFIED /
-    /// edited backup, never the raw one — the user-confirmed
-    /// flow). Refuses unless gateEnabled is true.
+    /// Restore the backup at `backupDir` — the MODIFIED /
+    /// edited backup (<UDID>-edited), never a raw backup.
+    /// preRestoreChecks refuses a raw or unmodified backup
+    /// before any FFI call runs.
     ///
     /// Blocks; call off the main thread. The device reboots
     /// at the end (RestoreShouldReboot).
@@ -46,9 +39,6 @@ enum FullBackupRestore {
         udid: String,
         pairingPath: String
     ) -> Result<String, RestoreError> {
-        guard gateEnabled else {
-            return .failure(.gateClosed("Restore is not available in this build. It stays off until an unmodified backup has been restored successfully on the test phone."))
-        }
         switch preRestoreChecks(backupDir: backupDir, udid: udid) {
         case .failure(let error):
             return .failure(error)
@@ -73,7 +63,7 @@ enum FullBackupRestore {
                         },
                         nil,
                         { _, bytesDone, bytesTotal, filesDone, stage in
-                            FullBackupManager.handleProgress(
+                            FullBackupManager.handleRestoreProgress(
                                 bytesDone: bytesDone,
                                 bytesTotal: bytesTotal,
                                 filesDone: filesDone,
@@ -109,6 +99,7 @@ enum FullBackupRestore {
         if case .failure(let error) = checkNotEncrypted(backupDir: backupDir) { return .failure(error) }
         if case .failure(let error) = checkManifestReadable(backupDir: backupDir) { return .failure(error) }
         if case .failure(let error) = checkBackupDirMatchesUDID(backupDir: backupDir, udid: udid) { return .failure(error) }
+        if case .failure(let error) = checkIsModified(backupDir: backupDir, udid: udid) { return .failure(error) }
         return .success(())
     }
 
@@ -160,13 +151,31 @@ enum FullBackupRestore {
         return .success(())
     }
 
-    /// The backup dir's name must be the UDID being
-    /// restored — restoring the wrong device's backup is a
-    /// mistake this check exists to catch.
+    /// The backup dir's name must be "<UDID>-edited" — the
+    /// edited duplicate. A raw "<UDID>" dir is refused:
+    /// restore runs ONLY on the modified backup, never on
+    /// a raw backup.
     static func checkBackupDirMatchesUDID(backupDir: URL, udid: String) -> Result<Void, RestoreError> {
-        guard backupDir.lastPathComponent == udid || backupDir.lastPathComponent == "\(udid)-edited" else {
-            return .failure(.preCheckFailed("Backup directory \(backupDir.lastPathComponent) does not match UDID \(udid) — refusing to restore."))
+        guard backupDir.lastPathComponent == "\(udid)-edited" else {
+            return .failure(.preCheckFailed("Backup directory \(backupDir.lastPathComponent) is not the edited backup \(udid)-edited — restore runs only on the modified backup, never on a raw backup."))
         }
+        return .success(())
+    }
+
+    /// The edited backup must actually have saved
+    /// modifications vs the pristine copy. The dir name
+    /// alone is not enough — an untouched "<UDID>-edited"
+    /// duplicate (no manifest differences) is refused.
+    static func checkIsModified(backupDir: URL, udid: String) -> Result<Void, RestoreError> {
+        guard backupDir.lastPathComponent == "\(udid)-edited" else {
+            return .failure(.preCheckFailed("This is not the edited backup — restore runs only on the modified backup (\(udid)-edited), never on a raw backup."))
+        }
+        let pristineDir = backupDir.deletingLastPathComponent().appendingPathComponent(udid, isDirectory: true)
+        let modified = FullBackupModifiedFiles.modifiedFiles(pristineDir: pristineDir, editedDir: backupDir)
+        guard !modified.isEmpty else {
+            return .failure(.preCheckFailed("This edited backup has no saved changes yet — restore runs only on a backup with saved modifications."))
+        }
+        print("[FullBackup] pre-restore: \(modified.count) modified file(s) in the edited backup")
         return .success(())
     }
 

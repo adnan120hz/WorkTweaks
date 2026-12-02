@@ -5,8 +5,10 @@ import CryptoKit
 // MARK: - Full backup manifest (Manifest.db)
 //
 // Reads a device backup's Manifest.db — the same file the
-// backup browser lists and the inspector dumps — and, behind
-// the ManifestSchema gate, updates it after an edit.
+// backup browser lists and the inspector dumps — and
+// updates it after an edit (Size only — there is no
+// content-hash field). Edits commit for real into the
+// EDITED duplicate; the pristine backup is never written.
 //
 // Schema, verified 2026-12-02 against a synthesised fixture
 // backup (~/workspace/fullbackup-fixture/<UDID>/, 5 rows) and
@@ -28,15 +30,16 @@ import CryptoKit
 //    because none exists.
 //  * The fixture has NO Manifest.mbdx. Real backups made by
 //    the Rust backup path do carry one (the device uploads
-//    it), but its modern layout is unverified — so the writer
-//    refuses to touch a backup that has one until the schema
-//    record names a verified mbdx strategy.
+//    it). Its modern layout is unverified, so after a
+//    successful DB write the writer rebuilds it in the
+//    documented legacy layout and reports honestly if the
+//    rebuild fails.
 //
-// The gate (FullBackupManifestSchema.verified) stays FALSE
-// until a REAL iOS 27 backup's Manifest.db row has been
-// dumped in-app via the inspector and the schema recorded.
-// The fixture proves the format; only a real backup proves
-// iOS 27 still uses it. Nothing below guesses past that.
+// Honest caveat that still stands: the fixture proves the
+// format; only a real iOS 27 backup — and a restore of an
+// edited backup on the test phone — proves iOS 27 accepts
+// an updated Size on restore. Nothing below guesses past
+// that.
 
 // MARK: - SHA-1 (blob names)
 
@@ -143,6 +146,36 @@ enum FullBackupManifestReader {
         return Data(bytes: bytes, count: count)
     }
 
+    /// All raw `file` blobs in the manifest, keyed by
+    /// fileID, read in ONE connection. Used by the
+    /// modified-backup comparison so a 100k-file backup is
+    /// not re-opened per row. Nil when Manifest.db is
+    /// missing or cannot be read.
+    static func rawFileBlobs(backupDir: URL) -> [String: Data]? {
+        let dbPath = backupDir.appendingPathComponent("Manifest.db").path
+        guard FileManager.default.fileExists(atPath: dbPath) else { return nil }
+        var handle: OpaquePointer?
+        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
+        guard dbPath.withCString({ sqlite3_open_v2($0, &handle, flags, nil) }) == SQLITE_OK,
+              let handle else {
+            if let handle { sqlite3_close(handle) }
+            return nil
+        }
+        defer { sqlite3_close(handle) }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, "SELECT fileID, file FROM Files", -1, &stmt, nil) == SQLITE_OK,
+              let stmt else { return nil }
+        defer { sqlite3_finalize(stmt) }
+        var out: [String: Data] = [:]
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            guard let fileID = columnText(stmt, 0),
+                  sqlite3_column_type(stmt, 1) == SQLITE_BLOB,
+                  let bytes = sqlite3_column_blob(stmt, 1) else { continue }
+            out[fileID] = Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 1)))
+        }
+        return out
+    }
+
     /// The blob file on disk, by fileID. Unencrypted backups
     /// store the raw file bytes under this name.
     static func blobURL(backupDir: URL, fileID: String) -> URL {
@@ -182,7 +215,7 @@ enum FullBackupManifestReader {
     /// backup answers the manifest question — the dump goes
     /// to the Log (print, [FullBackup] prefix) and is shown
     /// in the UI. It also records the observed keys into the
-    /// schema record (verified stays false).
+    /// schema record.
     static func inspectFileBlob(backupDir: URL, entry: FullBackupFileEntry) -> String {
         var lines: [String] = []
         lines.append("[FullBackup] inspector: \(entry.domain)/\(entry.relativePath)")
@@ -233,25 +266,26 @@ struct FullBackupManifestError: Error {
     let message: String
 }
 
-// MARK: - Manifest schema policy (the Phase 2 gate)
+// MARK: - Manifest schema record (inspector observations)
 //
-// `verified` is FALSE until a real iOS 27 backup's
-// Manifest.db row has been dumped in-app via the inspector
-// and the schema recorded. While false, the "Save to backup"
-// commit is DISABLED — the edited plist can be staged and
-// exported, but the manifest is never touched. The gate is
-// opened only by FullBackupManifestSchema.markVerified(),
-// which no UI in this build calls.
+// The schema record holds what the inspector has OBSERVED
+// in a dumped Manifest.db row: the MBFile keys, the Size
+// key name, and the template values (Mode, ProtectionClass,
+// UserID, GroupID) used when adding a file. It is a record,
+// not a gate — commits no longer wait on it. Template
+// values recorded here are preferred; when none are
+// recorded, addFile derives them from the first row of the
+// same backup's Manifest.db instead of guessing.
 
 struct FullBackupManifestSchema: Codable {
-    var verified: Bool = false
     /// MBFile keys seen in the last inspector dump.
     var observedFileBlobKeys: [String] = []
     /// The Size key name once observed ("Size"). Nil until
     /// a dump has recorded it.
     var sizeKey: String? = nil
     /// Template values for add-file, taken from a dumped
-    /// row — never guessed. Nil until a dump recorded them.
+    /// row — never guessed. Nil until a dump recorded them
+    /// or addFile derived them from the backup itself.
     var templateMode: Int? = nil
     var templateProtectionClass: Int? = nil
     var templateUserID: Int? = nil
@@ -259,18 +293,13 @@ struct FullBackupManifestSchema: Codable {
     /// Manifest.mbdx as observed in the dumped backup.
     var mbdxPresent: Bool? = nil
     var mbdxHeaderHex: String? = nil
-    /// How to handle Manifest.mbdx on commit. "unresolved"
-    /// (default) refuses the commit when an mbdx exists.
-    /// "rebuildLegacy26" rebuilds it in the documented
-    /// legacy layout — settable only by markVerified after
-    /// a real iOS 27 mbdx dump matches that layout.
-    var mbdxStrategy: String = "unresolved"
     var recordedUDID: String? = nil
     var recordedDate: Date? = nil
 
     /// The 10 MBFile keys the fixture (and the documented
-    /// format) carry. A real dump must show all of them
-    /// before the gate can open.
+    /// format) carry. A real dump should show all of them;
+    /// the inspector output is checked against this set by
+    /// eye, not by code.
     static let expectedFileBlobKeys: Set<String> = [
         "Birth", "GroupID", "InodeNumber", "LastModified",
         "LastStatusChange", "Mode", "ProtectionClass",
@@ -294,44 +323,37 @@ struct FullBackupManifestSchema: Codable {
 
     /// Record one inspector dump. Sets the observed keys,
     /// the Size key name, and the add-file template values
-    /// from the dumped row. `verified` is NEVER set here.
+    /// from the dumped row.
     mutating func recordInspectorDump(udid: String, observedKeys: [String], template: [String: Any], mbdxPresent: Bool, mbdxHeaderHex: String?) {
         observedFileBlobKeys = observedKeys.sorted()
         if observedKeys.contains("Size") { sizeKey = "Size" }
-        templateMode = (template["Mode"] as? NSNumber)?.intValue
-        templateProtectionClass = (template["ProtectionClass"] as? NSNumber)?.intValue
-        templateUserID = (template["UserID"] as? NSNumber)?.intValue
-        templateGroupID = (template["GroupID"] as? NSNumber)?.intValue
+        recordTemplateValues(from: template)
         self.mbdxPresent = mbdxPresent
         self.mbdxHeaderHex = mbdxHeaderHex
         recordedUDID = udid
         recordedDate = Date()
     }
 
-    /// Open the gate. Called only by a later verification
-    /// step, after a real iOS 27 backup's inspector dump has
-    /// been read and the schema confirmed — never by UI in
-    /// this build. Returns false (gate stays closed) unless
-    /// the recorded dump shows the full expected key set,
-    /// the Size key, and a recorded UDID.
-    @discardableResult
-    static func markVerified(mbdxStrategy: String = "unresolved") -> Bool {
-        var schema = current
-        guard schema.sizeKey == "Size",
-              Set(schema.observedFileBlobKeys).isSuperset(of: expectedFileBlobKeys),
-              schema.recordedUDID != nil else {
-            print("[FullBackup] markVerified refused: recorded schema is incomplete")
-            return false
-        }
-        schema.verified = true
-        schema.mbdxStrategy = mbdxStrategy
-        schema.save()
-        print("[FullBackup] manifest schema verified (mbdx strategy: \(mbdxStrategy))")
-        return true
+    /// Record add-file template values from a decoded
+    /// MBFile blob dict (Mode, ProtectionClass, UserID,
+    /// GroupID). Values already recorded are kept when the
+    /// new dict lacks them.
+    mutating func recordTemplateValues(from template: [String: Any]) {
+        if let mode = (template["Mode"] as? NSNumber)?.intValue { templateMode = mode }
+        if let protClass = (template["ProtectionClass"] as? NSNumber)?.intValue { templateProtectionClass = protClass }
+        if let uid = (template["UserID"] as? NSNumber)?.intValue { templateUserID = uid }
+        if let gid = (template["GroupID"] as? NSNumber)?.intValue { templateGroupID = gid }
+    }
+
+    /// True when all four add-file template values are
+    /// recorded.
+    var hasTemplateValues: Bool {
+        templateMode != nil && templateProtectionClass != nil
+            && templateUserID != nil && templateGroupID != nil
     }
 }
 
-// MARK: - Manifest writer (gated Phase 2 commit)
+// MARK: - Manifest writer (Phase 2 commit)
 //
 // Updates ONLY the Size field of the edited file's MBFile
 // blob in Manifest.db. fileID, domain, relativePath and
@@ -339,15 +361,16 @@ struct FullBackupManifestSchema: Codable {
 // the MBFile blob has none. The blob file on disk must
 // already hold the edited bytes (the PlistEditor saved
 // them); this commit only syncs the manifest's Size to the
-// new byte count.
+// new byte count. Commits are real: the edited backup is
+// ready to restore once committed.
 //
 // Hard rules:
-//  * Refuses unless FullBackupManifestSchema.verified.
 //  * Refuses unless the backup dir is the EDITED duplicate
 //    ("<UDID>-edited") — the pristine backup is never
 //    written, by any path.
-//  * Refuses before touching anything when Manifest.mbdx
-//    exists and no mbdx strategy is recorded.
+//  * When Manifest.mbdx exists, it is rebuilt in the
+//    documented legacy layout after a successful DB write;
+//    a rebuild failure is reported honestly (see below).
 //  * The DB update runs in a transaction; any failure rolls
 //    back and nothing is written.
 
@@ -356,10 +379,6 @@ enum FullBackupManifestWriter {
     /// Sync Manifest.db's Size for `fileID` to the blob
     /// file's current byte count, in the EDITED duplicate.
     static func commitEditedBlob(backupDir: URL, fileID: String) -> Result<String, FullBackupManifestError> {
-        let schema = FullBackupManifestSchema.current
-        guard schema.verified, schema.sizeKey == "Size" else {
-            return .failure(FullBackupManifestError(message: "Manifest.db has not been verified from a real iOS 27 backup yet — whether the device accepts an updated Size on restore is still unknown, so this edit is staged, not committed."))
-        }
         guard backupDir.lastPathComponent.hasSuffix("-edited") else {
             return .failure(FullBackupManifestError(message: "Refusing to write the manifest of a pristine backup — edits commit only into the edited duplicate."))
         }
@@ -370,9 +389,6 @@ enum FullBackupManifestWriter {
         let newSize = blobData.count
         let mbdxURL = backupDir.appendingPathComponent("Manifest.mbdx")
         let mbdxExists = FileManager.default.fileExists(atPath: mbdxURL.path)
-        if mbdxExists && schema.mbdxStrategy != "rebuildLegacy26" {
-            return .failure(FullBackupManifestError(message: "This backup has a Manifest.mbdx whose modern layout is unverified — the manifest was not updated. Record the mbdx strategy from a real iOS 27 backup first."))
-        }
 
         let dbPath = backupDir.appendingPathComponent("Manifest.db").path
         var handle: OpaquePointer?
@@ -435,26 +451,39 @@ enum FullBackupManifestWriter {
                 return .failure(FullBackupManifestError(message: "Manifest.db was updated, but Manifest.mbdx could not be rebuilt — re-duplicate from the pristine backup before editing again."))
             }
         }
-        return .success("Manifest.db updated: Size is now \(newSize) bytes for this file. The edited backup is ready to restore once restore is enabled.")
+        return .success("Manifest.db updated: Size is now \(newSize) bytes for this file. The edited backup is ready to restore.")
     }
 
     /// Add a new file to the EDITED duplicate: write the
     /// blob, then insert a Files row whose MBFile archive is
-    /// built from the recorded template values (Mode,
-    /// ProtectionClass, UserID, GroupID from a real dumped
-    /// row — never guessed). fileID is SHA-1 of
-    /// "domain-relativePath". Also gated on the schema.
+    /// built from template values (Mode, ProtectionClass,
+    /// UserID, GroupID). fileID is SHA-1 of
+    /// "domain-relativePath".
+    ///
+    /// Template values come from the recorded schema first.
+    /// When the schema record has none, they are derived
+    /// from the FIRST row of this same backup's Manifest.db
+    /// (its decoded `file` blob) and recorded into the
+    /// schema — never guessed. An empty manifest fails
+    /// honestly.
     static func addFile(backupDir: URL, domain: String, relativePath: String, data: Data) -> Result<String, FullBackupManifestError> {
-        let schema = FullBackupManifestSchema.current
-        guard schema.verified,
-              let mode = schema.templateMode,
+        guard backupDir.lastPathComponent.hasSuffix("-edited") else {
+            return .failure(FullBackupManifestError(message: "Refusing to add a file to a pristine backup — files are added only to the edited duplicate."))
+        }
+        var schema = FullBackupManifestSchema.current
+        if !schema.hasTemplateValues {
+            guard let derived = deriveTemplateValues(backupDir: backupDir) else {
+                return .failure(FullBackupManifestError(message: "This backup's Manifest.db has no readable rows to derive the new file's template values (Mode, ProtectionClass, UserID, GroupID) from — nothing was added."))
+            }
+            schema.recordTemplateValues(from: derived)
+            schema.save()
+            print("[FullBackup] add-file template values derived from the first row of this backup's Manifest.db")
+        }
+        guard let mode = schema.templateMode,
               let protClass = schema.templateProtectionClass,
               let uid = schema.templateUserID,
               let gid = schema.templateGroupID else {
-            return .failure(FullBackupManifestError(message: "Manifest.db has not been verified from a real iOS 27 backup yet — whether the device accepts an updated Size on restore is still unknown, so this file was not added."))
-        }
-        guard backupDir.lastPathComponent.hasSuffix("-edited") else {
-            return .failure(FullBackupManifestError(message: "Refusing to add a file to a pristine backup — files are added only to the edited duplicate."))
+            return .failure(FullBackupManifestError(message: "No template values (Mode, ProtectionClass, UserID, GroupID) could be found or derived for the new file — nothing was added."))
         }
         let fileID = FullBackupHash.fileID(domain: domain, relativePath: relativePath)
         let blobURL = backupDir.appendingPathComponent(fileID)
@@ -462,9 +491,6 @@ enum FullBackupManifestWriter {
             return .failure(FullBackupManifestError(message: "A file already exists at \(domain)/\(relativePath) in this backup."))
         }
         let mbdxURL = backupDir.appendingPathComponent("Manifest.mbdx")
-        if FileManager.default.fileExists(atPath: mbdxURL.path) && schema.mbdxStrategy != "rebuildLegacy26" {
-            return .failure(FullBackupManifestError(message: "This backup has a Manifest.mbdx whose modern layout is unverified — the file was not added."))
-        }
 
         let dbPath = backupDir.appendingPathComponent("Manifest.db").path
         var handle: OpaquePointer?
@@ -541,6 +567,39 @@ enum FullBackupManifestWriter {
         return .success("Added \(domain)/\(relativePath) (\(data.count) bytes) to the edited backup.")
     }
 
+    /// Derive add-file template values from the FIRST row
+    /// of this backup's Manifest.db: decode its `file` blob
+    /// and read Mode, ProtectionClass, UserID, GroupID.
+    /// Returns nil when the manifest is empty, the row
+    /// cannot be read or decoded, or any value is missing.
+    /// The returned dict is in the same shape
+    /// recordTemplateValues expects.
+    static func deriveTemplateValues(backupDir: URL) -> [String: Any]? {
+        let dbPath = backupDir.appendingPathComponent("Manifest.db").path
+        var handle: OpaquePointer?
+        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
+        guard dbPath.withCString({ sqlite3_open_v2($0, &handle, flags, nil) }) == SQLITE_OK,
+              let handle else {
+            if let handle { sqlite3_close(handle) }
+            return nil
+        }
+        defer { sqlite3_close(handle) }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, "SELECT file FROM Files ORDER BY domain, relativePath LIMIT 1", -1, &stmt, nil) == SQLITE_OK,
+              let stmt else { return nil }
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW,
+              sqlite3_column_type(stmt, 0) == SQLITE_BLOB,
+              let bytes = sqlite3_column_blob(stmt, 0) else { return nil }
+        let blob = Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0)))
+        guard let decoded = FullBackupManifestReader.decodeFileBlob(blob),
+              decoded["Mode"] != nil,
+              decoded["ProtectionClass"] != nil,
+              decoded["UserID"] != nil,
+              decoded["GroupID"] != nil else { return nil }
+        return decoded
+    }
+
     // MARK: - MBFile (re-)encoding
 
     /// Re-encode an MBFile `file` blob with ONLY its Size
@@ -577,10 +636,11 @@ enum FullBackupManifestWriter {
     // in Manifest.db, and a 2-byte big-endian Mode. This
     // layout is documented for the pre-iOS-10 mbdx (index
     // into Manifest.mbdb); whether the modern mbdx (index
-    // into Manifest.db) still uses it is UNVERIFIED — so
-    // this runs only when the recorded schema's mbdx
-    // strategy is "rebuildLegacy26", set after a real iOS 27
-    // mbdx dump matches. Callers check that first.
+    // into Manifest.db) still uses it is UNVERIFIED. The
+    // writer attempts the rebuild after every successful DB
+    // write when an mbdx exists, and reports honestly when
+    // the rebuild fails — only the restore test on a real
+    // iOS 27 backup proves the device accepts it.
 
     static func rebuildMbdx(backupDir: URL) -> Bool {
         let dbURL = backupDir.appendingPathComponent("Manifest.db")
@@ -638,5 +698,80 @@ enum FullBackupManifestWriter {
             index = next
         }
         return out
+    }
+}
+
+// MARK: - Modified-backup detection
+//
+// Compares an edited duplicate's manifest rows against the
+// pristine backup's. This is what decides whether a backup
+// counts as MODIFIED — and only a modified backup may ever
+// be restored (user hard rule 2026-12-02). A raw backup has
+// no differences and is never restorable.
+
+struct FullBackupModifiedFile: Identifiable {
+    let fileID: String
+    let domain: String
+    let relativePath: String
+    let isAdded: Bool
+    let newSize: Int64
+
+    var id: String { fileID }
+}
+
+enum FullBackupModifiedFiles {
+
+    /// Files that differ between the edited duplicate and
+    /// the pristine backup, sorted by domain then path.
+    /// A fileID present only in the edited manifest is an
+    /// addition (isAdded=true); a row whose raw `file` blob
+    /// bytes differ is an edit. newSize comes from the
+    /// edited row's decoded Size field, falling back to the
+    /// blob file's byte length on disk. Returns [] when
+    /// there is no edited copy or no differences.
+    static func modifiedFiles(pristineDir: URL, editedDir: URL) -> [FullBackupModifiedFile] {
+        guard let editedBlobs = FullBackupManifestReader.rawFileBlobs(backupDir: editedDir),
+              let pristineBlobs = FullBackupManifestReader.rawFileBlobs(backupDir: pristineDir),
+              let editedEntries = try? FullBackupManifestReader.listFiles(backupDir: editedDir) else {
+            return []
+        }
+        var out: [FullBackupModifiedFile] = []
+        for entry in editedEntries {
+            guard let editedBlob = editedBlobs[entry.fileID] else { continue }
+            if let pristineBlob = pristineBlobs[entry.fileID] {
+                guard editedBlob != pristineBlob else { continue }
+                out.append(FullBackupModifiedFile(
+                    fileID: entry.fileID,
+                    domain: entry.domain,
+                    relativePath: entry.relativePath,
+                    isAdded: false,
+                    newSize: newSizeForEditedBlob(editedBlob, editedDir: editedDir, fileID: entry.fileID)
+                ))
+            } else {
+                out.append(FullBackupModifiedFile(
+                    fileID: entry.fileID,
+                    domain: entry.domain,
+                    relativePath: entry.relativePath,
+                    isAdded: true,
+                    newSize: newSizeForEditedBlob(editedBlob, editedDir: editedDir, fileID: entry.fileID)
+                ))
+            }
+        }
+        return out.sorted { ($0.domain, $0.relativePath) < ($1.domain, $1.relativePath) }
+    }
+
+    /// The new size for an edited/added file: the decoded
+    /// Size field of its edited manifest row, falling back
+    /// to the blob file's byte length on disk.
+    private static func newSizeForEditedBlob(_ editedBlob: Data, editedDir: URL, fileID: String) -> Int64 {
+        if let decoded = FullBackupManifestReader.decodeFileBlob(editedBlob),
+           let size = (decoded["Size"] as? NSNumber)?.int64Value {
+            return size
+        }
+        let blobURL = editedDir.appendingPathComponent(fileID)
+        if let size = (try? FileManager.default.attributesOfItem(atPath: blobURL.path))?[.size] as? NSNumber {
+            return size.int64Value
+        }
+        return 0
     }
 }
