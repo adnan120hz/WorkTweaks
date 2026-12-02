@@ -40,10 +40,17 @@ jobs:
       # (bash, not ./ — the file lands in the repo with mode 100644,
       # so it is not executable; the contents-API commit path cannot
       # set the exec bit.)
+      # DIAGNOSTIC (2026-12-02): the first two runs died instantly in
+      # this step with zero output, so list the workspace and trace
+      # the script until the cause is found.
       - name: Build WorkTweaksBackupFFI.xcframework
         run: |
+          pwd
+          ls -la rust-core/build-ios.sh
+          file rust-core/build-ios.sh
+          head -3 rust-core/build-ios.sh
           cd rust-core
-          bash ./build-ios.sh
+          bash -x ./build-ios.sh
 
       # Commit the rebuilt xcframework back to main ONLY if it changed.
       - name: Commit rebuilt xcframework if changed
