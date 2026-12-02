@@ -478,6 +478,25 @@ final class FullBackupManager: ObservableObject {
         // keep-alive stops there too.
     }
 
+    /// Delete a backup: removes the pristine dir and the
+    /// edited duplicate if one exists, then refreshes the
+    /// list. Used for unfinished backups whose Manifest.db
+    /// never appeared (0 files transferred). Runs off the
+    /// main thread — a backup dir can be tens of GB — and
+    /// the caller dismisses the browser after calling this.
+    func deleteBackup(udid: String) {
+        let pristine = pristineDir(for: udid)
+        let edited = editedDir(for: udid)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            try? FileManager.default.removeItem(at: pristine)
+            try? FileManager.default.removeItem(at: edited)
+            print("[FullBackup] deleted backup \(udid) (pristine + edited copy if present)")
+            Task { @MainActor in
+                self?.refreshBackups()
+            }
+        }
+    }
+
     // MARK: - Restore start (Phase 3)
     //
     // Restores the MODIFIED backup only. Same pre-check

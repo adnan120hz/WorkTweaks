@@ -315,27 +315,57 @@ struct FullBackupView: View {
 
 // MARK: - Backup browser
 //
-// Lists ALL files in the backup from Manifest.db — grouped
-// by domain, searchable across domain + path. No filtered
-// subset: every row in the manifest is shown. The browser
-// reads the EDITED duplicate when one exists (so saved
-// edits are visible) and the pristine backup otherwise;
-// the pristine copy is never written by any path here.
+// File-manager-style browser over ALL files in the backup
+// from Manifest.db. Top level = domains, then path
+// components as folders with folder icons; tap a folder to
+// drill in, breadcrumb to go back up. Files open in
+// FullBackupFileDetailView (unchanged). Search shows flat
+// matching results across domain + path. The browser reads
+// the EDITED duplicate when one exists (so saved edits are
+// visible) and the pristine backup otherwise; the pristine
+// copy is never written by any path here.
 //
-// Jump-to shortcuts go to the two Liquid Glass target
-// locations only — they are shortcuts, not hardcoded edits:
-//   HomeDomain/Library/Preferences/.GlobalPreferences.plist
-//   HomeDomain/Library/Preferences/com.apple.SwiftUI.plist
+// Jump-to shortcut: the ONE Liquid Glass target, the
+// feature-flags Global.plist — RootDomain,
+// preferences/FeatureFlags/Global.plist (on-device
+// /var/preferences/FeatureFlags/Global.plist, the file the
+// verified iOS 26.6 flag set came from). The jump resolves
+// the file inside the loaded manifest entries and navigates
+// to its file detail; when the file is not in this backup
+// it says so inline instead of navigating anywhere.
+//
+// Unfinished backup: when Manifest.db is missing (the
+// backup never finished — 0 files transferred, so the
+// device never created Manifest.db), the browser shows an
+// honest state with Retry Backup and Delete Unfinished
+// Backup instead of the file list. The list, jump, search
+// and Add File all need the manifest, so they stay hidden
+// until a backup with a readable manifest is loaded.
 
 struct FullBackupBrowserView: View {
     @EnvironmentObject private var wtLang: WTLangStore
     @ObservedObject private var manager = FullBackupManager.shared
+    @Environment(\.dismiss) private var dismiss
     let backup: FullBackupSummary
 
     @State private var entries: [FullBackupFileEntry] = []
     @State private var loadError: String? = nil
+    @State private var didLoad = false
     @State private var searchText = ""
     @State private var showAddFile = false
+    /// Folder drill-down path: [domain, subfolder, ...].
+    /// Empty = top level (domains).
+    @State private var folderPath: [String] = []
+    /// The jump target's manifest entry, when resolved.
+    @State private var jumpEntry: FullBackupFileEntry? = nil
+    @State private var jumpActive = false
+    @State private var showDeleteConfirm = false
+
+    /// The ONE Liquid Glass jump target: the feature-flags
+    /// Global.plist. Domain RootDomain, relative path
+    /// preferences/FeatureFlags/Global.plist.
+    static let liquidGlassDomain = "RootDomain"
+    static let liquidGlassRelativePath = "preferences/FeatureFlags/Global.plist"
 
     /// The dir being browsed: the edited duplicate when one
     /// exists, else the pristine backup.
@@ -349,8 +379,32 @@ struct FullBackupBrowserView: View {
         manager.hasEditedCopy(for: backup.udid)
     }
 
+    /// The jump target's manifest entry, when this backup
+    /// contains it. Nil while loading or when the file is
+    /// not in this backup.
+    private var liquidGlassEntry: FullBackupFileEntry? {
+        entries.first {
+            $0.domain == Self.liquidGlassDomain
+                && $0.relativePath == Self.liquidGlassRelativePath
+        }
+    }
+
+    /// True once loading finished and there is no manifest
+    /// to browse: Manifest.db missing/unreadable on an
+    /// unfinished backup, or an unfinished backup with 0
+    /// files in it. (A finished backup whose manifest cannot
+    /// be read is a different failure and keeps the plain
+    /// error card below.)
+    private var showUnfinishedState: Bool {
+        guard didLoad else { return false }
+        if loadError != nil { return !backup.finished }
+        return !backup.finished && entries.isEmpty
+    }
+
+    private var isSearching: Bool { !searchText.isEmpty }
+
     private var filteredEntries: [FullBackupFileEntry] {
-        guard !searchText.isEmpty else { return entries }
+        guard isSearching else { return entries }
         let needle = searchText.lowercased()
         return entries.filter {
             $0.domain.lowercased().contains(needle)
@@ -358,9 +412,70 @@ struct FullBackupBrowserView: View {
         }
     }
 
-    private var groupedEntries: [(domain: String, files: [FullBackupFileEntry])] {
-        let grouped = Dictionary(grouping: filteredEntries, by: \.domain)
-        return grouped.keys.sorted().map { (domain: $0, files: grouped[$0] ?? []) }
+    /// One folder row in the file-manager view.
+    private struct BrowserFolder: Identifiable {
+        let name: String
+        let count: Int
+        var id: String { name }
+    }
+
+    /// Path components of an entry below the current folder.
+    /// folderPath is [domain, subfolder, ...]; the returned
+    /// components are the entry's relativePath split, after
+    /// dropping the subfolders already descended into. Nil
+    /// when the entry is not under the current folder.
+    private func remainingComponents(of entry: FullBackupFileEntry) -> [String]? {
+        guard !folderPath.isEmpty else { return nil }
+        guard entry.domain == folderPath[0] else { return nil }
+        var parts = entry.relativePath.split(separator: "/").map(String.init)
+        let descended = folderPath.count - 1
+        guard parts.count > descended else { return nil }
+        parts.removeFirst(descended)
+        return parts
+    }
+
+    /// Subfolders at the current folder, with the number of
+    /// files below each (recursive). At the top level the
+    /// "folders" are the domains.
+    private var currentFolders: [BrowserFolder] {
+        if folderPath.isEmpty {
+            let grouped = Dictionary(grouping: entries, by: \.domain)
+            return grouped.keys.sorted().map {
+                BrowserFolder(name: $0, count: grouped[$0]?.count ?? 0)
+            }
+        }
+        var counts: [String: Int] = [:]
+        for entry in entries {
+            guard let parts = remainingComponents(of: entry), parts.count > 1 else { continue }
+            counts[parts[0], default: 0] += 1
+        }
+        return counts.keys.sorted().map {
+            BrowserFolder(name: $0, count: counts[$0] ?? 0)
+        }
+    }
+
+    /// Files directly inside the current folder, sorted by
+    /// path. Empty at the top level — every file belongs to
+    /// a domain.
+    private var currentFiles: [FullBackupFileEntry] {
+        guard !folderPath.isEmpty else { return [] }
+        return entries.filter {
+            guard let parts = remainingComponents(of: $0) else { return false }
+            return parts.count == 1
+        }.sorted { $0.relativePath < $1.relativePath }
+    }
+
+    /// Breadcrumb crumbs: the backup name, then each folder
+    /// in the drill-down path. Tapping crumb i jumps back up
+    /// to folderPath.prefix(i).
+    private var breadcrumb: [String] {
+        [backup.deviceName] + folderPath
+    }
+
+    /// Display name of the current folder: last component,
+    /// or the backup name at the top level.
+    private var currentFolderName: String {
+        folderPath.last ?? backup.deviceName
     }
 
     var body: some View {
@@ -383,42 +498,7 @@ struct FullBackupBrowserView: View {
                 .padding(.vertical, 10)
             }
 
-            // Jump to the Liquid Glass target locations.
-            WTSectionCard(header: wtLang.tr("Jump to Liquid Glass keys"), headerIcon: "magnifyingglass") {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(FullBackupBrowserView.liquidGlassTargets, id: \.self) { target in
-                        Button {
-                            searchText = target
-                        } label: {
-                            Text(target)
-                                .font(.system(.caption, design: .monospaced))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 9)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-
-            WTSectionCard(header: wtLang.tr("Search all files"), headerIcon: "magnifyingglass") {
-                TextField(wtLang.tr("Search"), text: $searchText)
-                    .disableAutocorrection(true)
-                    .textInputAutocapitalization(.never)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 11)
-            }
-
-            if let loadError {
-                WTSectionCard {
-                    Text(loadError)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                }
-            } else if entries.isEmpty {
+            if !didLoad && loadError == nil {
                 WTSectionCard {
                     HStack(spacing: 10) {
                         ProgressView()
@@ -429,25 +509,232 @@ struct FullBackupBrowserView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                 }
+            } else if showUnfinishedState {
+                // Unfinished backup: Manifest.db never
+                // appeared, so there is nothing to browse.
+                // Explain why, and offer Retry or Delete.
+                // The file list, jump, search and Add File
+                // all need the manifest, so they stay hidden.
+                WTSectionCard(header: wtLang.tr("Unfinished"), headerIcon: "externaldrive.fill") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(wtLang.tr("This backup never finished — 0 files were transferred, so the device never created Manifest.db. That file only appears once the backup starts transferring files."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button {
+                            manager.startBackup()
+                            dismiss()
+                        } label: {
+                            Label(wtLang.tr("Retry Backup"), systemImage: "arrow.clockwise")
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(manager.isBackingUp)
+                        Button(role: .destructive) {
+                            showDeleteConfirm = true
+                        } label: {
+                            Label(wtLang.tr("Delete Unfinished Backup"), systemImage: "trash")
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+            } else if let loadError {
+                // Finished backup whose manifest cannot be
+                // read — a different failure from an
+                // unfinished backup, so it keeps the plain
+                // error instead of the unfinished state.
+                WTSectionCard {
+                    Text(loadError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                }
+            } else if entries.isEmpty {
+                WTSectionCard {
+                    Text(wtLang.tr("No files in this backup."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                }
             } else {
-                ForEach(groupedEntries, id: \.domain) { group in
-                    WTSectionCard(header: group.domain) {
+                // Jump to the Liquid Glass target: the
+                // feature-flags Global.plist. Resolves the
+                // file inside the loaded manifest; when it
+                // is not in this backup the inline note
+                // says so and the row stays disabled —
+                // never a dead navigation.
+                WTSectionCard(header: wtLang.tr("Jump to Liquid Glass keys"), headerIcon: "magnifyingglass") {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Button {
+                            if let entry = liquidGlassEntry {
+                                jumpEntry = entry
+                                jumpActive = true
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "doc.fill")
+                                    .foregroundStyle(.secondary)
+                                Text("\(Self.liquidGlassDomain)/\(Self.liquidGlassRelativePath)")
+                                    .font(.system(.caption, design: .monospaced))
+                                    .lineLimit(2)
+                                Spacer(minLength: 0)
+                                if liquidGlassEntry != nil {
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(liquidGlassEntry == nil)
+                        if liquidGlassEntry == nil {
+                            Text(wtLang.tr("The Liquid Glass file is not in this backup."))
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 9)
+                        }
+                    }
+                }
+                .background(
+                    NavigationLink("", destination: Group {
+                        if let jumpEntry {
+                            FullBackupFileDetailView(backup: backup, entry: jumpEntry)
+                        }
+                    }, isActive: $jumpActive)
+                )
+
+                WTSectionCard(header: wtLang.tr("Search all files"), headerIcon: "magnifyingglass") {
+                    TextField(wtLang.tr("Search"), text: $searchText)
+                        .disableAutocorrection(true)
+                        .textInputAutocapitalization(.never)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                }
+
+                if isSearching {
+                    // Flat matching results across domain +
+                    // path, no folder grouping while searching.
+                    if filteredEntries.isEmpty {
+                        WTSectionCard {
+                            Text(wtLang.tr("No matching files."))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                        }
+                    } else {
+                        WTSectionCard(header: wtLang.tr("Files: %d", filteredEntries.count)) {
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(filteredEntries.enumerated()), id: \.element.id) { index, entry in
+                                    if index > 0 {
+                                        Divider()
+                                            .padding(.leading, 14)
+                                    }
+                                    searchResultRow(entry)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                } else {
+                    // Breadcrumb: tap a crumb to go up.
+                    WTSectionCard {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(Array(breadcrumb.enumerated()), id: \.offset) { index, crumb in
+                                    if index > 0 {
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                    Button {
+                                        folderPath = Array(folderPath.prefix(index))
+                                    } label: {
+                                        Text(crumb)
+                                            .font(.caption.weight(index == breadcrumb.count - 1 ? .semibold : .regular))
+                                            .foregroundStyle(index == breadcrumb.count - 1 ? Color.primary : Color.accentColor)
+                                            .lineLimit(1)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(index == breadcrumb.count - 1)
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                        }
+                    }
+
+                    WTSectionCard(header: currentFolderName, headerIcon: "folder") {
                         LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(group.files.enumerated()), id: \.element.id) { index, entry in
+                            ForEach(Array(currentFolders.enumerated()), id: \.element.id) { index, folder in
                                 if index > 0 {
+                                    Divider()
+                                        .padding(.leading, 14)
+                                }
+                                Button {
+                                    folderPath.append(folder.name)
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "folder.fill")
+                                            .foregroundStyle(Color.accentColor)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(folder.name)
+                                                .font(.subheadline.weight(.medium))
+                                                .lineLimit(1)
+                                            Text(wtLang.tr("Files: %d", folder.count))
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer(minLength: 0)
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 9)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            ForEach(Array(currentFiles.enumerated()), id: \.element.id) { index, entry in
+                                if index > 0 || !currentFolders.isEmpty {
                                     Divider()
                                         .padding(.leading, 14)
                                 }
                                 NavigationLink {
                                     FullBackupFileDetailView(backup: backup, entry: entry)
                                 } label: {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(entry.relativePath)
-                                            .font(.system(.caption, design: .monospaced))
-                                            .lineLimit(2)
-                                        Text(ByteCountFormatter.string(fromByteCount: entry.blobSize, countStyle: .file))
-                                            .font(.caption2)
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "doc")
                                             .foregroundStyle(.secondary)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(fileName(of: entry))
+                                                .font(.system(.caption, design: .monospaced))
+                                                .lineLimit(2)
+                                            Text(ByteCountFormatter.string(fromByteCount: entry.blobSize, countStyle: .file))
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer(minLength: 0)
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.tertiary)
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.horizontal, 14)
@@ -460,35 +747,66 @@ struct FullBackupBrowserView: View {
                         .padding(.vertical, 4)
                     }
                 }
-            }
 
-            WTSectionCard {
-                Button {
-                    showAddFile = true
-                } label: {
-                    Label(wtLang.tr("Add File"), systemImage: "plus")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 11)
-                        .contentShape(Rectangle())
+                WTSectionCard {
+                    Button {
+                        showAddFile = true
+                    } label: {
+                        Label(wtLang.tr("Add File"), systemImage: "plus")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
-            }
-            .sheet(isPresented: $showAddFile) {
-                FullBackupAddFileSheet(backup: backup)
+                .sheet(isPresented: $showAddFile) {
+                    FullBackupAddFileSheet(backup: backup)
+                }
             }
         }
         .navigationTitle(wtLang.tr("Browse Backup"))
         .navigationBarTitleDisplayMode(.inline)
+        .alert(wtLang.tr("Delete this unfinished backup?"), isPresented: $showDeleteConfirm) {
+            Button(wtLang.tr("Delete"), role: .destructive) {
+                manager.deleteBackup(udid: backup.udid)
+                dismiss()
+            }
+            Button(wtLang.tr("Cancel"), role: .cancel) {}
+        } message: {
+            Text(wtLang.tr("This deletes the unfinished backup from this iPhone. It cannot be undone."))
+        }
         .onAppear {
             loadEntries()
         }
     }
 
-    static let liquidGlassTargets: [String] = [
-        "Library/Preferences/.GlobalPreferences.plist",
-        "Library/Preferences/com.apple.SwiftUI.plist",
-    ]
+    /// One flat search-result row: full domain/path so a
+    /// match is identifiable outside its folder.
+    private func searchResultRow(_ entry: FullBackupFileEntry) -> some View {
+        NavigationLink {
+            FullBackupFileDetailView(backup: backup, entry: entry)
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(entry.domain)/\(entry.relativePath)")
+                    .font(.system(.caption, design: .monospaced))
+                    .lineLimit(2)
+                Text(ByteCountFormatter.string(fromByteCount: entry.blobSize, countStyle: .file))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Last path component of an entry's relativePath.
+    private func fileName(of entry: FullBackupFileEntry) -> String {
+        entry.relativePath.split(separator: "/").last.map(String.init) ?? entry.relativePath
+    }
 
     private func loadEntries() {
         let dir = browseDir
@@ -498,11 +816,13 @@ struct FullBackupBrowserView: View {
                 Task { @MainActor in
                     self.entries = found
                     self.loadError = nil
+                    self.didLoad = true
                 }
             } catch {
                 Task { @MainActor in
                     self.loadError = (error as? FullBackupManifestError)?.message
                         ?? wtLang.tr("Could not read this backup's Manifest.db.")
+                    self.didLoad = true
                 }
             }
         }
