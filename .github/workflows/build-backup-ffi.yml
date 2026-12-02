@@ -1,0 +1,59 @@
+name: Build WorkTweaksBackupFFI
+
+# The rebuilt xcframework is committed back to the repo, so this workflow
+# needs write access to contents.
+permissions:
+  contents: write
+
+# Manual rebuilds, plus automatic rebuilds when the Rust crate changes.
+# The commit-back below only touches
+# worse_query/WorkTweaksBackupFFI.xcframework/**, which is outside the
+# rust-core/** paths filter — so the self-push cannot re-trigger this
+# workflow. (aircard-ios' build-ffi is dispatch-only because its
+# commit-back has no such paths filter.)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - rust-core/**
+
+jobs:
+  build-ffi:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust + iOS target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          # Device slice only — no simulator slice in this xcframework.
+          targets: aarch64-apple-ios
+
+      # build-ios.sh may default DEVELOPER_DIR to an Xcode-beta path that
+      # does not exist on GitHub runners. Point it at the runner's Xcode.
+      - name: Use runner Xcode
+        run: echo "DEVELOPER_DIR=$(xcode-select -p)" >> "$GITHUB_ENV"
+
+      # Rebuilds the Rust staticlib and repackages
+      # WorkTweaksBackupFFI.xcframework (device slice only) from rust-core/.
+      # (bash, not ./ — the file lands in the repo with mode 100644,
+      # so it is not executable; the contents-API commit path cannot
+      # set the exec bit.)
+      - name: Build WorkTweaksBackupFFI.xcframework
+        run: |
+          cd rust-core
+          bash ./build-ios.sh
+
+      # Commit the rebuilt xcframework back to main ONLY if it changed.
+      - name: Commit rebuilt xcframework if changed
+        run: |
+          git config user.email "github-actions[bot]@users.noreply.com"
+          git config user.name "github-actions[bot]"
+          git add worse_query/WorkTweaksBackupFFI.xcframework
+          if git diff --cached --quiet; then
+            echo "WorkTweaksBackupFFI.xcframework unchanged — nothing to commit."
+          else
+            git commit -m "build: rebuild WorkTweaksBackupFFI.xcframework"
+            git push
+          fi

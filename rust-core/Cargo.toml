@@ -1,0 +1,42 @@
+[package]
+name = "worktweaks_backup_ffi"
+version = "0.1.0"
+edition = "2021"
+description = "WorkTweaks-owned C FFI shim for full-device backup/restore via com.apple.mobilebackup2 (unencrypted only)"
+
+[lib]
+name = "worktweaks_backup_ffi"
+crate-type = ["staticlib"]
+
+[dependencies]
+# idevice: RSD tunnel dial, Lockdown, MobileBackup2Client.
+# Pinned to the same revision as aircard-ios for a known-good
+# implementation; the source is vendored in vendor/idevice and patched
+# in below, so no git fetch is needed at build time.
+idevice = { git = "https://github.com/jkcoxson/idevice.git", rev = "7bd551c16c6dd2e058740d85a2d9399a51a776e9", default-features = false, features = [
+  "aws-lc",
+  "remote_pairing",
+  "tunnel_tcp_stack",
+  "rsd",
+  "tcp",
+  "xpc",
+  "pair",
+  "mobilebackup2",
+] }
+
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "fs", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+plist = "1.8"
+sha1 = "0.10"
+hex = "0.4"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+libc = "0.2"
+
+[patch."https://github.com/jkcoxson/idevice.git"]
+idevice = { path = "vendor/idevice" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"

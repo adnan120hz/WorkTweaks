@@ -1,0 +1,1180 @@
+//! Full device backup / restore via `com.apple.mobilebackup2`.
+//!
+//! WorkTweaks feature: "Full Disable Liquid Glass" — Phase 1 creates a full
+//! on-device backup (browseable, editable), Phase 2 edits files inside it.
+//!
+//! Flow for `al_backup_start`:
+//!   1. Connect the pairing tunnel (RSD or Lockdown, same as the exploit).
+//!   2. Lockdown `GetValue` for device identity + the `WillEncrypt`
+//!      pre-check (`com.apple.mobile.backup`). Encrypted backups are refused
+//!      — this build supports unencrypted backups ONLY.
+//!   3. Write `<backup_root>/<UDID>/Info.plist` (libimobiledevice
+//!      `mobilebackup_factory_info_plist_new` field set, sourced from
+//!      lockdown only — fields the device does not return are omitted).
+//!   4. `MobileBackup2Client::backup_from_path` with [`WtBackupDelegate`].
+//!   5. Verify the device wrote `Status.plist` with
+//!      `SnapshotState == "finished"` before reporting success.
+//!
+//! Known gaps (honest, do NOT paper over):
+//!   * No AFC `/com.apple.itunes.lock_sync` exclusive lock and no
+//!     `NP_SYNC_*` / `com.apple.itunes-mobdev.sync*` notifications. The
+//!     vendored AFC client exposes the `FileLock` opcode but no lock API,
+//!     and `notification_proxy` is not enabled in this crate; building the
+//!     lock from raw AFC packets was judged too fragile to improvise.
+//!     A concurrent iTunes/Finder sync during a backup could therefore
+//!     interfere. The UI must say so.
+//!   * Cancellation is best-effort: the vendored `process_dl_loop` has no
+//!     cancel hook. [`WtBackupDelegate`] aborts the backup (upload) loop at
+//!     the next file boundary by failing `create_file_write`; during a
+//!     restore (download) the loop swallows per-file errors, so a cancel
+//!     there only fails the remaining file sends one by one.
+//!   * `al_restore_start` is implemented but HARD-GATED OFF in Swift — it
+//!     must never be called until the unmodified-restore device test passes.
+//!
+//! The vendored `idevice` 0.1.63 crate does NOT parse `Manifest.db`
+//! (no sqlite, no `Files`-table reader anywhere in the crate), so the
+//! Phase 2 manifest design cannot be grounded in this crate. See the
+//! coordinator report for details.
+
+use std::ffi::{c_char, c_void, CString};
+use std::fs;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+
+use idevice::services::lockdown::LockdownClient;
+use idevice::services::mobilebackup2::{
+    BackupDelegate, FsBackupDelegate, MobileBackup2Client, RestoreOptions,
+};
+use idevice::{Idevice, IdeviceError, IdeviceService};
+use sha1::Digest as _;
+
+use crate::connect::{connect_tunnel, Logger, ALLogCallback};
+use crate::ffi_util::{cstr, opt_str};
+
+/// Progress callback for backup/restore. `stage` is `"backup"` or
+/// `"restore"`; valid only for the duration of the call.
+pub type ALBackupProgressCb = Option<
+    extern "C" fn(ctx: *mut c_void, bytes_done: u64, bytes_total: u64, files_done: u32, stage: *const c_char),
+>;
+
+// ---------------------------------------------------------------------------
+// Cancellation
+// ---------------------------------------------------------------------------
+
+/// Set by `al_backup_cancel`; checked by the delegate at file boundaries.
+/// There is no cancel hook in the vendored DL loop, so this is best-effort
+/// (see the module docs).
+static BACKUP_CANCEL: AtomicBool = AtomicBool::new(false);
+
+pub fn request_cancel() {
+    BACKUP_CANCEL.store(true, Ordering::SeqCst);
+}
+
+fn cancel_requested() -> bool {
+    BACKUP_CANCEL.load(Ordering::SeqCst)
+}
+
+// ---------------------------------------------------------------------------
+// Free disk space (real value, not the vendored crate's hard-coded 0)
+// ---------------------------------------------------------------------------
+
+/// Fallback only if `statfs` fails on every ancestor: 1 TiB. The device
+/// would then attempt a backup larger than the disk, but `statfs` failing
+/// outright should not happen on a real host volume.
+const FREE_DISK_SPACE_FALLBACK: u64 = 1 << 40;
+
+/// Available bytes on the volume containing `path`, walking up to the
+/// nearest existing ancestor. Falls back to [`FREE_DISK_SPACE_FALLBACK`].
+pub fn free_disk_space(path: &Path) -> u64 {
+    let mut cur = Some(path);
+    while let Some(p) = cur {
+        if let Some(bytes) = statfs_free(p) {
+            return bytes;
+        }
+        cur = p.parent();
+    }
+    FREE_DISK_SPACE_FALLBACK
+}
+
+#[cfg(unix)]
+fn statfs_free(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let cpath = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::statfs(cpath.as_ptr(), &mut st) };
+    if rc != 0 {
+        return None;
+    }
+    let bsize = st.f_bsize as i64;
+    if bsize <= 0 {
+        return None;
+    }
+    Some((st.f_bavail as u64).saturating_mul(bsize as u64))
+}
+
+#[cfg(not(unix))]
+fn statfs_free(_path: &Path) -> Option<u64> {
+    None
+}
+
+// ---------------------------------------------------------------------------
+// Delegate
+// ---------------------------------------------------------------------------
+
+/// [`BackupDelegate`] wrapping [`FsBackupDelegate`]: real free-disk-space
+/// reporting, progress forwarding, and best-effort cancellation.
+///
+/// The progress callback + ctx are stored as raw `usize` (same pattern as
+/// `logging.rs`); the struct is `Send + Sync` by construction because the
+/// callback is only ever invoked as an `extern "C"` fn pointer.
+pub struct WtBackupDelegate {
+    inner: FsBackupDelegate,
+    progress_cb: usize,
+    progress_ctx: usize,
+    stage: &'static str,
+    files_done: AtomicU32,
+    bytes_done: AtomicU64,
+    bytes_total: AtomicU64,
+}
+
+unsafe impl Send for WtBackupDelegate {}
+unsafe impl Sync for WtBackupDelegate {}
+
+impl WtBackupDelegate {
+    fn new(progress_cb: ALBackupProgressCb, progress_ctx: *mut c_void, stage: &'static str) -> Self {
+        Self {
+            inner: FsBackupDelegate,
+            progress_cb: progress_cb.map(|f| f as usize).unwrap_or(0),
+            progress_ctx: progress_ctx as usize,
+            stage,
+            files_done: AtomicU32::new(0),
+            bytes_done: AtomicU64::new(0),
+            bytes_total: AtomicU64::new(0),
+        }
+    }
+
+    fn emit(&self) {
+        if self.progress_cb == 0 {
+            return;
+        }
+        // Safety: progress_cb was stored from a valid extern "C" fn pointer.
+        let cb: extern "C" fn(*mut c_void, u64, u64, u32, *const c_char) =
+            unsafe { std::mem::transmute(self.progress_cb) };
+        let stage = CString::new(self.stage).unwrap_or_else(|_| CString::new("backup").unwrap());
+        cb(
+            self.progress_ctx as *mut c_void,
+            self.bytes_done.load(Ordering::Relaxed),
+            self.bytes_total.load(Ordering::Relaxed),
+            self.files_done.load(Ordering::Relaxed),
+            stage.as_ptr(),
+        );
+    }
+}
+
+impl BackupDelegate for WtBackupDelegate {
+    fn get_free_disk_space(&self, path: &Path) -> u64 {
+        free_disk_space(path)
+    }
+
+    fn open_file_read<'a>(
+        &'a self,
+        path: &'a Path,
+    ) -> Pin<Box<dyn Future<Output = Result<Box<dyn std::io::Read + Send>, IdeviceError>> + Send + 'a>>
+    {
+        self.inner.open_file_read(path)
+    }
+
+    fn create_file_write<'a>(
+        &'a self,
+        path: &'a Path,
+    ) -> Pin<Box<dyn Future<Output = Result<Box<dyn std::io::Write + Send>, IdeviceError>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            // Best-effort cancel: failing here aborts the vendored
+            // handle_upload_files loop via `?` at the next file boundary.
+            if cancel_requested() {
+                return Err(IdeviceError::InternalError("backup cancelled".into()));
+            }
+            self.inner.create_file_write(path).await
+        })
+    }
+
+    fn create_dir_all<'a>(
+        &'a self,
+        path: &'a Path,
+    ) -> Pin<Box<dyn Future<Output = Result<(), IdeviceError>> + Send + 'a>> {
+        self.inner.create_dir_all(path)
+    }
+
+    fn remove<'a>(
+        &'a self,
+        path: &'a Path,
+    ) -> Pin<Box<dyn Future<Output = Result<(), IdeviceError>> + Send + 'a>> {
+        self.inner.remove(path)
+    }
+
+    fn rename<'a>(
+        &'a self,
+        from: &'a Path,
+        to: &'a Path,
+    ) -> Pin<Box<dyn Future<Output = Result<(), IdeviceError>> + Send + 'a>> {
+        self.inner.rename(from, to)
+    }
+
+    fn copy<'a>(
+        &'a self,
+        src: &'a Path,
+        dst: &'a Path,
+    ) -> Pin<Box<dyn Future<Output = Result<(), IdeviceError>> + Send + 'a>> {
+        self.inner.copy(src, dst)
+    }
+
+    fn exists<'a>(&'a self, path: &'a Path) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
+        self.inner.exists(path)
+    }
+
+    fn is_dir<'a>(&'a self, path: &'a Path) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
+        self.inner.is_dir(path)
+    }
+
+    fn list_dir<'a>(
+        &'a self,
+        path: &'a Path,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<idevice::services::mobilebackup2::DirEntryInfo>, IdeviceError>> + Send + 'a>>
+    {
+        self.inner.list_dir(path)
+    }
+
+    fn on_file_received(&self, _path: &str, file_count: u32) {
+        self.files_done.store(file_count, Ordering::Relaxed);
+        self.emit();
+    }
+
+    fn on_progress(&self, bytes_done: u64, bytes_total: u64, _overall_progress: f64) {
+        self.bytes_done.store(bytes_done, Ordering::Relaxed);
+        self.bytes_total.store(bytes_total, Ordering::Relaxed);
+        self.emit();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// plist helpers (local reads — no device connection)
+// ---------------------------------------------------------------------------
+
+fn plist_to_json(v: &plist::Value) -> serde_json::Value {
+    match v {
+        plist::Value::Dictionary(d) => {
+            let mut obj = serde_json::Map::new();
+            for (k, val) in d.iter() {
+                obj.insert(k.clone(), plist_to_json(val));
+            }
+            serde_json::Value::Object(obj)
+        }
+        plist::Value::Array(a) => {
+            serde_json::Value::Array(a.iter().map(plist_to_json).collect())
+        }
+        plist::Value::String(s) => serde_json::Value::String(s.clone()),
+        plist::Value::Boolean(b) => serde_json::Value::Bool(*b),
+        plist::Value::Real(r) => serde_json::json!(r),
+        plist::Value::Integer(i) => {
+            if let Some(s) = i.as_signed() {
+                serde_json::json!(s)
+            } else if let Some(u) = i.as_unsigned() {
+                serde_json::json!(u)
+            } else {
+                serde_json::Value::Null
+            }
+        }
+        plist::Value::Date(d) => serde_json::Value::String(d.to_xml_format()),
+        plist::Value::Data(data) => serde_json::Value::String(hex::encode(data)),
+        plist::Value::Uid(u) => serde_json::json!(u.get()),
+        _ => serde_json::Value::Null,
+    }
+}
+
+fn read_plist_dict(path: &Path) -> Option<plist::Dictionary> {
+    match plist::Value::from_file(path).ok()? {
+        plist::Value::Dictionary(d) => Some(d),
+        _ => None,
+    }
+}
+
+fn read_info(backup_dir: &Path) -> Option<plist::Dictionary> {
+    read_plist_dict(&backup_dir.join("Info.plist"))
+}
+
+fn read_status(backup_dir: &Path) -> Option<plist::Dictionary> {
+    read_plist_dict(&backup_dir.join("Status.plist"))
+}
+
+/// Iterative (non-recursive) walk: (file count, total bytes).
+fn dir_stats(path: &Path) -> (u64, u64) {
+    let mut files = 0u64;
+    let mut bytes = 0u64;
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        if let Ok(rd) = fs::read_dir(&dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                match entry.file_type() {
+                    Ok(ft) if ft.is_dir() => stack.push(p),
+                    Ok(ft) if ft.is_file() => {
+                        files += 1;
+                        bytes += entry.metadata().map(|m| m.len()).unwrap_or(0);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    (files, bytes)
+}
+
+// ---------------------------------------------------------------------------
+// Local (no-device) operations: list / info / extract
+// ---------------------------------------------------------------------------
+
+/// `al_backup_list` implementation. Reads `Info.plist` + `Status.plist`
+/// per `<backup_root>/<UDID>/` directory; `finished` is
+/// `Status.plist SnapshotState == "finished"`.
+pub fn list_local_backups(backup_root: &str) -> Result<String, String> {
+    let root = Path::new(backup_root);
+    let rd = fs::read_dir(root)
+        .map_err(|e| format!("cannot read backup root {backup_root}: {e}"))?;
+    let mut out: Vec<serde_json::Value> = Vec::new();
+    for entry in rd.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let udid = entry.file_name().to_string_lossy().into_owned();
+        let info = read_info(&dir);
+        let status = read_status(&dir);
+        let (_files, bytes) = dir_stats(&dir);
+        let date = status
+            .as_ref()
+            .and_then(|s| s.get("Date"))
+            .map(plist_to_json)
+            .filter(|v| !v.is_null())
+            .or_else(|| {
+                info.as_ref()
+                    .and_then(|i| i.get("Last Backup Date"))
+                    .map(plist_to_json)
+            })
+            .unwrap_or(serde_json::Value::Null);
+        let finished = status
+            .as_ref()
+            .and_then(|s| s.get("SnapshotState"))
+            .and_then(|v| v.as_string())
+            == Some("finished");
+        out.push(serde_json::json!({
+            "udid": udid,
+            "device_name": info.as_ref().and_then(|i| i.get("DeviceName")).and_then(|v| v.as_string()).unwrap_or(""),
+            "product_version": info.as_ref().and_then(|i| i.get("ProductVersion")).and_then(|v| v.as_string()).unwrap_or(""),
+            "date": date,
+            "bytes": bytes,
+            "finished": finished,
+        }));
+    }
+    serde_json::to_string(&out).map_err(|e| format!("encode list JSON: {e}"))
+}
+
+/// `al_backup_info` implementation: `Info.plist` fields + `snapshot_state`.
+pub fn local_backup_info(backup_root: &str, udid: &str) -> Result<String, String> {
+    let dir = Path::new(backup_root).join(udid);
+    let info = read_info(&dir)
+        .ok_or_else(|| format!("no Info.plist in backup {udid} under {backup_root}"))?;
+    let status = read_status(&dir);
+    let mut obj = match plist_to_json(&plist::Value::Dictionary(info)) {
+        serde_json::Value::Object(m) => m,
+        _ => unreachable!("Dictionary converts to Object"),
+    };
+    obj.insert(
+        "udid".into(),
+        serde_json::Value::String(udid.to_string()),
+    );
+    obj.insert(
+        "backup_dir".into(),
+        serde_json::Value::String(dir.to_string_lossy().into_owned()),
+    );
+    obj.insert(
+        "snapshot_state".into(),
+        status
+            .as_ref()
+            .and_then(|s| s.get("SnapshotState"))
+            .map(plist_to_json)
+            .unwrap_or(serde_json::Value::Null),
+    );
+    serde_json::to_string(&serde_json::Value::Object(obj))
+        .map_err(|e| format!("encode info JSON: {e}"))
+}
+
+/// `al_backup_extract_file` implementation. The blob name is
+/// `SHA1(domain + "-" + relative_path)` (lowercase hex), stored flat in
+/// `<backup_root>/<UDID>/`. Pure local copy — no device connection.
+pub fn extract_file_local(
+    backup_root: &str,
+    udid: &str,
+    domain: &str,
+    relative_path: &str,
+    dest_path: &str,
+) -> Result<(), String> {
+    let mut hasher = sha1::Sha1::new();
+    hasher.update(format!("{domain}-{relative_path}").as_bytes());
+    let blob = hex::encode(hasher.finalize());
+    let src = Path::new(backup_root).join(udid).join(&blob);
+    if !src.is_file() {
+        return Err(format!(
+            "backup blob {blob} not found for {domain}:{relative_path} in backup {udid}"
+        ));
+    }
+    if let Some(parent) = Path::new(dest_path).parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| format!("create dest dir: {e}"))?;
+        }
+    }
+    fs::copy(&src, dest_path).map_err(|e| format!("copy blob to {dest_path}: {e}"))?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Device info via lockdown + Info.plist generation
+// ---------------------------------------------------------------------------
+
+struct DeviceInfo {
+    udid: String,
+    device_name: Option<String>,
+    product_type: Option<String>,
+    product_version: Option<String>,
+    serial_number: Option<String>,
+    guid: Option<String>,
+    iccid: Option<String>,
+    imei: Option<String>,
+    meid: Option<String>,
+}
+
+/// Best-effort string `GetValue`: `None` if the key is absent, unreadable,
+/// or not a string. Fields the device does not return are omitted from
+/// `Info.plist` — never invented.
+async fn opt_lockdown_string(
+    lockdown: &mut LockdownClient,
+    key: &str,
+    domain: Option<&str>,
+) -> Option<String> {
+    lockdown
+        .get_value(Some(key), domain)
+        .await
+        .ok()?
+        .as_string()
+        .map(|s| s.to_string())
+}
+
+/// Gather identity from lockdown. Returns `(info, will_encrypt)`.
+///
+/// A `WillEncrypt` lookup failure is treated as "not encrypted": the
+/// `UniqueDeviceID` lookup just before it proves the lockdown channel is
+/// alive, so a missing value here means the key is absent (encryption off),
+/// not a transport failure.
+async fn gather_device_info(
+    tunnel: &mut crate::connect::AppDeviceTunnel,
+    logger: &Logger,
+) -> Result<(DeviceInfo, bool), String> {
+    let mut lockdown = tunnel.connect_lockdown_client(logger).await?;
+    let udid = opt_lockdown_string(&mut lockdown, "UniqueDeviceID", None)
+        .await
+        .ok_or_else(|| "lockdown GetValue UniqueDeviceID failed".to_string())?;
+    let will_encrypt = match lockdown
+        .get_value(Some("WillEncrypt"), Some("com.apple.mobile.backup"))
+        .await
+    {
+        Ok(v) => v.as_boolean().unwrap_or(false),
+        Err(_) => false,
+    };
+    Ok((
+        DeviceInfo {
+            device_name: opt_lockdown_string(&mut lockdown, "DeviceName", None).await,
+            product_type: opt_lockdown_string(&mut lockdown, "ProductType", None).await,
+            product_version: opt_lockdown_string(&mut lockdown, "ProductVersion", None)
+                .await,
+            serial_number: opt_lockdown_string(&mut lockdown, "SerialNumber", None).await,
+            guid: opt_lockdown_string(&mut lockdown, "GUID", None).await,
+            iccid: opt_lockdown_string(
+                &mut lockdown,
+                "IntegratedCircuitCardIdentity",
+                None,
+            )
+            .await,
+            imei: opt_lockdown_string(
+                &mut lockdown,
+                "InternationalMobileEquipmentIdentity",
+                None,
+            )
+            .await,
+            meid: opt_lockdown_string(&mut lockdown, "MobileEquipmentIdentifier", None)
+                .await,
+            udid,
+        },
+        will_encrypt,
+    ))
+}
+
+/// libimobiledevice `mobilebackup_factory_info_plist_new` field set, sourced
+/// from lockdown only. `IC-Info.sidb` / `iTunesPrefs` are NOT written: no
+/// lockdown value in the vendored client supplies them, and placeholders
+/// would be invented data.
+fn build_info_plist(info: &DeviceInfo) -> plist::Dictionary {
+    let mut d = plist::Dictionary::new();
+    let put = |d: &mut plist::Dictionary, k: &str, v: &Option<String>| {
+        if let Some(s) = v {
+            d.insert(k.to_string(), plist::Value::String(s.clone()));
+        }
+    };
+    put(&mut d, "DeviceName", &info.device_name);
+    put(&mut d, "ProductType", &info.product_type);
+    put(&mut d, "ProductVersion", &info.product_version);
+    put(&mut d, "SerialNumber", &info.serial_number);
+    d.insert(
+        "TargetIdentifier".to_string(),
+        plist::Value::String(info.udid.clone()),
+    );
+    d.insert(
+        "UniqueIdentifier".to_string(),
+        plist::Value::String(info.udid.clone()),
+    );
+    put(&mut d, "GUID", &info.guid);
+    put(&mut d, "ICCID", &info.iccid);
+    put(&mut d, "IMEI", &info.imei);
+    put(&mut d, "MEID", &info.meid);
+    d
+}
+
+fn write_info_plist(
+    backup_root: &Path,
+    info: &DeviceInfo,
+) -> Result<PathBuf, String> {
+    let dir = backup_root.join(&info.udid);
+    fs::create_dir_all(&dir)
+        .map_err(|e| format!("create backup dir {}: {e}", dir.display()))?;
+    let path = dir.join("Info.plist");
+    let mut buf = Vec::new();
+    plist::to_writer_binary(&mut buf, &plist::Value::Dictionary(build_info_plist(info)))
+        .map_err(|e| format!("encode Info.plist: {e}"))?;
+    fs::write(&path, buf).map_err(|e| format!("write {}: {e}", path.display()))?;
+    Ok(dir)
+}
+
+// ---------------------------------------------------------------------------
+// Async device flows
+// ---------------------------------------------------------------------------
+
+async fn connect_mobilebackup2(
+    tunnel: &mut crate::connect::AppDeviceTunnel,
+    udid: &str,
+    logger: &Logger,
+) -> Result<MobileBackup2Client, String> {
+    // Reuses AppDeviceTunnel::connect_service so the RSD shim
+    // (com.apple.mobilebackup2.shim.remote), the bare service name, and the
+    // Lockdown StartService fallback are all handled exactly like the
+    // existing exploit services. The stream is post-rsd_checkin / post-TLS.
+    let stream = tunnel.connect_service("com.apple.mobilebackup2", logger).await?;
+    let mut idevice = Idevice::new(stream, "WorkTweaks");
+    idevice.set_udid(udid.to_string());
+    MobileBackup2Client::from_stream(idevice)
+        .await
+        .map_err(|e| format!("mobilebackup2 handshake failed: {e:?}"))
+}
+
+/// Check the final response dict the device sent at the end of the DL loop.
+/// A non-zero `ErrorCode` is a device-reported failure.
+fn check_final_dict(dict: Option<plist::Dictionary>) -> Result<(), String> {
+    if let Some(d) = dict {
+        if let Some(code) = d.get("ErrorCode").and_then(|v| v.as_unsigned_integer()) {
+            if code != 0 {
+                let desc = d
+                    .get("ErrorDescription")
+                    .and_then(|v| v.as_string())
+                    .unwrap_or("unknown device error");
+                return Err(format!("device reported error {code}: {desc}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The DL loop ending (`DLMessageDisconnect` with no final dict) is not by
+/// itself proof of success: only `Status.plist` with
+/// `SnapshotState == "finished"` proves the device completed the backup.
+fn verify_finished_status(backup_dir: &Path) -> Result<(), String> {
+    match read_status(backup_dir)
+        .and_then(|s| s.get("SnapshotState").and_then(|v| v.as_string()).map(|s| s.to_string()))
+    {
+        Some(state) if state == "finished" => Ok(()),
+        Some(state) => Err(format!(
+            "backup ended with SnapshotState {state:?}, not \"finished\""
+        )),
+        None => Err("backup ended without Status.plist/SnapshotState".to_string()),
+    }
+}
+
+async fn backup_run(
+    pairing_path: String,
+    backup_root: String,
+    logger: &Logger,
+    progress_cb: ALBackupProgressCb,
+    progress_ctx: *mut c_void,
+) -> Result<String, String> {
+    BACKUP_CANCEL.store(false, Ordering::SeqCst);
+    let pairing_bytes = fs::read(&pairing_path)
+        .map_err(|e| format!("Failed to read pairing file at {pairing_path}: {e}"))?;
+    let mut tunnel = connect_tunnel(&pairing_bytes, logger).await?;
+
+    // 1. Lockdown identity + WillEncrypt pre-check.
+    let (info, will_encrypt) = gather_device_info(&mut tunnel, logger).await?;
+    if will_encrypt {
+        return Err("Backup encryption is enabled on this device (lockdown com.apple.mobile.backup WillEncrypt=true). Disable encrypted backups in Finder/iTunes (uncheck 'Encrypt local backup') and try again — this build supports unencrypted backups only.".into());
+    }
+    logger.log(format!("backup: device {} ({})", info.device_name.clone().unwrap_or_default(), info.udid));
+
+    // 2. Info.plist BEFORE backup_from_path (the vendored crate only
+    // creates the directory; the device refuses a backup without it).
+    let backup_root_path = Path::new(&backup_root);
+    let backup_dir = write_info_plist(backup_root_path, &info)?;
+    logger.log(format!("backup: Info.plist written to {}", backup_dir.display()));
+
+    // 3. mobilebackup2 DL loop.
+    let mut client = connect_mobilebackup2(&mut tunnel, &info.udid, logger).await?;
+    let delegate = WtBackupDelegate::new(progress_cb, progress_ctx, "backup");
+    let res = client
+        .backup_from_path(backup_root_path, Some(&info.udid), None, &delegate)
+        .await;
+    match res {
+        Ok(final_dict) => {
+            check_final_dict(final_dict)?;
+        }
+        Err(e) => {
+            if cancel_requested() {
+                return Err("backup cancelled".to_string());
+            }
+            return Err(format!("backup failed: {e:?}"));
+        }
+    }
+    verify_finished_status(&backup_dir)?;
+
+    let (files, bytes) = dir_stats(&backup_dir);
+    logger.log(format!("backup: finished ({files} files, {bytes} bytes)"));
+    serde_json::to_string(&serde_json::json!({
+        "udid": info.udid,
+        "backup_dir": backup_dir.to_string_lossy(),
+        "files": files,
+        "bytes": bytes,
+    }))
+    .map_err(|e| format!("encode result JSON: {e}"))
+}
+
+fn parse_restore_options(json: &str) -> Result<RestoreOptions, String> {
+    if json.trim().is_empty() {
+        return Ok(RestoreOptions::default());
+    }
+    let v: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| format!("invalid restore options JSON: {e}"))?;
+    let get_bool = |keys: &[&str], default: bool| -> bool {
+        for k in keys {
+            if let Some(b) = v.get(*k).and_then(|x| x.as_bool()) {
+                return b;
+            }
+        }
+        default
+    };
+    let mut o = RestoreOptions::new();
+    o.reboot = get_bool(&["reboot"], true);
+    o.preserve_settings = get_bool(&["preserve_settings", "preserve-settings"], true);
+    o.system_files = get_bool(&["system_files", "system-files"], false);
+    // options_json "dont-copy-backup" maps to RestoreOptions.copy = false.
+    o.copy = !get_bool(&["dont_copy_backup", "dont-copy-backup"], false);
+    Ok(o)
+}
+
+async fn restore_run(
+    pairing_path: String,
+    backup_root: String,
+    options_json: String,
+    logger: &Logger,
+    progress_cb: ALBackupProgressCb,
+    progress_ctx: *mut c_void,
+) -> Result<String, String> {
+    BACKUP_CANCEL.store(false, Ordering::SeqCst);
+    let opts = parse_restore_options(&options_json)?;
+    let pairing_bytes = fs::read(&pairing_path)
+        .map_err(|e| format!("Failed to read pairing file at {pairing_path}: {e}"))?;
+    let mut tunnel = connect_tunnel(&pairing_bytes, logger).await?;
+
+    // UDID comes from the connected device (the FFI contract has no udid
+    // parameter); the backup dir is <backup_root>/<UDID>/.
+    let (info, _will_encrypt) = gather_device_info(&mut tunnel, logger).await?;
+    let backup_dir = Path::new(&backup_root).join(&info.udid);
+    if read_info(&backup_dir).is_none() {
+        return Err(format!(
+            "no Info.plist in backup {} — the device refuses a restore without it",
+            backup_dir.display()
+        ));
+    }
+
+    let mut client = connect_mobilebackup2(&mut tunnel, &info.udid, logger).await?;
+    let delegate = WtBackupDelegate::new(progress_cb, progress_ctx, "restore");
+    let res = client
+        .restore_from_path(Path::new(&backup_root), Some(&info.udid), Some(opts), &delegate)
+        .await;
+    match res {
+        Ok(final_dict) => {
+            check_final_dict(final_dict)?;
+        }
+        Err(e) => {
+            if cancel_requested() {
+                return Err("restore cancelled".to_string());
+            }
+            return Err(format!("restore failed: {e:?}"));
+        }
+    }
+    serde_json::to_string(&serde_json::json!({
+        "udid": info.udid,
+        "backup_dir": backup_dir.to_string_lossy(),
+    }))
+    .map_err(|e| format!("encode result JSON: {e}"))
+}
+
+async fn will_encrypt_run(pairing_path: String, logger: &Logger) -> Result<bool, String> {
+    let pairing_bytes = fs::read(&pairing_path)
+        .map_err(|e| format!("Failed to read pairing file at {pairing_path}: {e}"))?;
+    let mut tunnel = connect_tunnel(&pairing_bytes, logger).await?;
+    let mut lockdown = tunnel.connect_lockdown_client(logger).await?;
+    // Absent key == encryption off (see gather_device_info).
+    match lockdown
+        .get_value(Some("WillEncrypt"), Some("com.apple.mobile.backup"))
+        .await
+    {
+        Ok(v) => Ok(v.as_boolean().unwrap_or(false)),
+        Err(_) => Ok(false),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FFI-facing entry points (called from lib.rs #[no_mangle] wrappers)
+// ---------------------------------------------------------------------------
+
+/// # Safety
+/// All pointer args must be null or valid for their documented types.
+pub unsafe fn backup_start(
+    pairing_path: *const c_char,
+    backup_root: *const c_char,
+    log_cb: ALLogCallback,
+    ctx: *mut c_void,
+    progress_cb: ALBackupProgressCb,
+    progress_ctx: *mut c_void,
+    out_json: *mut *mut c_char,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    if out_json.is_null() && out_error.is_null() {
+        return 2;
+    }
+    let pairing_path = opt_str(pairing_path, "airlift_pairing.plist");
+    let backup_root = opt_str(backup_root, "");
+    let ctx_usize = ctx as usize;
+    let progress_ctx_usize = progress_ctx as usize;
+    if backup_root.is_empty() {
+        if !out_error.is_null() {
+            *out_error = cstr("backup_root must not be empty");
+        }
+        return 1;
+    }
+    let res = crate::ffi_util::run_with_large_stack("al_backup_start", move || {
+        let logger = Logger::new(log_cb, ctx_usize as *mut c_void);
+        crate::runtime::run_sync_local(backup_run(
+            pairing_path,
+            backup_root,
+            &logger,
+            progress_cb,
+            progress_ctx_usize as *mut c_void,
+        ))
+    });
+    match res {
+        Ok(Ok(json)) => {
+            if !out_json.is_null() {
+                *out_json = cstr(json);
+            }
+            0
+        }
+        Ok(Err(e)) => {
+            if !out_error.is_null() {
+                *out_error = cstr(e);
+            }
+            1
+        }
+        Err(panic_msg) => {
+            if !out_error.is_null() {
+                *out_error = cstr(panic_msg);
+            }
+            1
+        }
+    }
+}
+
+/// `al_backup_list` — local only, no device connection.
+pub unsafe fn backup_list(
+    backup_root: *const c_char,
+    out_json: *mut *mut c_char,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    if out_json.is_null() && out_error.is_null() {
+        return 2;
+    }
+    let backup_root = opt_str(backup_root, "");
+    if backup_root.is_empty() {
+        if !out_error.is_null() {
+            *out_error = cstr("backup_root must not be empty");
+        }
+        return 1;
+    }
+    match crate::ffi_util::run_with_large_stack("al_backup_list", move || {
+        list_local_backups(&backup_root)
+    }) {
+        Ok(Ok(json)) => {
+            if !out_json.is_null() {
+                *out_json = cstr(json);
+            }
+            0
+        }
+        Ok(Err(e)) => {
+            if !out_error.is_null() {
+                *out_error = cstr(e);
+            }
+            1
+        }
+        Err(panic_msg) => {
+            if !out_error.is_null() {
+                *out_error = cstr(panic_msg);
+            }
+            1
+        }
+    }
+}
+
+/// `al_backup_info` — local only, no device connection.
+pub unsafe fn backup_info(
+    backup_root: *const c_char,
+    udid: *const c_char,
+    out_json: *mut *mut c_char,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    if out_json.is_null() && out_error.is_null() {
+        return 2;
+    }
+    let backup_root = opt_str(backup_root, "");
+    let udid = opt_str(udid, "");
+    if backup_root.is_empty() || udid.is_empty() {
+        if !out_error.is_null() {
+            *out_error = cstr("backup_root and udid must not be empty");
+        }
+        return 1;
+    }
+    match crate::ffi_util::run_with_large_stack("al_backup_info", move || {
+        local_backup_info(&backup_root, &udid)
+    }) {
+        Ok(Ok(json)) => {
+            if !out_json.is_null() {
+                *out_json = cstr(json);
+            }
+            0
+        }
+        Ok(Err(e)) => {
+            if !out_error.is_null() {
+                *out_error = cstr(e);
+            }
+            1
+        }
+        Err(panic_msg) => {
+            if !out_error.is_null() {
+                *out_error = cstr(panic_msg);
+            }
+            1
+        }
+    }
+}
+
+/// `al_backup_extract_file` — local only, no device connection.
+pub unsafe fn backup_extract_file(
+    backup_root: *const c_char,
+    udid: *const c_char,
+    domain: *const c_char,
+    relative_path: *const c_char,
+    dest_path: *const c_char,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    let backup_root = opt_str(backup_root, "");
+    let udid = opt_str(udid, "");
+    let domain = opt_str(domain, "");
+    let relative_path = opt_str(relative_path, "");
+    let dest_path = opt_str(dest_path, "");
+    if backup_root.is_empty()
+        || udid.is_empty()
+        || domain.is_empty()
+        || relative_path.is_empty()
+        || dest_path.is_empty()
+    {
+        if !out_error.is_null() {
+            *out_error = cstr("backup_root, udid, domain, relative_path and dest_path must not be empty");
+        }
+        return 1;
+    }
+    match crate::ffi_util::run_with_large_stack("al_backup_extract_file", move || {
+        extract_file_local(&backup_root, &udid, &domain, &relative_path, &dest_path)
+    }) {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => {
+            if !out_error.is_null() {
+                *out_error = cstr(e);
+            }
+            1
+        }
+        Err(panic_msg) => {
+            if !out_error.is_null() {
+                *out_error = cstr(panic_msg);
+            }
+            1
+        }
+    }
+}
+
+/// `al_backup_will_encrypt` — lockdown `GetValue` only, no backup started.
+pub unsafe fn backup_will_encrypt(
+    pairing_path: *const c_char,
+    out_will_encrypt: *mut i32,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    if out_will_encrypt.is_null() && out_error.is_null() {
+        return 2;
+    }
+    let pairing_path = opt_str(pairing_path, "airlift_pairing.plist");
+    let res = crate::ffi_util::run_with_large_stack("al_backup_will_encrypt", move || {
+        let logger = Logger::new(None, std::ptr::null_mut());
+        crate::runtime::run_sync_local(will_encrypt_run(pairing_path, &logger))
+    });
+    match res {
+        Ok(Ok(will)) => {
+            if !out_will_encrypt.is_null() {
+                *out_will_encrypt = if will { 1 } else { 0 };
+            }
+            0
+        }
+        Ok(Err(e)) => {
+            if !out_error.is_null() {
+                *out_error = cstr(e);
+            }
+            1
+        }
+        Err(panic_msg) => {
+            if !out_error.is_null() {
+                *out_error = cstr(panic_msg);
+            }
+            1
+        }
+    }
+}
+
+/// `al_restore_start` — see the HARD-GATE note in lib.rs / airlift.h:
+/// implemented, but Swift must never call it until the unmodified-restore
+/// device test passes.
+pub unsafe fn restore_start(
+    pairing_path: *const c_char,
+    backup_root: *const c_char,
+    options_json: *const c_char,
+    log_cb: ALLogCallback,
+    ctx: *mut c_void,
+    progress_cb: ALBackupProgressCb,
+    progress_ctx: *mut c_void,
+    out_json: *mut *mut c_char,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    if out_json.is_null() && out_error.is_null() {
+        return 2;
+    }
+    let pairing_path = opt_str(pairing_path, "airlift_pairing.plist");
+    let backup_root = opt_str(backup_root, "");
+    let options_json = opt_str(options_json, "");
+    let ctx_usize = ctx as usize;
+    let progress_ctx_usize = progress_ctx as usize;
+    if backup_root.is_empty() {
+        if !out_error.is_null() {
+            *out_error = cstr("backup_root must not be empty");
+        }
+        return 1;
+    }
+    let res = crate::ffi_util::run_with_large_stack("al_restore_start", move || {
+        let logger = Logger::new(log_cb, ctx_usize as *mut c_void);
+        crate::runtime::run_sync_local(restore_run(
+            pairing_path,
+            backup_root,
+            options_json,
+            &logger,
+            progress_cb,
+            progress_ctx_usize as *mut c_void,
+        ))
+    });
+    match res {
+        Ok(Ok(json)) => {
+            if !out_json.is_null() {
+                *out_json = cstr(json);
+            }
+            0
+        }
+        Ok(Err(e)) => {
+            if !out_error.is_null() {
+                *out_error = cstr(e);
+            }
+            1
+        }
+        Err(panic_msg) => {
+            if !out_error.is_null() {
+                *out_error = cstr(panic_msg);
+            }
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp_backup_root(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("wt-backup-test-{tag}"));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    fn write_plist(path: &Path, dict: plist::Dictionary) {
+        let mut buf = Vec::new();
+        plist::to_writer_binary(&mut buf, &plist::Value::Dictionary(dict)).unwrap();
+        fs::write(path, buf).unwrap();
+    }
+
+    fn sample_backup(root: &Path, udid: &str) -> PathBuf {
+        let dir = root.join(udid);
+        fs::create_dir_all(&dir).unwrap();
+        let mut info = plist::Dictionary::new();
+        info.insert("DeviceName".into(), plist::Value::String("Adnan's iPhone".into()));
+        info.insert("ProductType".into(), plist::Value::String("iPhone18,2".into()));
+        info.insert("ProductVersion".into(), plist::Value::String("27.0.1".into()));
+        info.insert("SerialNumber".into(), plist::Value::String("F17TEST1234".into()));
+        info.insert("TargetIdentifier".into(), plist::Value::String(udid.into()));
+        write_plist(&dir.join("Info.plist"), info);
+        let mut status = plist::Dictionary::new();
+        status.insert("SnapshotState".into(), plist::Value::String("finished".into()));
+        status.insert(
+            "Date".into(),
+            plist::Value::Date(plist::Date::from_xml_format("2026-12-02T10:00:00Z").unwrap()),
+        );
+        write_plist(&dir.join("Status.plist"), status);
+        dir
+    }
+
+    #[test]
+    fn free_disk_space_is_real() {
+        // /tmp must report a plausible non-zero value, not the vendored 0.
+        assert!(free_disk_space(Path::new("/tmp")) > 1_000_000);
+        // Non-existent nested path walks up to an existing ancestor.
+        assert!(free_disk_space(Path::new("/tmp/no/such/dir/at/all")) > 1_000_000);
+    }
+
+    #[test]
+    fn list_and_info_roundtrip() {
+        let root = tmp_backup_root("list");
+        let udid = "00008110-001A2B3C4D5E6F70";
+        sample_backup(&root, udid);
+        // One extra file so `bytes` is non-zero.
+        fs::write(root.join(udid).join("Manifest.plist"), b"fake").unwrap();
+
+        let list_json = list_local_backups(root.to_str().unwrap()).unwrap();
+        let list: serde_json::Value = serde_json::from_str(&list_json).unwrap();
+        let arr = list.as_array().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["udid"], udid);
+        assert_eq!(arr[0]["device_name"], "Adnan's iPhone");
+        assert_eq!(arr[0]["product_version"], "27.0.1");
+        assert_eq!(arr[0]["finished"], true);
+        assert!(arr[0]["bytes"].as_u64().unwrap() > 0);
+        assert_eq!(arr[0]["date"], "2026-12-02T10:00:00Z");
+
+        let info_json = local_backup_info(root.to_str().unwrap(), udid).unwrap();
+        let info: serde_json::Value = serde_json::from_str(&info_json).unwrap();
+        assert_eq!(info["DeviceName"], "Adnan's iPhone");
+        assert_eq!(info["snapshot_state"], "finished");
+        assert_eq!(info["udid"], udid);
+        assert!(local_backup_info(root.to_str().unwrap(), "nope").is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn extract_uses_sha1_blob_name() {
+        let root = tmp_backup_root("extract");
+        let udid = "00008110-001A2B3C4D5E6F70";
+        let dir = root.join(udid);
+        fs::create_dir_all(&dir).unwrap();
+        let domain = "AppDomain-com.apple.mobilesafari";
+        let rel = "Library/Preferences/com.apple.mobilesafari.plist";
+        let mut hasher = sha1::Sha1::new();
+        hasher.update(format!("{domain}-{rel}").as_bytes());
+        let blob = hex::encode(hasher.finalize());
+        fs::write(dir.join(&blob), b"plist-bytes").unwrap();
+
+        let dest = root.join("out.plist");
+        extract_file_local(root.to_str().unwrap(), udid, domain, rel, dest.to_str().unwrap())
+            .unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"plist-bytes");
+        // Missing blob errors.
+        assert!(extract_file_local(
+            root.to_str().unwrap(),
+            udid,
+            domain,
+            "Library/Preferences/nope.plist",
+            root.join("out2.plist").to_str().unwrap()
+        )
+        .is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn restore_options_parsing() {
+        let d = parse_restore_options("").unwrap();
+        assert!(d.reboot && d.copy && d.preserve_settings && !d.system_files);
+        let o = parse_restore_options(
+            r#"{"reboot":false,"preserve-settings":false,"system-files":true,"dont-copy-backup":true}"#,
+        )
+        .unwrap();
+        assert!(!o.reboot && !o.copy && !o.preserve_settings && o.system_files);
+        assert!(parse_restore_options("{not json").is_err());
+    }
+
+    #[test]
+    fn info_plist_field_set() {
+        let info = DeviceInfo {
+            udid: "UDID123".into(),
+            device_name: Some("Phone".into()),
+            product_type: None, // omitted, never invented
+            product_version: Some("27.0.1".into()),
+            serial_number: None,
+            guid: None,
+            iccid: None,
+            imei: None,
+            meid: None,
+        };
+        let d = build_info_plist(&info);
+        assert_eq!(d.get("TargetIdentifier").and_then(|v| v.as_string()), Some("UDID123"));
+        assert_eq!(d.get("UniqueIdentifier").and_then(|v| v.as_string()), Some("UDID123"));
+        assert!(!d.contains_key("ProductType"));
+        assert!(!d.contains_key("IC-Info.sidb"));
+        assert!(!d.contains_key("iTunesPrefs"));
+    }
+}
