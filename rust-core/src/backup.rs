@@ -27,7 +27,14 @@
 //!     cancel hook. [`WtBackupDelegate`] aborts the backup (upload) loop at
 //!     the next file boundary by failing `create_file_write`; during a
 //!     restore (download) the loop swallows per-file errors, so a cancel
-//!     there only fails the remaining file sends one by one.
+//!     there only fails the remaining file sends one by one. Worse: a
+//!     cancel (or the device going silent, e.g. an unanswered on-screen
+//!     passcode prompt) while the loop is blocked waiting for the next
+//!     DL message never unblocks it — the vendored `receive_dl_message`
+//!     reads with no timeout, so the FFI call hangs until the app is
+//!     killed. There is no way to interrupt that read from this module;
+//!     fixing it needs a timeout / cancel-aware read in the vendored
+//!     crate (or a socket shutdown from `al_backup_cancel`).
 //!   * `al_restore_start` is implemented but HARD-GATED OFF in Swift — it
 //!     must never be called until the unmodified-restore device test passes.
 //!
@@ -644,16 +651,38 @@ async fn backup_run(
     logger.log(format!("backup: Info.plist written to {}", backup_dir.display()));
 
     // 3. mobilebackup2 DL loop.
+    // Step-boundary logs (2026-12-03 investigation): before this fix the
+    // Rust log went silent after "Info.plist written" until the run
+    // completed or failed, so a run that died at 245 bytes / 0 files left
+    // no trace of WHERE it died — handshake, Backup request, DL loop,
+    // or final verification were indistinguishable. Each boundary below
+    // logs so the next device Log pins the step.
+    logger.log("backup: connecting mobilebackup2 service...");
     let mut client = connect_mobilebackup2(&mut tunnel, &info.udid, logger).await?;
+    logger.log("backup: mobilebackup2 handshake ok, sending Backup request...");
     let delegate = WtBackupDelegate::new(progress_cb, progress_ctx, "backup");
     let res = client
         .backup_from_path(backup_root_path, Some(&info.udid), None, &delegate)
         .await;
     match res {
         Ok(final_dict) => {
+            // Log the device's final verdict before the Status.plist gate:
+            // a DL loop that ends with no files and no ErrorCode (e.g. an
+            // immediate DLMessageDisconnect) must be visible here, not
+            // only as the verify error below.
+            let code = final_dict
+                .as_ref()
+                .and_then(|d| d.get("ErrorCode"))
+                .and_then(|v| v.as_unsigned_integer());
+            logger.log(format!(
+                "backup: DL loop ended, final ErrorCode={}",
+                code.map(|c| c.to_string())
+                    .unwrap_or_else(|| "none".to_string())
+            ));
             check_final_dict(final_dict)?;
         }
         Err(e) => {
+            logger.log(format!("backup: DL loop failed: {e:?}"));
             if cancel_requested() {
                 return Err("backup cancelled".to_string());
             }
@@ -1155,6 +1184,63 @@ mod tests {
         .unwrap();
         assert!(!o.reboot && !o.copy && !o.preserve_settings && o.system_files);
         assert!(parse_restore_options("{not json").is_err());
+    }
+
+    #[test]
+    fn final_dict_gate() {
+        // No final dict (DLMessageDisconnect) passes here — the
+        // Status.plist gate below is what rejects it, not this check.
+        assert!(check_final_dict(None).is_ok());
+        let mut ok = plist::Dictionary::new();
+        ok.insert("ErrorCode".into(), plist::Value::Integer(0u64.into()));
+        assert!(check_final_dict(Some(ok)).is_ok());
+        // A dict with no ErrorCode key also passes (same as None).
+        assert!(check_final_dict(Some(plist::Dictionary::new())).is_ok());
+        let mut bad = plist::Dictionary::new();
+        bad.insert("ErrorCode".into(), plist::Value::Integer(5u64.into()));
+        bad.insert(
+            "ErrorDescription".into(),
+            plist::Value::String("device refused".into()),
+        );
+        let err = check_final_dict(Some(bad)).unwrap_err();
+        assert!(err.contains('5') && err.contains("device refused"), "{err}");
+    }
+
+    #[test]
+    fn finished_status_gate() {
+        // The gate the 245-byte diagnosis rests on: a DL loop that ends
+        // Ok (even with ErrorCode 0, even via DLMessageDisconnect) must
+        // still fail unless Status.plist says "finished".
+        let root = tmp_backup_root("status-gate");
+        let udid = "00008110-001A2B3C4D5E6F70";
+        let dir = root.join(udid);
+        fs::create_dir_all(&dir).unwrap();
+
+        // No Status.plist at all (the 245-byte case: Info.plist only).
+        assert!(verify_finished_status(&dir).is_err());
+
+        // Status.plist present but not finished.
+        let mut status = plist::Dictionary::new();
+        status.insert(
+            "SnapshotState".into(),
+            plist::Value::String("incomplete".into()),
+        );
+        write_plist(&dir.join("Status.plist"), status);
+        assert!(verify_finished_status(&dir).is_err());
+
+        // Status.plist without SnapshotState.
+        write_plist(&dir.join("Status.plist"), plist::Dictionary::new());
+        assert!(verify_finished_status(&dir).is_err());
+
+        // Only "finished" passes.
+        let mut done = plist::Dictionary::new();
+        done.insert(
+            "SnapshotState".into(),
+            plist::Value::String("finished".into()),
+        );
+        write_plist(&dir.join("Status.plist"), done);
+        assert!(verify_finished_status(&dir).is_ok());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
