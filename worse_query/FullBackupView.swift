@@ -325,14 +325,22 @@ struct FullBackupView: View {
 // visible) and the pristine backup otherwise; the pristine
 // copy is never written by any path here.
 //
-// Jump-to shortcut: the ONE Liquid Glass target, the
+// Jump-to shortcuts: TWO Liquid Glass targets. (1) the
 // feature-flags Global.plist — RootDomain,
 // preferences/FeatureFlags/Global.plist (on-device
 // /var/preferences/FeatureFlags/Global.plist, the file the
-// verified iOS 26.6 flag set came from). The jump resolves
-// the file inside the loaded manifest entries and navigates
-// to its file detail; when the file is not in this backup
-// it says so inline instead of navigating anywhere.
+// verified iOS 26.6 flag set came from). (2) the per-domain
+// SwiftUI flag plist — HomeDomain,
+// Library/Preferences/FeatureFlags/Domain/SwiftUI.plist
+// (on-device /Library/Preferences/FeatureFlags/Domain/
+// SwiftUI.plist, holding only Solarium Enabled = false).
+// Each jump resolves its file inside the loaded manifest
+// entries and navigates to its file detail; when a file is
+// not in this backup it says so inline instead of
+// navigating anywhere. Neither file is claimed
+// authoritative: whether iOS reads the Domain file or
+// Global.plist, and whether the Domain file is even in a
+// backup, are both unverified — the device test decides.
 //
 // Unfinished backup: when Manifest.db is missing (the
 // backup never finished — 0 files transferred, so the
@@ -361,11 +369,28 @@ struct FullBackupBrowserView: View {
     @State private var jumpActive = false
     @State private var showDeleteConfirm = false
 
-    /// The ONE Liquid Glass jump target: the feature-flags
-    /// Global.plist. Domain RootDomain, relative path
-    /// preferences/FeatureFlags/Global.plist.
-    static let liquidGlassDomain = "RootDomain"
-    static let liquidGlassRelativePath = "preferences/FeatureFlags/Global.plist"
+    /// One Liquid Glass jump target. `domain` is the
+    /// expected domain (shown in the row). When
+    /// `strictDomain` is false the relativePath alone
+    /// identifies the file — it still resolves if the
+    /// manifest lists that path under another domain.
+    private struct JumpTarget {
+        let domain: String
+        let relativePath: String
+        let strictDomain: Bool
+    }
+
+    /// The TWO Liquid Glass jump targets: (1) the
+    /// feature-flags Global.plist — RootDomain,
+    /// preferences/FeatureFlags/Global.plist; (2) the
+    /// per-domain SwiftUI flag plist — HomeDomain,
+    /// Library/Preferences/FeatureFlags/Domain/SwiftUI.plist
+    /// (SwiftUI.Solarium Enabled = false, same flag as in
+    /// Global.plist, one file per domain).
+    static let liquidGlassTargets: [JumpTarget] = [
+        JumpTarget(domain: "RootDomain", relativePath: "preferences/FeatureFlags/Global.plist", strictDomain: true),
+        JumpTarget(domain: "HomeDomain", relativePath: "Library/Preferences/FeatureFlags/Domain/SwiftUI.plist", strictDomain: false),
+    ]
 
     /// The dir being browsed: the edited duplicate when one
     /// exists, else the pristine backup.
@@ -379,13 +404,14 @@ struct FullBackupBrowserView: View {
         manager.hasEditedCopy(for: backup.udid)
     }
 
-    /// The jump target's manifest entry, when this backup
+    /// A jump target's manifest entry, when this backup
     /// contains it. Nil while loading or when the file is
-    /// not in this backup.
-    private var liquidGlassEntry: FullBackupFileEntry? {
+    /// not in this backup. Target 1 matches domain + path;
+    /// target 2 matches by relativePath under any domain.
+    private func liquidGlassEntry(for target: JumpTarget) -> FullBackupFileEntry? {
         entries.first {
-            $0.domain == Self.liquidGlassDomain
-                && $0.relativePath == Self.liquidGlassRelativePath
+            $0.relativePath == target.relativePath
+                && (!target.strictDomain || $0.domain == target.domain)
         }
     }
 
@@ -423,15 +449,19 @@ struct FullBackupBrowserView: View {
     /// folderPath is [domain, subfolder, ...]; the returned
     /// components are the entry's relativePath split, after
     /// dropping the subfolders already descended into. Nil
-    /// when the entry is not under the current folder.
+    /// when the entry is not under the current folder. The
+    /// first `descended` components must EQUAL the drilled-in
+    /// subfolders — merely counting them would leak files
+    /// from sibling folders (e.g. Library/SMS/sms.db into
+    /// Library/Preferences) at depth 2 and below.
     private func remainingComponents(of entry: FullBackupFileEntry) -> [String]? {
         guard !folderPath.isEmpty else { return nil }
         guard entry.domain == folderPath[0] else { return nil }
-        var parts = entry.relativePath.split(separator: "/").map(String.init)
+        let parts = entry.relativePath.split(separator: "/").map(String.init)
         let descended = folderPath.count - 1
         guard parts.count > descended else { return nil }
-        parts.removeFirst(descended)
-        return parts
+        guard Array(parts.prefix(descended)) == Array(folderPath.dropFirst()) else { return nil }
+        return Array(parts.dropFirst(descended))
     }
 
     /// Subfolders at the current folder, with the number of
@@ -566,47 +596,61 @@ struct FullBackupBrowserView: View {
                         .padding(.vertical, 10)
                 }
             } else {
-                // Jump to the Liquid Glass target: the
-                // feature-flags Global.plist. Resolves the
-                // file inside the loaded manifest; when it
-                // is not in this backup the inline note
-                // says so and the row stays disabled —
-                // never a dead navigation.
-                WTSectionCard(header: wtLang.tr("Jump to Liquid Glass keys"), headerIcon: "magnifyingglass") {
+                // Jump to the Liquid Glass targets: the
+                // feature-flags Global.plist and the
+                // per-domain SwiftUI flag plist. Each row
+                // resolves its file inside the loaded
+                // manifest; when a file is not in this
+                // backup the inline note says so and the row
+                // stays disabled — never a dead navigation.
+                // The footer states both unknowns honestly:
+                // neither file is claimed authoritative.
+                WTSectionCard(
+                    header: wtLang.tr("Jump to Liquid Glass keys"),
+                    headerIcon: "magnifyingglass",
+                    footer: wtLang.tr("Whether iOS reads the Domain file or Global.plist is unverified — the device test decides.") + " " + wtLang.tr("Whether this Domain file is even included in a backup is unverified.")
+                ) {
                     VStack(alignment: .leading, spacing: 0) {
-                        Button {
-                            if let entry = liquidGlassEntry {
-                                jumpEntry = entry
-                                jumpActive = true
+                        ForEach(Array(Self.liquidGlassTargets.enumerated()), id: \.element.relativePath) { index, target in
+                            if index > 0 {
+                                Divider()
+                                    .padding(.leading, 14)
                             }
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "doc.fill")
-                                    .foregroundStyle(.secondary)
-                                Text("\(Self.liquidGlassDomain)/\(Self.liquidGlassRelativePath)")
-                                    .font(.system(.caption, design: .monospaced))
-                                    .lineLimit(2)
-                                Spacer(minLength: 0)
-                                if liquidGlassEntry != nil {
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.tertiary)
+                            let entry = liquidGlassEntry(for: target)
+                            Button {
+                                if let entry {
+                                    jumpEntry = entry
+                                    jumpActive = true
                                 }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(liquidGlassEntry == nil)
-                        if liquidGlassEntry == nil {
-                            Text(wtLang.tr("The Liquid Glass file is not in this backup."))
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                                .fixedSize(horizontal: false, vertical: true)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "doc.fill")
+                                        .foregroundStyle(.secondary)
+                                    Text("\(target.domain)/\(target.relativePath)")
+                                        .font(.system(.caption, design: .monospaced))
+                                        .lineLimit(2)
+                                    Spacer(minLength: 0)
+                                    if entry != nil {
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 9)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(entry == nil)
+                            if entry == nil {
+                                Text(wtLang.tr("The Liquid Glass file is not in this backup."))
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 9)
+                            }
                         }
                     }
                 }
