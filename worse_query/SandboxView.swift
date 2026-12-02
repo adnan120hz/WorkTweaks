@@ -29,7 +29,7 @@ struct SandboxView: View {
     @State private var showLanguagePicker = false
     /// Get Subscriptions sheet (v8.0 Premium).
     @State private var showSubscriptions = false
-    /// Premium state, observed so the Get Subscriptions row
+    /// Premium state, observed so the header pill
     /// shows the unlocked state.
     @AppStorage("wt.premiumUnlocked") private var isPremium = false
 
@@ -74,6 +74,64 @@ struct SandboxView: View {
         return lang.tr("Unsupported")
     }
 
+    /// Sandbox-local header: mirrors WTPageHeader exactly
+    /// (same layout and fonts: 13pt semibold kicker with
+    /// 1.5 tracking in the accent color, 34pt bold title,
+    /// 15pt secondary subtitle, .rocket friend at
+    /// top-trailing shown only when mascots are on). The
+    /// ONLY difference: the title row is an HStack with the
+    /// big title on the left and a pill-shaped button on
+    /// the right, vertically centered on the same line as
+    /// the title. The pill shows "Premium" (with a
+    /// checkmark seal) when unlocked, otherwise "Get
+    /// Subscriptions", and opens the same subscriptions
+    /// sheet. Sandbox-only — nothing in SharedUI.swift
+    /// changes, so no other tab's header is affected.
+    private var sandboxHeader: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("WORKTWEAKS • SANDBOX")
+                    .font(.system(size: 13, weight: .semibold))
+                    .tracking(1.5)
+                    .foregroundStyle(Color.accentColor)
+                HStack {
+                    Text("Sandbox")
+                        .font(.system(size: 34, weight: .bold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button {
+                        SoundEffects.playTap()
+                        showSubscriptions = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            if isPremium {
+                                Image(systemName: "checkmark.seal.fill")
+                            }
+                            Text(isPremium ? lang.tr("Premium") : lang.tr("Get Subscriptions"))
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.accentColor.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                Text(supportLine)
+                    .font(.system(size: 15))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            if mascotsEnabled {
+                MascotFriendView(kind: .rocket, size: 30)
+                    .padding(.top, 4)
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     var body: some View {
         NavigationStack {
             WTGlassPage {
@@ -81,12 +139,15 @@ struct SandboxView: View {
                 // subtitle, replacing the large navigation title.
                 // The subtitle reuses the support line, so the
                 // header adds no new translation keys.
-                WTPageHeader(
-                    kicker: "WORKTWEAKS • SANDBOX",
-                    title: "Sandbox",
-                    subtitle: supportLine,
-                    friend: .rocket
-                )
+                // Sandbox-local header (v8.0 Premium pill):
+                // mirrors WTPageHeader exactly — kicker + big
+                // title + subtitle, .rocket friend at
+                // top-trailing when mascots are on — except
+                // the title row carries the Premium / Get
+                // Subscriptions pill on the same line as the
+                // title. Sandbox-only; WTPageHeader in
+                // SharedUI.swift is untouched.
+                sandboxHeader
 
                 // Front door identity: app icon, name, and this
                 // device's support status — v7.0 themed header:
@@ -272,36 +333,6 @@ struct SandboxView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
-
-                        Divider()
-                            .padding(.vertical, 4)
-
-                        // Get Subscriptions — Premium unlocks
-                        // unlimited Deploy Package via Airlift
-                        // (free for 2 uses per install).
-                        Button {
-                            SoundEffects.playTap()
-                            showSubscriptions = true
-                        } label: {
-                            HStack(spacing: 8) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(lang.tr("Get Subscriptions"))
-                                        .font(.subheadline.weight(.semibold))
-                                    Text(isPremium
-                                        ? lang.tr("Premium active — unlimited Deploy via Airlift.")
-                                        : lang.tr("Unlock unlimited Deploy via Airlift."))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer(minLength: 0)
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
@@ -334,6 +365,10 @@ struct SandboxView: View {
 
                 WTSectionCard(header: lang.tr("Media"), headerIcon: "photo") {
                     VStack(alignment: .leading, spacing: 0) {
+                        utilityRow(lang.tr("Disable Full Liquid Glass"), systemImage: "externaldrive.fill") {
+                            FullBackupView()
+                        }
+                        Divider().padding(.leading, 14)
                         utilityRow("PosterBoard", systemImage: "photo") {
                             PosterBoardView()
                         }

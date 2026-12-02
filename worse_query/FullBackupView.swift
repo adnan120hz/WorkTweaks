@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Full Device Backup page (Phase 1 + Phase 2)
+// MARK: - Disable Full Liquid Glass page (Phase 1 + Phase 2)
 //
 // Lists full backups of this iPhone, starts a new one, and
 // opens the backup browser. Restore is NOT here: Phase 3
@@ -27,7 +27,7 @@ struct FullBackupView: View {
     var body: some View {
         WTGlassPage {
             if let reason = manager.gateReason {
-                WTSectionCard(header: wtLang.tr("Full Device Backup"), headerIcon: "externaldrive.fill") {
+                WTSectionCard(header: wtLang.tr("Disable Full Liquid Glass"), headerIcon: "externaldrive.fill") {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("iOS 26.0 – iOS 27.3 beta 1")
                             .font(.caption.weight(.semibold))
@@ -42,7 +42,7 @@ struct FullBackupView: View {
                 }
             } else {
                 WTSectionCard(
-                    header: wtLang.tr("Full Device Backup"),
+                    header: wtLang.tr("Disable Full Liquid Glass"),
                     headerIcon: "externaldrive.fill",
                     footer: wtLang.tr("A full backup of this iPhone, made on-device — browse every file in it and edit the Liquid Glass keys inside it.")
                 ) {
@@ -55,6 +55,19 @@ struct FullBackupView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                        Text(wtLang.tr("If backup encryption is on, turn it off first in iTunes (Windows) or Finder (Mac) — you need the backup password to turn it off. This feature only works with unencrypted backups."))
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(wtLang.tr("High Risk"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.orange)
+                            Text(wtLang.tr("Restoring a backup replaces everything on this iPhone with the backup and reboots the device. In the worst case, the iPhone will not boot and needs a recovery-mode firmware restore, which erases everything."))
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         if let free = manager.freeSpaceBytes, free >= 0 {
                             Text(wtLang.tr("Free space on this iPhone: %@", ByteCountFormatter.string(fromByteCount: free, countStyle: .file)))
                                 .font(.caption)
@@ -199,7 +212,7 @@ struct FullBackupView: View {
                 }
             }
         }
-        .navigationTitle(wtLang.tr("Full Device Backup"))
+        .navigationTitle(wtLang.tr("Disable Full Liquid Glass"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
