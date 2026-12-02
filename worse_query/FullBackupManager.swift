@@ -420,7 +420,8 @@ final class FullBackupManager: ObservableObject {
             if let p = outJSON { wtb_string_free(p) }
             if let p = outError { wtb_string_free(p) }
             Task { @MainActor in
-                guard let self else { return }
+                // `self` is already the non-optional value unwrapped by
+                // the outer `[weak self]` guard above; no second unwrap.
                 self.keepAlive.stopAudio()
                 self.isBackingUp = false
                 if self.cancelRequested {
