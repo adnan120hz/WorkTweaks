@@ -136,7 +136,9 @@ struct FullBackupView: View {
             } else {
                 WTSectionCard(header: wtLang.tr("Backups"), headerIcon: "externaldrive") {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(manager.backups.enumerated()), id: \.element.id) { index, backup in
+                        ForEach(Array(manager.backups.enumerated()), id: \.element.id) { pair in
+                            let index = pair.offset
+                            let backup = pair.element
                             if index > 0 {
                                 Divider()
                                     .padding(.leading, 14)
@@ -159,7 +161,7 @@ struct FullBackupView: View {
                                         }
                                         Text("\(backup.formattedSize) · \(wtLang.tr(backup.finished ? "Finished" : "Unfinished"))")
                                             .font(.caption)
-                                            .foregroundStyle(backup.finished ? .secondary : .orange)
+                                            .foregroundStyle(backup.finished ? Color.secondary : Color.orange)
                                     }
                                     Spacer(minLength: 0)
                                     Image(systemName: "chevron.right")
@@ -281,7 +283,7 @@ struct FullBackupBrowserView: View {
                         .foregroundStyle(.secondary)
                     Text(wtLang.tr(backup.finished ? "Finished" : "Unfinished"))
                         .font(.caption)
-                        .foregroundStyle(backup.finished ? .secondary : .orange)
+                        .foregroundStyle(backup.finished ? Color.secondary : Color.orange)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
@@ -671,7 +673,7 @@ struct FullBackupFileDetailView: View {
                     self.editedBlobPath = dir.appendingPathComponent(entry.fileID).path
                     self.showPlistEditor = true
                 case .failure(let message):
-                    self.prepareError = message
+                    self.prepareError = message.message
                 }
             }
         }
@@ -837,7 +839,7 @@ struct FullBackupAddFileSheet: View {
                 Task { @MainActor in
                     self.isWorking = false
                     self.isPreparingCopy = false
-                    self.message = error
+                    self.message = error.message
                     self.failed = true
                 }
             case .success(let dir):

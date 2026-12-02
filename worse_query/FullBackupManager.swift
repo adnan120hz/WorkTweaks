@@ -63,6 +63,13 @@ struct FullBackupSummary: Identifiable, Equatable {
 }
 
 @MainActor
+/// A plain-text backup error: the message is shown to the user as-is.
+/// (Swift's Result requires Failure: Error, and a bare
+/// String does not conform — same pattern as FullBackupManifestError.)
+struct FullBackupError: Error {
+    let message: String
+}
+
 final class FullBackupManager: ObservableObject {
 
     static let shared = FullBackupManager()
@@ -177,11 +184,13 @@ final class FullBackupManager: ObservableObject {
     /// Nonisolated: it only touches statics + FFI, so the
     /// backup start can run it off the main thread (it opens
     /// a lockdown session and must never block the UI).
-    nonisolated func checkWillEncrypt() -> Result<Bool, String> {
+    /// The pairing path comes in as a parameter (computed by
+    /// the caller on the main thread) so this never touches
+    /// the main-actor PairingController.
+    nonisolated func checkWillEncrypt(pairingPath: String) -> Result<Bool, FullBackupError> {
         guard PairingStore.hasPairingFile else {
-            return .failure("Pairing file is required before checking backup encryption.")
+            return .failure(FullBackupError(message: "Pairing file is required before checking backup encryption."))
         }
-        let pairingPath = PairingController.pairingFilePath()
         var outWillEncrypt: Int32 = 0
         var outError: UnsafeMutablePointer<CChar>? = nil
         let rc = pairingPath.withCString { pairC in
@@ -191,7 +200,7 @@ final class FullBackupManager: ObservableObject {
         guard rc == 0 else {
             let err = outError.flatMap { String(validatingUTF8: $0) } ?? "rc=\(rc)"
             print("[FullBackup] will-encrypt check failed: \(err)")
-            return .failure("Backup encryption could not be checked (\(err)) — the backup was not started.")
+            return .failure(FullBackupError(message: "Backup encryption could not be checked (\(err)) — the backup was not started."))
         }
         print("[FullBackup] WillEncrypt = \(outWillEncrypt != 0)")
         return .success(outWillEncrypt != 0)
@@ -368,9 +377,9 @@ final class FullBackupManager: ObservableObject {
             guard let self else { return }
             // Encryption pre-check first, off the main
             // thread — it opens a lockdown session.
-            switch self.checkWillEncrypt() {
+            switch self.checkWillEncrypt(pairingPath: pairingPath) {
             case .failure(let message):
-                Task { @MainActor in self.failStart(message) }
+                Task { @MainActor in self.failStart(message.message) }
                 return
             case .success(true):
                 Task { @MainActor in
@@ -478,7 +487,7 @@ final class FullBackupManager: ObservableObject {
     // every later edit reuses that duplicate. The pristine
     // copy's location is shown in the UI.
 
-    func prepareEditedCopy(for udid: String, completion: @escaping (Result<URL, String>) -> Void) {
+    func prepareEditedCopy(for udid: String, completion: @escaping (Result<URL, FullBackupError>) -> Void) {
         let edited = editedDir(for: udid)
         if FileManager.default.fileExists(atPath: edited.path) {
             print("[FullBackup] edited copy already exists: \(edited.path)")
@@ -487,7 +496,7 @@ final class FullBackupManager: ObservableObject {
         }
         let pristine = pristineDir(for: udid)
         guard FileManager.default.fileExists(atPath: pristine.path) else {
-            completion(.failure("The pristine backup for \(udid) is missing."))
+            completion(.failure(FullBackupError(message: "The pristine backup for \(udid) is missing.")))
             return
         }
         isPreparingEditedCopy = true
@@ -503,7 +512,7 @@ final class FullBackupManager: ObservableObject {
                 print("[FullBackup] edited copy failed: \(error)")
                 Task { @MainActor in
                     self?.isPreparingEditedCopy = false
-                    completion(.failure("The edited copy could not be created (\(error.localizedDescription)). Nothing was changed."))
+                    completion(.failure(FullBackupError(message: "The edited copy could not be created (\(error.localizedDescription)). Nothing was changed.")))
                 }
             }
         }
