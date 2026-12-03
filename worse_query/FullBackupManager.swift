@@ -349,6 +349,26 @@ final class FullBackupManager: ObservableObject {
         return total
     }
 
+    /// The finished backup's dir from al_backup_start's
+    /// out JSON ({"udid","backup_dir","files","bytes"}).
+    /// Prefers the explicit backup_dir; falls back to the
+    /// pristine dir for the udid. Nil when the JSON has
+    /// neither — the post-run manifest check is then
+    /// skipped (browse still reports the specific reason).
+    func finishedBackupDir(fromJSON jsonStr: String?) -> URL? {
+        guard let jsonStr, let data = jsonStr.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        if let dir = obj["backup_dir"] as? String, !dir.isEmpty {
+            return URL(fileURLWithPath: dir, isDirectory: true)
+        }
+        if let udid = obj["udid"] as? String, !udid.isEmpty {
+            return pristineDir(for: udid)
+        }
+        return nil
+    }
+
     // MARK: - Backup start / cancel
 
     /// Full pre-check chain, then the blocking FFI backup
@@ -449,6 +469,25 @@ final class FullBackupManager: ObservableObject {
                 } else if rc == 0 {
                     self.statusMessage = L("Full backup finished.")
                     print("[FullBackup] finished: \(jsonStr ?? "")")
+                    // Post-run manifest check: "finished" only
+                    // means Status.plist said so — it never
+                    // verified Manifest.db is readable. A
+                    // finished backup with a bad manifest
+                    // (empty / truncated / no Files table /
+                    // WAL sidecars) must be surfaced now, not
+                    // only at first browse. The specific
+                    // reason goes to lastError next to the
+                    // finished status; the backup itself is
+                    // still listed as Finished.
+                    if let dir = self.finishedBackupDir(fromJSON: jsonStr) {
+                        switch FullBackupManifestReader.validateManifest(backupDir: dir) {
+                        case .success:
+                            break
+                        case .failure(let reason):
+                            self.lastError = reason.message
+                            print("[FullBackup] finished but Manifest.db failed validation: \(reason.message)")
+                        }
+                    }
                     self.refreshBackups()
                 } else {
                     self.lastError = "\(L("Full backup failed.")) \(errStr ?? "rc=\(rc)")"

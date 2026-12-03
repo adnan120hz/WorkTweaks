@@ -187,6 +187,23 @@ struct LicenseView: View {
                 .padding(.vertical, 4)
             }
 
+            WTSectionCard(header: wtLang.tr("Beta Testing")) {
+                VStack(alignment: .leading, spacing: 0) {
+                    // defrosty is credited without a link: the
+                    // user named the team only, no URL was given.
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("defrosty")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text(wtLang.tr("Beta Tester Team"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                }
+                .padding(.vertical, 4)
+            }
+
             WTSectionCard(header: wtLang.tr("License"), footer: wtLang.tr("WorkTweaks is free software under the GNU Affero General Public License v3.0. The core (worse_query) is GPL-3.0, but the CacheExtra key knowledge from mond and the CacheData method from Nugget are AGPL-3.0 — GPLv3 code may be combined into an AGPLv3 work, and the AGPL terms then cover the combined work as a whole.")) {
                 VStack(alignment: .leading, spacing: 0) {
                     LabeledContent("WorkTweaks", value: "AGPL-3.0")

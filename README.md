@@ -139,6 +139,7 @@ The two apps' credits are kept separate — they are different projects built on
 | Siri AI Method | Toto | Reference — turn on new Siri AI (CacheData line edit + device spoof) | — |
 | Respring technique — @neonmodder123 | @neonmodder123 | Developer of the web-based respring approach used by this app (via mond). | — |
 | Respring technique — @skadz108 | @skadz108 | Swift implementation of the respring web view (via mond / jailbreak.party). | — |
+| defrosty | — | Beta Tester Team | — |
 
 ### Signed Apps
 

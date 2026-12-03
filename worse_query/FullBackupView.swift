@@ -368,6 +368,7 @@ struct FullBackupBrowserView: View {
     @State private var jumpEntry: FullBackupFileEntry? = nil
     @State private var jumpActive = false
     @State private var showDeleteConfirm = false
+    @State private var showDeleteFinishedConfirm = false
 
     /// One Liquid Glass jump target. `domain` is the
     /// expected domain (shown in the row). When
@@ -419,8 +420,8 @@ struct FullBackupBrowserView: View {
     /// to browse: Manifest.db missing/unreadable on an
     /// unfinished backup, or an unfinished backup with 0
     /// files in it. (A finished backup whose manifest cannot
-    /// be read is a different failure and keeps the plain
-    /// error card below.)
+    /// be read is a different failure and keeps its own
+    /// error card with retry actions below.)
     private var showUnfinishedState: Bool {
         guard didLoad else { return false }
         if loadError != nil { return !backup.finished }
@@ -578,14 +579,55 @@ struct FullBackupBrowserView: View {
             } else if let loadError {
                 // Finished backup whose manifest cannot be
                 // read — a different failure from an
-                // unfinished backup, so it keeps the plain
-                // error instead of the unfinished state.
+                // unfinished backup, so it keeps its own
+                // card instead of the unfinished state.
+                // The Finished badge above stays honest
+                // (the device did finish); the card shows
+                // the specific reason, a re-read retry, and
+                // Retry Backup + Delete Backup. The backup
+                // is NOT relabelled Unfinished.
                 WTSectionCard {
-                    Text(loadError)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(wtLang.tr("The backup finished, but its Manifest.db could not be read."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(loadError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button {
+                            retryLoad()
+                        } label: {
+                            Label(wtLang.tr("Try Again"), systemImage: "arrow.clockwise")
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.bordered)
+                        Button {
+                            manager.startBackup()
+                            dismiss()
+                        } label: {
+                            Label(wtLang.tr("Retry Backup"), systemImage: "arrow.clockwise")
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(manager.isBackingUp)
+                        Button(role: .destructive) {
+                            showDeleteFinishedConfirm = true
+                        } label: {
+                            Label(wtLang.tr("Delete Backup"), systemImage: "trash")
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
                 }
             } else if entries.isEmpty {
                 WTSectionCard {
@@ -811,6 +853,15 @@ struct FullBackupBrowserView: View {
         }
         .navigationTitle(wtLang.tr("Browse Backup"))
         .navigationBarTitleDisplayMode(.inline)
+        .alert(wtLang.tr("Delete this backup?"), isPresented: $showDeleteFinishedConfirm) {
+            Button(wtLang.tr("Delete"), role: .destructive) {
+                manager.deleteBackup(udid: backup.udid)
+                dismiss()
+            }
+            Button(wtLang.tr("Cancel"), role: .cancel) {}
+        } message: {
+            Text(wtLang.tr("This deletes the backup from this iPhone. It cannot be undone."))
+        }
         .alert(wtLang.tr("Delete this unfinished backup?"), isPresented: $showDeleteConfirm) {
             Button(wtLang.tr("Delete"), role: .destructive) {
                 manager.deleteBackup(udid: backup.udid)
@@ -850,6 +901,17 @@ struct FullBackupBrowserView: View {
     /// Last path component of an entry's relativePath.
     private func fileName(of entry: FullBackupFileEntry) -> String {
         entry.relativePath.split(separator: "/").last.map(String.init) ?? entry.relativePath
+    }
+
+    /// Re-read the manifest after a failed load (the
+    /// "Try Again" button on the finished-but-unreadable
+    /// card). Resets the loading state so the spinner
+    /// shows again while the direct reader runs.
+    private func retryLoad() {
+        didLoad = false
+        loadError = nil
+        entries = []
+        loadEntries()
     }
 
     private func loadEntries() {

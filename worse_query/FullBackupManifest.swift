@@ -10,6 +10,16 @@ import CryptoKit
 // content-hash field). Edits commit for real into the
 // EDITED duplicate; the pristine backup is never written.
 //
+// READ PATH IS QUERY-FREE (2026-12-03): listFiles,
+// fileBlob and deriveTemplateValues parse the SQLite file
+// format directly (FullBackupManifestDirectReader) — no
+// SQL text, no sqlite3_prepare. The only SQL left in this
+// file is the WRITE path (commitEditedBlob / addFile) and
+// rawFileBlobs (modified-detection for the Restore menu),
+// which stay on SQLite deliberately: the writer needs
+// transactions, and hand-editing B-tree pages is out of
+// scope.
+//
 // Schema, verified 2026-12-02 against a synthesised fixture
 // backup (~/workspace/fullbackup-fixture/<UDID>/, 5 rows) and
 // independently confirmed by the coordinator:
@@ -83,67 +93,32 @@ enum FullBackupManifestReader {
     /// so a 100k-file backup lists without loading 100k
     /// blobs into memory. Same code path for a real backup
     /// and for the fixture.
+    ///
+    /// Query-free: the Manifest.db bytes are parsed
+    /// directly (FullBackupManifestDirectReader) — no SQL
+    /// text, no sqlite3_prepare. The old Files SELECT was
+    /// deleted, not patched: on a real finished backup the
+    /// prepare failed while the open succeeded, and the
+    /// generic "Files query failed" error hid which of
+    /// (empty / truncated / no Files table / WAL sidecars)
+    /// it was. The direct reader reports the specific one.
     static func listFiles(backupDir: URL) throws -> [FullBackupFileEntry] {
-        let dbPath = backupDir.appendingPathComponent("Manifest.db").path
-        guard FileManager.default.fileExists(atPath: dbPath) else {
-            throw FullBackupManifestError(message: "Manifest.db is missing from this backup.")
-        }
-        var handle: OpaquePointer?
-        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
-        let rc = dbPath.withCString { sqlite3_open_v2($0, &handle, flags, nil) }
-        guard rc == SQLITE_OK, let handle else {
-            if let handle { sqlite3_close(handle) }
-            throw FullBackupManifestError(message: "Manifest.db could not be opened read-only.")
-        }
-        defer { sqlite3_close(handle) }
-        sqlite3_busy_timeout(handle, 1500)
+        try FullBackupManifestDirectReader.listFiles(backupDir: backupDir)
+    }
 
-        let sql = "SELECT fileID, domain, relativePath, flags, length(file) FROM Files ORDER BY domain, relativePath"
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-            throw FullBackupManifestError(message: "Manifest.db could not be read (Files query failed).")
-        }
-        defer { sqlite3_finalize(stmt) }
-
-        var out: [FullBackupFileEntry] = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            guard let fileID = columnText(stmt, 0),
-                  let domain = columnText(stmt, 1),
-                  let relativePath = columnText(stmt, 2) else { continue }
-            out.append(FullBackupFileEntry(
-                fileID: fileID,
-                domain: domain,
-                relativePath: relativePath,
-                flags: Int(sqlite3_column_int(stmt, 3)),
-                blobSize: sqlite3_column_int64(stmt, 4)
-            ))
-        }
-        print("[FullBackup] Manifest.db: \(out.count) file(s) in \(backupDir.lastPathComponent)")
-        return out
+    /// Light check (exists, non-empty, valid header, page 1
+    /// parses, Files table present). Used by the startBackup
+    /// post-run check so a finished backup with a bad
+    /// manifest is surfaced immediately.
+    static func validateManifest(backupDir: URL) -> Result<Void, FullBackupManifestError> {
+        FullBackupManifestDirectReader.validateManifest(backupDir: backupDir)
     }
 
     /// The raw `file` blob for one row (the NSKeyedArchiver
     /// MBFile plist), or nil when the row is missing.
+    /// Query-free: targeted lookup in the direct reader.
     static func fileBlob(backupDir: URL, fileID: String) -> Data? {
-        let dbPath = backupDir.appendingPathComponent("Manifest.db").path
-        var handle: OpaquePointer?
-        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
-        guard dbPath.withCString({ sqlite3_open_v2($0, &handle, flags, nil) }) == SQLITE_OK,
-              let handle else {
-            if let handle { sqlite3_close(handle) }
-            return nil
-        }
-        defer { sqlite3_close(handle) }
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(handle, "SELECT file FROM Files WHERE fileID = ?", -1, &stmt, nil) == SQLITE_OK,
-              let stmt else { return nil }
-        defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_text(stmt, 1, fileID, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
-        guard sqlite3_step(stmt) == SQLITE_ROW,
-              sqlite3_column_type(stmt, 0) == SQLITE_BLOB,
-              let bytes = sqlite3_column_blob(stmt, 0) else { return nil }
-        let count = Int(sqlite3_column_bytes(stmt, 0))
-        return Data(bytes: bytes, count: count)
+        FullBackupManifestDirectReader.fileBlob(backupDir: backupDir, fileID: fileID)
     }
 
     /// All raw `file` blobs in the manifest, keyed by
@@ -574,25 +549,15 @@ enum FullBackupManifestWriter {
     /// cannot be read or decoded, or any value is missing.
     /// The returned dict is in the same shape
     /// recordTemplateValues expects.
+    ///
+    /// Query-free: the first row comes from the direct
+    /// reader (same (domain, relativePath) order as the old
+    /// ORDER BY ... LIMIT 1) and its blob from the direct
+    /// targeted lookup — the old SELECT is deleted.
     static func deriveTemplateValues(backupDir: URL) -> [String: Any]? {
-        let dbPath = backupDir.appendingPathComponent("Manifest.db").path
-        var handle: OpaquePointer?
-        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
-        guard dbPath.withCString({ sqlite3_open_v2($0, &handle, flags, nil) }) == SQLITE_OK,
-              let handle else {
-            if let handle { sqlite3_close(handle) }
-            return nil
-        }
-        defer { sqlite3_close(handle) }
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(handle, "SELECT file FROM Files ORDER BY domain, relativePath LIMIT 1", -1, &stmt, nil) == SQLITE_OK,
-              let stmt else { return nil }
-        defer { sqlite3_finalize(stmt) }
-        guard sqlite3_step(stmt) == SQLITE_ROW,
-              sqlite3_column_type(stmt, 0) == SQLITE_BLOB,
-              let bytes = sqlite3_column_blob(stmt, 0) else { return nil }
-        let blob = Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0)))
-        guard let decoded = FullBackupManifestReader.decodeFileBlob(blob),
+        guard let first = try? FullBackupManifestReader.listFiles(backupDir: backupDir).first,
+              let blob = FullBackupManifestReader.fileBlob(backupDir: backupDir, fileID: first.fileID),
+              let decoded = FullBackupManifestReader.decodeFileBlob(blob),
               decoded["Mode"] != nil,
               decoded["ProtectionClass"] != nil,
               decoded["UserID"] != nil,
