@@ -192,7 +192,7 @@ struct LicenseView: View {
                     // defrosty is credited without a link: the
                     // user named the team only, no URL was given.
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("defrosty")
+                        Text(wtLang.tr("defrosty"))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
                         Text(wtLang.tr("Beta Tester Team"))
