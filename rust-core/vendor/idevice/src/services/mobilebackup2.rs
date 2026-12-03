@@ -9,7 +9,6 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::pin::Pin;
 use std::time::SystemTime;
-use tokio::io::AsyncReadExt;
 use tracing::{debug, warn};
 
 use crate::{Idevice, IdeviceError, IdeviceService, obf};

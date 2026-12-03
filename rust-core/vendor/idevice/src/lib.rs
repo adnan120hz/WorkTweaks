@@ -151,7 +151,8 @@ pub(crate) async fn read_exact_dl(
     tokio::select! {
         _ = &mut notified => Err(IdeviceError::InternalError(DL_READ_CANCELLED_MSG.into())),
         res = tokio::time::timeout(DL_READ_TIMEOUT, socket.read_exact(buf)) => match res {
-            Ok(Ok(())) => Ok(()),
+            // `read_exact` returns the byte count on success.
+            Ok(Ok(_)) => Ok(()),
             Ok(Err(e)) => Err(e.into()),
             Err(_) => Err(IdeviceError::InternalError(DL_READ_TIMEOUT_MSG.into())),
         },
