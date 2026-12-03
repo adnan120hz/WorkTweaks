@@ -23,18 +23,21 @@
 //!     lock from raw AFC packets was judged too fragile to improvise.
 //!     A concurrent iTunes/Finder sync during a backup could therefore
 //!     interfere. The UI must say so.
-//!   * Cancellation is best-effort: the vendored `process_dl_loop` has no
-//!     cancel hook. [`WtBackupDelegate`] aborts the backup (upload) loop at
-//!     the next file boundary by failing `create_file_write`; during a
-//!     restore (download) the loop swallows per-file errors, so a cancel
-//!     there only fails the remaining file sends one by one. Worse: a
-//!     cancel (or the device going silent, e.g. an unanswered on-screen
-//!     passcode prompt) while the loop is blocked waiting for the next
-//!     DL message never unblocks it — the vendored `receive_dl_message`
-//!     reads with no timeout, so the FFI call hangs until the app is
-//!     killed. There is no way to interrupt that read from this module;
-//!     fixing it needs a timeout / cancel-aware read in the vendored
-//!     crate (or a socket shutdown from `al_backup_cancel`).
+//!   * Cancellation is best-effort but now unblocks a stuck run: the
+//!     vendored `process_dl_loop` still has no cancel hook, so the
+//!     delegate aborts the backup (upload) loop at the next file
+//!     boundary by failing `create_file_write`; during a restore
+//!     (download) the loop swallows per-file errors, so a cancel there
+//!     only fails the remaining file sends one by one. What changed
+//!     2026-12-03 (stuck-backup fix): every DL-loop read goes through
+//!     the vendored `read_exact_dl` choke point, which (a) fails after
+//!     10 silent minutes with a clear "DL read timed out" error
+//!     (unanswered passcode prompt / locked device no longer hang the
+//!     FFI call forever) and (b) wakes at once when `al_backup_cancel`
+//!     fires, so Cancel ends even a run blocked mid-read. The Swift
+//!     side also holds a `UIBackgroundTask` around each run; the audio
+//!     keep-alive remains the primary background mechanism, the
+//!     background task is only a grace window for transitions.
 //!   * `al_restore_start` is implemented but HARD-GATED OFF in Swift — it
 //!     must never be called until the unmodified-restore device test passes.
 //!
@@ -70,13 +73,19 @@ pub type ALBackupProgressCb = Option<
 // Cancellation
 // ---------------------------------------------------------------------------
 
-/// Set by `al_backup_cancel`; checked by the delegate at file boundaries.
-/// There is no cancel hook in the vendored DL loop, so this is best-effort
-/// (see the module docs).
+/// Set by `al_backup_cancel`; checked by the delegate at file boundaries
+/// and by the vendored `read_exact_dl` before every DL read. The flag
+/// alone cannot wake a read already blocked inside `read_exact_dl` —
+/// `request_cancel` also fires the vendored Notify for that (see
+/// `idevice::notify_dl_read_cancel`).
 static BACKUP_CANCEL: AtomicBool = AtomicBool::new(false);
 
 pub fn request_cancel() {
     BACKUP_CANCEL.store(true, Ordering::SeqCst);
+    // Wake a DL read blocked in `read_exact_dl` at once — without this
+    // a cancel during a silent stall would wait out the 10-minute read
+    // timeout instead of ending the run now.
+    idevice::notify_dl_read_cancel();
 }
 
 fn cancel_requested() -> bool {
@@ -633,6 +642,7 @@ async fn backup_run(
     progress_ctx: *mut c_void,
 ) -> Result<String, String> {
     BACKUP_CANCEL.store(false, Ordering::SeqCst);
+    idevice::reset_dl_read_cancel();
     let pairing_bytes = fs::read(&pairing_path)
         .map_err(|e| format!("Failed to read pairing file at {pairing_path}: {e}"))?;
     let mut tunnel = connect_tunnel(&pairing_bytes, logger).await?;
@@ -686,7 +696,11 @@ async fn backup_run(
             if cancel_requested() {
                 return Err("backup cancelled".to_string());
             }
-            return Err(format!("backup failed: {e:?}"));
+            let dbg = format!("{e:?}");
+            if dbg.contains(idevice::DL_READ_TIMEOUT_MSG) {
+                return Err("backup interrupted: timed out waiting for data from the iPhone (no data for 10 minutes — the iPhone may be locked or waiting for the passcode)".to_string());
+            }
+            return Err(format!("backup failed: {dbg}"));
         }
     }
     verify_finished_status(&backup_dir)?;
@@ -734,6 +748,7 @@ async fn restore_run(
     progress_ctx: *mut c_void,
 ) -> Result<String, String> {
     BACKUP_CANCEL.store(false, Ordering::SeqCst);
+    idevice::reset_dl_read_cancel();
     let opts = parse_restore_options(&options_json)?;
     let pairing_bytes = fs::read(&pairing_path)
         .map_err(|e| format!("Failed to read pairing file at {pairing_path}: {e}"))?;
@@ -763,7 +778,11 @@ async fn restore_run(
             if cancel_requested() {
                 return Err("restore cancelled".to_string());
             }
-            return Err(format!("restore failed: {e:?}"));
+            let dbg = format!("{e:?}");
+            if dbg.contains(idevice::DL_READ_TIMEOUT_MSG) {
+                return Err("restore interrupted: timed out waiting for data from the iPhone (no data for 10 minutes — the iPhone may be locked or waiting for the passcode)".to_string());
+            }
+            return Err(format!("restore failed: {dbg}"));
         }
     }
     serde_json::to_string(&serde_json::json!({

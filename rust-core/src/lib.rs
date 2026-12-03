@@ -168,10 +168,13 @@ pub unsafe extern "C" fn al_backup_start(
     }
 }
 
-/// Request cancellation of a running backup/restore. Best-effort: the
-/// vendored mobilebackup2 DL loop has no cancel hook, so a backup aborts at
-/// the next file boundary; a restore only fails its remaining file sends.
-/// Safe to call from any thread, including the progress callback.
+/// Request cancellation of a running backup/restore. The delegate still
+/// aborts at the next file boundary, but a run blocked waiting for the
+/// next DL message now also unblocks at once: the cancel wakes the
+/// vendored `read_exact_dl` (Notify) and the run reports "backup
+/// cancelled" / "restore cancelled". A run that is merely slow (not
+/// stuck) also ends promptly on cancel. Safe to call from any thread,
+/// including the progress callback.
 #[no_mangle]
 pub extern "C" fn al_backup_cancel() {
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

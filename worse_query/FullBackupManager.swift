@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import UIKit
 import WorkTweaksBackupFFI
 
 // MARK: - Full device backup manager (Phase 1 + Phase 2)
@@ -130,8 +131,56 @@ final class FullBackupManager: ObservableObject {
     /// "failed" when this is set.
     private var cancelRequested = false
 
+    /// The `UIBackgroundTask` held around a backup/restore
+    /// run (see begin/endBackgroundTask). `.invalid` when
+    /// no run is active.
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+
     /// True while a backup run holds the audio keep-alive.
     private let keepAlive = KeepAlive()
+
+    // MARK: - Background task (stuck-backup fix, 2026-12-03)
+    //
+    // A `UIBackgroundTask` around each backup/restore run, in
+    // addition to the audio keep-alive (which stays the
+    // PRIMARY background mechanism — the task only adds a
+    // grace window for transitions, e.g. the app briefly
+    // backgrounding before the audio session engages, or an
+    // audio interruption). It does NOT keep a multi-hour
+    // backup alive on its own: iOS grants roughly 30
+    // seconds. What it does buy: (a) the run survives brief
+    // backgrounding that would otherwise suspend it
+    // instantly, and (b) a defined expiration hook. On
+    // expiration the task is ended (required) but the run is
+    // NOT cancelled — it continues under the audio
+    // keep-alive, and if the device then stays silent the
+    // 10-minute DL read timeout fails it cleanly with
+    // "backup interrupted" instead of a silent stall. If the
+    // app is suspended outright, the timeout fires promptly
+    // on resume for the same reason.
+    //
+    // The task is begun when a run starts (after the
+    // pre-start checks pass) and ended on EVERY exit path:
+    // the run completion (finished / failed / cancelled)
+    // and failStart (refusal after the run began). It is
+    // never left running past the run — a leaked task would
+    // be ended by iOS and logged, and would not help anyone.
+
+    private func beginBackgroundTask() {
+        guard backgroundTask == .invalid else { return }
+        backgroundTask = UIApplication.shared.beginBackgroundTask { [weak self] in
+            Task { @MainActor in
+                print("[FullBackup] background task expired — ending it; run continues under the audio keep-alive")
+                self?.endBackgroundTask()
+            }
+        }
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+    }
 
     // MARK: - iOS-range gate (26.0 – 27.3 beta 1)
     //
@@ -425,6 +474,7 @@ final class FullBackupManager: ObservableObject {
         backupStartedAt = Date()
         lastProgressAt = Date()
         keepAlive.startAudio()
+        beginBackgroundTask()
         print("[FullBackup] starting full backup into \(backupRoot.path)")
 
         let pairingPath = PairingController.pairingFilePath()
@@ -483,6 +533,7 @@ final class FullBackupManager: ObservableObject {
                 // `self` is already the non-optional value unwrapped by
                 // the outer `[weak self]` guard above; no second unwrap.
                 self.keepAlive.stopAudio()
+                self.endBackgroundTask()
                 self.isBackingUp = false
                 if self.cancelRequested {
                     self.statusMessage = L("Backup cancelled.")
@@ -511,7 +562,16 @@ final class FullBackupManager: ObservableObject {
                     }
                     self.refreshBackups()
                 } else {
-                    self.lastError = "\(L("Full backup failed.")) \(errStr ?? "rc=\(rc)")"
+                    // A timed-out DL read surfaces here as
+                    // "backup interrupted: timed out ..." from
+                    // the Rust side — show the translated
+                    // interruption text, not "Full backup
+                    // failed." with the raw engine string.
+                    if let errStr, errStr.contains("backup interrupted: timed out") {
+                        self.lastError = L("The backup was interrupted — the iPhone stopped sending data for 10 minutes. It may be locked or waiting for the passcode. Keep the iPhone unlocked and try again.")
+                    } else {
+                        self.lastError = "\(L("Full backup failed.")) \(errStr ?? "rc=\(rc)")"
+                    }
                     print("[FullBackup] failed (rc=\(rc)): \(errStr ?? "")")
                 }
             }
@@ -524,6 +584,7 @@ final class FullBackupManager: ObservableObject {
     /// failure: the backup never started.
     private func failStart(_ message: String) {
         keepAlive.stopAudio()
+        endBackgroundTask()
         isBackingUp = false
         startRefusal = message
         print("[FullBackup] start refused: \(message)")
@@ -534,9 +595,10 @@ final class FullBackupManager: ObservableObject {
         cancelRequested = true
         al_backup_cancel()
         print("[FullBackup] cancel requested")
-        // The Rust side stops the DL loop; the startBackup
-        // completion above reports the outcome. The
-        // keep-alive stops there too.
+        // The Rust side wakes even a DL read blocked
+        // mid-stall (vendored Notify) and the run reports
+        // "cancelled"; the startBackup completion above
+        // reports the outcome. The keep-alive stops there too.
     }
 
     /// Delete a backup: removes the pristine dir and the
@@ -595,6 +657,7 @@ final class FullBackupManager: ObservableObject {
         restoreFilesDone = 0
         restoreStage = ""
         keepAlive.startAudio()
+        beginBackgroundTask()
         print("[FullBackup] starting restore of the edited backup for \(backup.udid)")
 
         let edited = editedDir(for: backup.udid)
@@ -608,6 +671,7 @@ final class FullBackupManager: ObservableObject {
                 // `self` is already the non-optional value unwrapped by
                 // the outer `[weak self]` guard above; no second unwrap.
                 self.keepAlive.stopAudio()
+                self.endBackgroundTask()
                 self.isRestoring = false
                 switch result {
                 case .success(let message):
@@ -619,7 +683,14 @@ final class FullBackupManager: ObservableObject {
                     case .preCheckFailed(let message), .restoreFailed(let message):
                         detail = message
                     }
-                    self.restoreError = detail
+                    // A timed-out DL read surfaces as
+                    // "restore interrupted: timed out ..." — show
+                    // the translated interruption text.
+                    if detail.contains("restore interrupted: timed out") {
+                        self.restoreError = L("The restore was interrupted — the iPhone stopped sending data for 10 minutes. It may be locked or waiting for the passcode. Keep the iPhone unlocked and try again.")
+                    } else {
+                        self.restoreError = detail
+                    }
                     print("[FullBackup] restore failed: \(detail)")
                 }
             }

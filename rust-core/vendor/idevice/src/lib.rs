@@ -54,13 +54,109 @@ use provider::{IdeviceProvider, RsdProvider};
 use rustls::{crypto::CryptoProvider, pki_types::ServerName};
 use std::{
     io::{self, BufWriter},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
 };
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tracing::{debug, trace};
 
 use crate::services::lockdown::LockdownClient;
+
+// ---------------------------------------------------------------------------
+// VENDOR PATCH (WorkTweaks 2026-12-03, stuck-backup fix — NOT upstream
+// idevice 0.1.63, pinned rev 7bd551c via rust-core/Cargo.toml [patch]).
+// The mobilebackup2 DL loop blocked forever on `read_exact` with no
+// timeout: an unanswered on-screen passcode prompt / locked device left
+// the backup run hung until the app was killed, and Cancel could not
+// unblock it (the vendored loop has no cancel hook). This patch adds ONE
+// choke point for device reads — `read_exact_dl` — used by
+// `Idevice::read_raw` and by the mobilebackup2 DL-message readers: each
+// read fails after `DL_READ_TIMEOUT` (10 minutes, per read, not per
+// run) with a clear `InternalError`, and `al_backup_cancel` wakes a
+// blocked read at once via `notify_dl_read_cancel`. The timeout is per
+// individual read: a live transfer streams blocks continuously and
+// inter-batch pauses are seconds, while a stuck device sends zero bytes
+// indefinitely — 10 minutes separates the two without killing
+// slow-but-alive transfers (tens of GB over VPN). Only the read sites
+// named above use it; writes are untouched. `read_raw` callers in
+// other services (lockdown, etc.) get the same 10-minute bound, which
+// is safe for request/response traffic that answers in seconds when
+// alive. Needs tokio "sync" (added to this crate's Cargo.toml).
+// ---------------------------------------------------------------------------
+
+/// Maximum silence on ONE device read before it fails. Per read, not
+/// per run — a full backup takes hours overall.
+pub const DL_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// `InternalError` message for a timed-out DL read. Stable text:
+/// `backup.rs` matches on it to report "backup interrupted".
+pub const DL_READ_TIMEOUT_MSG: &str =
+    "DL read timed out after 600 seconds with no data from the device";
+
+/// `InternalError` message for a DL read woken by `al_backup_cancel`.
+pub const DL_READ_CANCELLED_MSG: &str = "DL read cancelled";
+
+/// Wakes a `read_exact_dl` blocked in `select!`. `notify_waiters`
+/// stores no permit, so a stale cancel can never fire a later run.
+static DL_READ_CANCEL: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Set alongside the Notify so a cancel that lands before the next
+/// read starts is still observed (checked before every read).
+static DL_READ_CANCELLED: AtomicBool = AtomicBool::new(false);
+
+/// Wake any DL read currently blocked in `read_exact_dl` and mark the
+/// run cancelled. Called from `backup::request_cancel` (`al_backup_cancel`).
+pub fn notify_dl_read_cancel() {
+    DL_READ_CANCELLED.store(true, Ordering::SeqCst);
+    DL_READ_CANCEL.notify_waiters();
+}
+
+/// Clear the cancel mark at the start of a backup/restore run. Called
+/// from `backup_run` / `restore_run` next to the `BACKUP_CANCEL` reset.
+pub fn reset_dl_read_cancel() {
+    DL_READ_CANCELLED.store(false, Ordering::SeqCst);
+}
+
+/// True when `al_backup_cancel` has been called since the last reset.
+pub(crate) fn dl_read_cancelled() -> bool {
+    DL_READ_CANCELLED.load(Ordering::SeqCst)
+}
+
+/// Read exactly `buf.len()` bytes with a timeout and a cancel wakeup.
+///
+/// * Cancel: `al_backup_cancel` wakes the blocked read at once (the
+///   `Notified::enable` call covers a cancel that lands between
+///   creating the waiter and polling it, so none is ever lost).
+/// * Timeout: the whole read must complete within `DL_READ_TIMEOUT`.
+///   Block sizes in this protocol are small (DL plists are KBs, file
+///   blocks are device-chosen chunks far below what 10 minutes of even
+///   a very slow link delivers), so a 10-minute silent read means the
+///   device is stuck, not slow.
+/// Dropping the `read_exact` future on timeout/cancel is safe here:
+/// both cases tear the run down, so the socket is never reused after.
+pub(crate) async fn read_exact_dl(
+    socket: &mut IdeviceSocket,
+    buf: &mut [u8],
+) -> Result<(), IdeviceError> {
+    if dl_read_cancelled() {
+        return Err(IdeviceError::InternalError(DL_READ_CANCELLED_MSG.into()));
+    }
+    let mut notified = Box::pin(DL_READ_CANCEL.notified());
+    if notified.as_mut().enable() || dl_read_cancelled() {
+        return Err(IdeviceError::InternalError(DL_READ_CANCELLED_MSG.into()));
+    }
+    tokio::select! {
+        _ = &mut notified => Err(IdeviceError::InternalError(DL_READ_CANCELLED_MSG.into())),
+        res = tokio::time::timeout(DL_READ_TIMEOUT, socket.read_exact(buf)) => match res {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => Err(e.into()),
+            Err(_) => Err(IdeviceError::InternalError(DL_READ_TIMEOUT_MSG.into())),
+        },
+    }
+}
 
 /// A trait combining all required characteristics for a device communication socket
 ///
@@ -451,7 +547,10 @@ impl Idevice {
     pub async fn read_raw(&mut self, len: usize) -> Result<Vec<u8>, IdeviceError> {
         if let Some(socket) = &mut self.socket {
             let mut buf = vec![0; len];
-            socket.read_exact(&mut buf).await?;
+            // VENDOR PATCH (WorkTweaks 2026-12-03): timed + cancel-aware
+            // read — a silent device fails after 10 minutes instead of
+            // hanging the DL loop forever (see `read_exact_dl`).
+            read_exact_dl(socket, &mut buf).await?;
             Ok(buf)
         } else {
             Err(IdeviceError::NoEstablishedConnection)

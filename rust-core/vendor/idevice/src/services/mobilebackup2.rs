@@ -481,14 +481,16 @@ impl MobileBackup2Client {
     pub async fn receive_dl_message(&mut self) -> Result<(String, plist::Value), IdeviceError> {
         if let Some(socket) = &mut self.idevice.socket {
             let mut buf = [0u8; 4];
-            if let Err(e) = socket.read_exact(&mut buf).await {
+            // VENDOR PATCH (WorkTweaks 2026-12-03): timed + cancel-aware
+            // read — see `crate::read_exact_dl`.
+            if let Err(e) = crate::read_exact_dl(socket, &mut buf).await {
                 debug!("Failed to read DL message length: {e}");
-                return Err(e.into());
+                return Err(e);
             }
             let len = u32::from_be_bytes(buf);
             debug!("Reading DL message body: {len} bytes");
             let mut body = vec![0; len as usize];
-            socket.read_exact(&mut body).await?;
+            crate::read_exact_dl(socket, &mut body).await?;
             let value: plist::Value = plist::from_bytes(&body)?;
             if let plist::Value::Array(arr) = &value
                 && let Some(plist::Value::String(tag)) = arr.first()
@@ -604,10 +606,12 @@ impl MobileBackup2Client {
         if let Some(socket) = &mut self.idevice.socket {
             debug!("Reading response size");
             let mut buf = [0u8; 4];
-            socket.read_exact(&mut buf).await?;
+            // VENDOR PATCH (WorkTweaks 2026-12-03): timed + cancel-aware
+            // read — see `crate::read_exact_dl`.
+            crate::read_exact_dl(socket, &mut buf).await?;
             let len = u32::from_be_bytes(buf);
             let mut buf = vec![0; len as usize];
-            socket.read_exact(&mut buf).await?;
+            crate::read_exact_dl(socket, &mut buf).await?;
             let response_value: plist::Value = plist::from_bytes(&buf)?;
 
             // Parse DLMessageProcessMessage format

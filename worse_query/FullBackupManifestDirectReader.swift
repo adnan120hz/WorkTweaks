@@ -318,7 +318,7 @@ enum FullBackupManifestDirectReader {
                 guard off + payloadLength <= pg.count else {
                     throw FullBackupManifestError(message: FullBackupManifestDirectReader.manifestMessage("Manifest.db is truncated or corrupt at page %d.", pageNumber))
                 }
-                return (pg.subdata(in: off..<(off + payloadLength)), rowid)
+                return (pg.subdata(in: off..<(off + payloadLength)), Int64(rowid))
             }
             let minLocal = ((usable - 12) * 32 / 256) - 23
             var local = minLocal + (payloadLength - minLocal) % (usable - 4)
@@ -332,7 +332,7 @@ enum FullBackupManifestDirectReader {
                 throw FullBackupManifestError(message: FullBackupManifestDirectReader.manifestMessage("Manifest.db is truncated or corrupt at page %d.", pageNumber))
             }
             out.append(try readOverflow(firstPage: firstOverflow, totalLength: payloadLength, localLength: local))
-            return (out, rowid)
+            return (out, Int64(rowid))
         }
 
         /// Overflow pages: 4-byte next-page pointer, then
