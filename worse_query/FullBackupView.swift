@@ -439,6 +439,7 @@ struct FullBackupBrowserView: View {
     @State private var didLoad = false
     @State private var searchText = ""
     @State private var showAddFile = false
+    @State private var showCreateFolder = false
     /// Folder drill-down path: [domain, subfolder, ...].
     /// Empty = top level (domains).
     @State private var folderPath: [String] = []
@@ -923,9 +924,23 @@ struct FullBackupBrowserView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    Divider().padding(.leading, 14)
+                    Button {
+                        showCreateFolder = true
+                    } label: {
+                        Label(wtLang.tr("Create Folder"), systemImage: "folder.badge.plus")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
                 .sheet(isPresented: $showAddFile) {
                     FullBackupAddFileSheet(backup: backup)
+                }
+                .sheet(isPresented: $showCreateFolder) {
+                    FullBackupCreateFolderSheet(backup: backup)
                 }
             }
         }
@@ -1480,6 +1495,161 @@ struct FullBackupAddFileSheet: View {
                             self.message = error.message
                             self.failed = true
                             print("[FullBackup] add file failed: \(error.message)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Create folder in the edited backup
+//
+// New Manifest.db directory row, no blob file on disk.
+// The folder is created in the edited copy for real;
+// whether the device accepts it on restore is unverified
+// until a restore is tested.
+
+struct FullBackupCreateFolderSheet: View {
+    @EnvironmentObject private var wtLang: WTLangStore
+    @ObservedObject private var manager = FullBackupManager.shared
+    let backup: FullBackupSummary
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var domain = "RootDomain"
+    @State private var folderPath = ""
+    @State private var message: String? = nil
+    @State private var failed = false
+    @State private var isWorking = false
+    @State private var isPreparingCopy = false
+    @State private var showRestorePrompt = false
+    @State private var showRestoreConfirm = false
+
+    var body: some View {
+        NavigationStack {
+            WTGlassPage {
+                WTSectionCard(
+                    header: wtLang.tr("Create Folder"),
+                    footer: wtLang.tr("This edit is saved into the backup. Whether the device accepts it on restore is unverified until a restore is tested.")
+                ) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        TextField("RootDomain", text: $domain)
+                            .disableAutocorrection(true)
+                            .textInputAutocapitalization(.never)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                        Divider().padding(.leading, 14)
+                        TextField("preferences/FeatureFlags", text: $folderPath)
+                            .disableAutocorrection(true)
+                            .textInputAutocapitalization(.never)
+                            .font(.system(.body, design: .monospaced))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                    }
+                }
+
+                if let message {
+                    WTSectionCard {
+                        Text(message)
+                            .font(.caption)
+                            .foregroundStyle(failed ? .orange : .secondary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                    }
+                }
+
+                WTSectionCard {
+                    Button {
+                        createFolder()
+                    } label: {
+                        Text(isWorking ? wtLang.tr("Saving…") : wtLang.tr("Create Folder"))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 11)
+                            .contentShape(Rectangle())
+                    }
+                    .disabled(isWorking || isPreparingCopy
+                        || domain.trimmingCharacters(in: .whitespaces).isEmpty
+                        || folderPath.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .navigationTitle(wtLang.tr("Create Folder"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(wtLang.tr("Cancel")) { dismiss() }
+                }
+            }
+            // Same "Ready to restore?" popup as after Save
+            // (hardcoded English, exactly as the user worded
+            // it — not via WTLang). "Later" dismisses only;
+            // "Now" opens the restore confirm sheet.
+            .alert("Ready to restore?", isPresented: $showRestorePrompt) {
+                Button("Later", role: .cancel) {}
+                Button("Now") { showRestoreConfirm = true }
+            }
+            .sheet(isPresented: $showRestoreConfirm) {
+                FullBackupRestoreConfirmView(backup: backup, modifiedFiles: manager.modifiedFiles(udid: backup.udid))
+            }
+        }
+    }
+
+    private func createFolder() {
+        guard !isWorking else { return }
+        isWorking = true
+        isPreparingCopy = true
+        message = nil
+        failed = false
+        let domain = domain.trimmingCharacters(in: .whitespaces)
+        var folderPath = folderPath.trimmingCharacters(in: .whitespaces)
+        while folderPath.hasSuffix("/") { folderPath.removeLast() }
+        guard !folderPath.isEmpty else {
+            isWorking = false
+            isPreparingCopy = false
+            message = "Enter a folder path — nothing was created."
+            failed = true
+            return
+        }
+        guard !folderPath.hasPrefix("/") else {
+            isWorking = false
+            isPreparingCopy = false
+            message = "Folder paths are relative — do not start with \"/\". Nothing was created."
+            failed = true
+            return
+        }
+        guard !folderPath.split(separator: "/").contains("..") else {
+            isWorking = false
+            isPreparingCopy = false
+            message = "Folder paths cannot contain \"..\". Nothing was created."
+            failed = true
+            return
+        }
+        manager.prepareEditedCopy(for: backup.udid) { result in
+            switch result {
+            case .failure(let error):
+                Task { @MainActor in
+                    self.isWorking = false
+                    self.isPreparingCopy = false
+                    self.message = error.message
+                    self.failed = true
+                }
+            case .success(let dir):
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let addResult = FullBackupManifestWriter.addFolder(
+                        backupDir: dir, domain: domain, relativePath: folderPath
+                    )
+                    Task { @MainActor in
+                        self.isWorking = false
+                        self.isPreparingCopy = false
+                        switch addResult {
+                        case .success(let message):
+                            self.message = message
+                            self.failed = false
+                            print("[FullBackup] create folder: \(message)")
+                            self.showRestorePrompt = true
+                        case .failure(let error):
+                            self.message = error.message
+                            self.failed = true
+                            print("[FullBackup] create folder failed: \(error.message)")
                         }
                     }
                 }

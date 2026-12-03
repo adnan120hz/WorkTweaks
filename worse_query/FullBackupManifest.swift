@@ -14,7 +14,8 @@ import CryptoKit
 // fileBlob and deriveTemplateValues parse the SQLite file
 // format directly (FullBackupManifestDirectReader) — no
 // SQL text, no sqlite3_prepare. The only SQL left in this
-// file is the WRITE path (commitEditedBlob / addFile) and
+// file is the WRITE path (commitEditedBlob / addFile /
+// addFolder) and
 // rawFileBlobs (modified-detection for the Restore menu),
 // which stay on SQLite deliberately: the writer needs
 // transactions, and hand-editing B-tree pages is out of
@@ -540,6 +541,127 @@ enum FullBackupManifestWriter {
             }
         }
         return .success("Added \(domain)/\(relativePath) (\(data.count) bytes) to the edited backup.")
+    }
+
+    /// Add a new DIRECTORY to the EDITED duplicate: insert
+    /// a Files row whose MBFile archive is built from
+    /// template values (ProtectionClass, UserID, GroupID),
+    /// with Mode overridden to 0o40755 and Size 0. No blob
+    /// file is written — a directory has no content.
+    /// fileID is SHA-1 of "domain-relativePath".
+    ///
+    /// flags is 2 (directory) per the fixture's documented
+    /// convention (1=file, 2=directory, 4=symlink): a
+    /// flags=1 row would tell the device this is a file.
+    ///
+    /// Template values come from the recorded schema first.
+    /// When the schema record has none, they are derived
+    /// from the FIRST row of this same backup's Manifest.db
+    /// (its decoded `file` blob) and recorded into the
+    /// schema — never guessed. An empty manifest fails
+    /// honestly.
+    static func addFolder(backupDir: URL, domain: String, relativePath: String) -> Result<String, FullBackupManifestError> {
+        guard backupDir.lastPathComponent.hasSuffix("-edited") else {
+            return .failure(FullBackupManifestError(message: "Refusing to add a folder to a pristine backup — folders are added only to the edited duplicate."))
+        }
+        var schema = FullBackupManifestSchema.current
+        if !schema.hasTemplateValues {
+            guard let derived = deriveTemplateValues(backupDir: backupDir) else {
+                return .failure(FullBackupManifestError(message: "This backup's Manifest.db has no readable rows to derive the new folder's template values (Mode, ProtectionClass, UserID, GroupID) from — nothing was added."))
+            }
+            schema.recordTemplateValues(from: derived)
+            schema.save()
+            print("[FullBackup] add-folder template values derived from the first row of this backup's Manifest.db")
+        }
+        guard let protClass = schema.templateProtectionClass,
+              let uid = schema.templateUserID,
+              let gid = schema.templateGroupID else {
+            return .failure(FullBackupManifestError(message: "No template values (ProtectionClass, UserID, GroupID) could be found or derived for the new folder — nothing was added."))
+        }
+        let fileID = FullBackupHash.fileID(domain: domain, relativePath: relativePath)
+        let mbdxURL = backupDir.appendingPathComponent("Manifest.mbdx")
+
+        let dbPath = backupDir.appendingPathComponent("Manifest.db").path
+        var handle: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX
+        guard dbPath.withCString({ sqlite3_open_v2($0, &handle, flags, nil) }) == SQLITE_OK,
+              let handle else {
+            if let handle { sqlite3_close(handle) }
+            return .failure(FullBackupManifestError(message: "Manifest.db in the edited copy could not be opened for writing — nothing was added."))
+        }
+        defer { sqlite3_close(handle) }
+        sqlite3_busy_timeout(handle, 5000)
+
+        // A directory has no blob file on disk, so the
+        // duplicate check is a row lookup instead of the
+        // blob-exists check addFile uses: fail when a row
+        // with this fileID already exists.
+        var existing: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, "SELECT 1 FROM Files WHERE fileID = ?", -1, &existing, nil) == SQLITE_OK,
+              let existing else {
+            return .failure(FullBackupManifestError(message: "The Manifest.db duplicate check could not be prepared — nothing was added."))
+        }
+        defer { sqlite3_finalize(existing) }
+        sqlite3_bind_text(existing, 1, fileID, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        if sqlite3_step(existing) == SQLITE_ROW {
+            return .failure(FullBackupManifestError(message: "A file or folder already exists at \(domain)/\(relativePath) in this backup."))
+        }
+
+        // Next inode: one past the highest InodeNumber in
+        // the manifest (read from the decoded blobs).
+        var maxInode: Int64 = 0
+        var scan: OpaquePointer?
+        if sqlite3_prepare_v2(handle, "SELECT file FROM Files", -1, &scan, nil) == SQLITE_OK, let scan {
+            defer { sqlite3_finalize(scan) }
+            while sqlite3_step(scan) == SQLITE_ROW,
+                  sqlite3_column_type(scan, 0) == SQLITE_BLOB,
+                  let bytes = sqlite3_column_blob(scan, 0) {
+                let blob = Data(bytes: bytes, count: Int(sqlite3_column_bytes(scan, 0)))
+                if let decoded = FullBackupManifestReader.decodeFileBlob(blob),
+                   let inode = (decoded["InodeNumber"] as? NSNumber)?.int64Value {
+                    maxInode = max(maxInode, inode)
+                }
+            }
+        }
+
+        let now = Date()
+        let record: [String: Any] = [
+            "Birth": now,
+            "GroupID": NSNumber(value: gid),
+            "InodeNumber": NSNumber(value: maxInode + 1),
+            "LastModified": now,
+            "LastStatusChange": now,
+            "Mode": NSNumber(value: 0o40755),
+            "ProtectionClass": NSNumber(value: protClass),
+            "RelativePath": relativePath,
+            "Size": NSNumber(value: 0),
+            "UserID": NSNumber(value: uid),
+        ]
+        guard let archive = archiveMBFile(record) else {
+            return .failure(FullBackupManifestError(message: "The new folder's manifest record could not be built — nothing was added."))
+        }
+        var insert: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, "INSERT INTO Files (fileID, domain, relativePath, flags, file) VALUES (?, ?, ?, 2, ?)", -1, &insert, nil) == SQLITE_OK,
+              let insert else {
+            return .failure(FullBackupManifestError(message: "The Manifest.db insert could not be prepared — nothing was added."))
+        }
+        defer { sqlite3_finalize(insert) }
+        sqlite3_bind_text(insert, 1, fileID, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        sqlite3_bind_text(insert, 2, domain, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        sqlite3_bind_text(insert, 3, relativePath, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        archive.withUnsafeBytes { ptr in
+            sqlite3_bind_blob(insert, 4, ptr.baseAddress, Int32(archive.count), unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        }
+        guard sqlite3_step(insert) == SQLITE_DONE else {
+            return .failure(FullBackupManifestError(message: "The Manifest.db insert failed — nothing was added."))
+        }
+        print("[FullBackup] added folder \(domain)/\(relativePath) as \(fileID)")
+        if FileManager.default.fileExists(atPath: mbdxURL.path) {
+            guard rebuildMbdx(backupDir: backupDir) else {
+                return .failure(FullBackupManifestError(message: "The folder was added, but Manifest.mbdx could not be rebuilt — re-duplicate from the pristine backup before editing again."))
+            }
+        }
+        return .success("Created \(domain)/\(relativePath) in the edited backup.")
     }
 
     /// Derive add-file template values from the FIRST row
