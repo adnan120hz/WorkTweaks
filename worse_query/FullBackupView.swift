@@ -29,6 +29,26 @@ struct FullBackupView: View {
     @State private var transportStatus = TransportGate.check()
     @State private var restoreBackup: FullBackupSummary? = nil
 
+    /// Current-batch percent (0–100) from the engine's
+    /// bytesDone/bytesTotal, when the engine reports a
+    /// total. Per-batch, NOT overall — see
+    /// FullBackupManager.handleProgress.
+    private var backupPercent: Int? {
+        guard manager.progressBytesTotal > 0 else { return nil }
+        let pct = Int(Double(manager.progressBytesDone) / Double(manager.progressBytesTotal) * 100)
+        return min(100, max(0, pct))
+    }
+
+    /// Elapsed run time as m:ss (or h:mm:ss past an hour).
+    /// Plain clock math from the manager's run-start date —
+    /// no timer progress is ever invented.
+    private func elapsedString(from start: Date, now: Date) -> String {
+        let total = max(0, Int(now.timeIntervalSince(start)))
+        let h = total / 3600, m = (total % 3600) / 60, s = total % 60
+        if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
+        return String(format: "%d:%02d", m, s)
+    }
+
     var body: some View {
         WTGlassPage {
             if let reason = manager.gateReason {
@@ -93,14 +113,53 @@ struct FullBackupView: View {
                                     }
                                 }
                                 if manager.progressBytesTotal > 0 {
-                                    ProgressView(value: Double(manager.progressBytesDone), total: Double(manager.progressBytesTotal))
-                                    Text(wtLang.tr("Downloaded: %@", ByteCountFormatter.string(fromByteCount: Int64(manager.progressBytesDone), countStyle: .file)))
+                                    HStack(spacing: 8) {
+                                        ProgressView(value: Double(manager.progressBytesDone), total: Double(manager.progressBytesTotal))
+                                        if let pct = backupPercent {
+                                            Text("\(pct)%")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(.secondary)
+                                                .monospacedDigit()
+                                        }
+                                    }
+                                    Text(wtLang.tr("Downloaded: %@ of %@", ByteCountFormatter.string(fromByteCount: Int64(manager.progressBytesDone), countStyle: .file), ByteCountFormatter.string(fromByteCount: Int64(manager.progressBytesTotal), countStyle: .file)))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
+                                    // Per-batch honesty: the engine's
+                                    // bytes/files counters reset each
+                                    // DL upload batch (see
+                                    // FullBackupManager.handleProgress),
+                                    // so this percent is the current
+                                    // batch's, never the whole backup's.
+                                    Text(wtLang.tr("Percent is for the current batch, not the whole backup."))
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
                                 Text(wtLang.tr("Files: %d", Int(manager.progressFilesDone)))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                                if let startedAt = manager.backupStartedAt {
+                                    // Elapsed clock + stall banner, driven
+                                    // by a 1s timeline — the clock only
+                                    // reads the manager's run-start date
+                                    // and last-movement date; no progress
+                                    // is ever faked with a timer.
+                                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(wtLang.tr("Elapsed: %@", elapsedString(from: startedAt, now: context.date)))
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                            if let last = manager.lastProgressAt,
+                                               context.date.timeIntervalSince(last) > 60 {
+                                                Text(wtLang.tr("No progress in the last minute — the backup may have stalled."))
+                                                    .font(.caption)
+                                                    .foregroundStyle(.orange)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                            }
+                                        }
+                                    }
+                                }
                                 Button(role: .destructive) {
                                     manager.cancelBackup()
                                 } label: {
@@ -275,6 +334,25 @@ struct FullBackupView: View {
                     Text(status)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                }
+            }
+
+            // A pre-start refusal is NOT a failed run: it
+            // gets its own card and header ("Cannot start
+            // backup", orange) instead of sharing the red
+            // failure card. lastError below is only a run
+            // that actually started and failed (or a
+            // finished backup whose manifest failed
+            // validation, shown next to "Full backup
+            // finished.").
+            if let refusal = manager.startRefusal {
+                WTSectionCard(header: wtLang.tr("Cannot start backup")) {
+                    Text(refusal)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                 }

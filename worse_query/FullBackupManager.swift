@@ -87,8 +87,26 @@ final class FullBackupManager: ObservableObject {
     @Published var progressBytesTotal: UInt64 = 0
     @Published var progressFilesDone: UInt32 = 0
     @Published var progressStage: String = ""
+    /// When the current backup run started (set when the
+    /// run begins, reset on each start). Drives the elapsed
+    /// clock; read only while isBackingUp.
+    @Published var backupStartedAt: Date? = nil
+    /// When the engine last reported progress MOVEMENT
+    /// (bytesDone/filesDone/bytesTotal changed). The stall
+    /// banner reads it: no movement for 60s while a run is
+    /// active means the transfer may be stalled. Set to the
+    /// run start at startBackup so the first minute never
+    /// counts as stalled.
+    @Published var lastProgressAt: Date? = nil
     @Published var statusMessage: String? = nil
     @Published var lastError: String? = nil
+    /// A pre-start REFUSAL (iOS gate, transport not ready,
+    /// free space, encryption check) — the backup never
+    /// started. Kept apart from lastError on purpose: a
+    /// refusal must not read as a failed run, and a failed
+    /// run must not read as a refusal. The view shows this
+    /// under its own "Cannot start backup" header.
+    @Published var startRefusal: String? = nil
     @Published var freeSpaceBytes: Int64? = nil
     @Published var isPreparingEditedCopy = false
 
@@ -380,19 +398,20 @@ final class FullBackupManager: ObservableObject {
     func startBackup() {
         guard !isBackingUp else { return }
         lastError = nil
+        startRefusal = nil
         statusMessage = nil
         if let reason = gateReason {
-            lastError = reason
+            startRefusal = reason
             print("[FullBackup] start refused (iOS gate): \(reason)")
             return
         }
         guard isTransportReady else {
-            lastError = "Pairing file and VPN tunnel are required before a full backup. Go to Sandbox → Utilities → Get Pairing File + VPN Status."
+            startRefusal = "Pairing file and VPN tunnel are required before a full backup. Go to Sandbox → Utilities → Get Pairing File + VPN Status."
             print("[FullBackup] start refused (transport not ready)")
             return
         }
         if let refusal = freeSpaceRefusal() {
-            lastError = refusal
+            startRefusal = refusal
             print("[FullBackup] start refused (free space)")
             return
         }
@@ -403,6 +422,8 @@ final class FullBackupManager: ObservableObject {
         progressBytesTotal = 0
         progressFilesDone = 0
         progressStage = ""
+        backupStartedAt = Date()
+        lastProgressAt = Date()
         keepAlive.startAudio()
         print("[FullBackup] starting full backup into \(backupRoot.path)")
 
@@ -499,11 +520,12 @@ final class FullBackupManager: ObservableObject {
 
     /// Abort a start that was refused after the run began
     /// (encryption check): stop the keep-alive, clear the
-    /// running state, and report the refusal.
+    /// running state, and report the refusal — NOT a run
+    /// failure: the backup never started.
     private func failStart(_ message: String) {
         keepAlive.stopAudio()
         isBackingUp = false
-        lastError = message
+        startRefusal = message
         print("[FullBackup] start refused: \(message)")
     }
 
@@ -633,8 +655,27 @@ final class FullBackupManager: ObservableObject {
         print("[FullBackup] \(line)")
     }
 
+    /// Per-batch, NOT overall — verified from the vendored
+    /// crate (mobilebackup2.rs handle_upload_files):
+    /// file_count and bytes_done are re-declared at 0 per
+    /// DLMessageUploadFiles batch, bytes_total is that
+    /// batch's expected bytes (array index 3, 0 if
+    /// unknown), and the device's overall_progress is
+    /// parsed but dropped by the delegate. The UI therefore
+    /// labels the percent "current batch", never overall;
+    /// the device overall percent is NOT plumbed (it would
+    /// need an FFI signature change + xcframework rebuild).
     nonisolated static func handleProgress(bytesDone: UInt64, bytesTotal: UInt64, filesDone: UInt32, stage: String) {
         Task { @MainActor in
+            // lastProgressAt moves ONLY when the numbers
+            // move — a callback that reports the same
+            // bytes/files is not progress, so a stalled
+            // transfer still trips the 60s stall banner.
+            if bytesDone != shared.progressBytesDone
+                || bytesTotal != shared.progressBytesTotal
+                || filesDone != shared.progressFilesDone {
+                shared.lastProgressAt = Date()
+            }
             shared.progressBytesDone = bytesDone
             shared.progressBytesTotal = bytesTotal
             shared.progressFilesDone = filesDone
