@@ -168,19 +168,51 @@ enum FullBackupManifestDirectReader {
     // file alone does NOT have all rows — reading it as if it
     // did would list a backup with files missing. The reader
     // still never parses WAL: it checkpoints first (open with
-    // sqlite3, PRAGMA wal_checkpoint(TRUNCATE), close), which
-    // moves every WAL frame into the main file and removes the
-    // sidecars. That is a lossless flush — the logical rows
-    // are identical before and after, and it is exactly what
-    // any SQLite open/close does. It mutates the Manifest.db
+    // sqlite3, PRAGMA wal_checkpoint(PASSIVE) then TRUNCATE,
+    // close), which moves every WAL frame into the main file.
+    // That is a lossless flush — the logical rows are
+    // identical before and after, and it is exactly what any
+    // SQLite open/close does. It mutates the Manifest.db
     // file bytes (including a pristine backup's, when
     // validateManifest runs the post-backup check) but never
     // the logical content; without it the manifest is
     // unreadable at all. The -wal file is NEVER deleted:
     // rows that exist only in the WAL would be lost. The
     // "uncheckpointed WAL" error is kept ONLY for the case
-    // where the checkpoint itself fails (open failed,
-    // checkpoint incomplete, sidecars survive the close).
+    // where the checkpoint itself cannot prove the main file
+    // complete (open failed, checkpoint busy or incomplete).
+    // Surviving sidecar files alone are NOT an error: SQLite
+    // deletes them only on the LAST close, so another open
+    // connection leaves them in place even with 0 frames left
+    // (device-proven 2026-12-04) — the PASSIVE row proves
+    // completeness, and that is the ground truth.
+    /// Close a SQLite handle, guaranteeing the connection
+    /// actually closes. sqlite3_close returns SQLITE_BUSY
+    /// — and leaves the connection OPEN, a leak — when a
+    /// statement is still unfinalized; sqlite3_close_v2
+    /// closes regardless (outstanding statements are
+    /// finalized when they finish). The writers finalize
+    /// via defer, so the v2 path is a safety net, not the
+    /// normal path — but a leaked connection is exactly
+    /// what kept the -wal/-shm alive on device (see
+    /// checkpointWALIfNeeded), so never ignore the return.
+    static func closeSQLite(_ handle: OpaquePointer) {
+        if sqlite3_close(handle) == SQLITE_OK { return }
+        print("[FullBackup] sqlite3_close returned SQLITE_BUSY — closing with sqlite3_close_v2")
+        sqlite3_close_v2(handle)
+    }
+
+    /// Run one wal_checkpoint PRAGMA and return its
+    /// (busy, log, checkpointed) row, or nil when the
+    /// PRAGMA could not be prepared or returned no row.
+    private static func checkpointRow(handle: OpaquePointer, mode: String) -> (busy: Int32, log: Int32, checkpointed: Int32)? {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, "PRAGMA wal_checkpoint(\(mode))", -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+        return (sqlite3_column_int(stmt, 0), sqlite3_column_int(stmt, 1), sqlite3_column_int(stmt, 2))
+    }
+
     static func checkpointWALIfNeeded(backupDir: URL) -> Bool {
         let fm = FileManager.default
         let walURL = backupDir.appendingPathComponent("Manifest.db-wal")
@@ -191,40 +223,59 @@ enum FullBackupManifestDirectReader {
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX
         guard dbPath.withCString({ sqlite3_open_v2($0, &handle, flags, nil) }) == SQLITE_OK,
               let handle else {
-            if let handle { sqlite3_close(handle) }
+            if let handle { closeSQLite(handle) }
             print("[FullBackup] WAL checkpoint: Manifest.db could not be opened for checkpointing")
             return false
         }
-        // PRAGMA wal_checkpoint(TRUNCATE) returns one row:
-        // busy / log frames / checkpointed frames. busy != 0
-        // or checkpointed < log means the checkpoint did not
-        // finish (another connection holds the database). With
-        // TRUNCATE a successful checkpoint reports (0, 0, 0):
-        // the truncate resets the counters, so log==checkpointed
-        // still means complete (verified: PASSIVE reports
-        // (0, 2, 2) for the same fixture, TRUNCATE (0, 0, 0)).
-        var checkpointOK = false
-        var stmt: OpaquePointer?
-        if sqlite3_prepare_v2(handle, "PRAGMA wal_checkpoint(TRUNCATE)", -1, &stmt, nil) == SQLITE_OK, let stmt {
-            defer { sqlite3_finalize(stmt) }
-            if sqlite3_step(stmt) == SQLITE_ROW {
-                let busy = sqlite3_column_int(stmt, 0)
-                let logFrames = sqlite3_column_int(stmt, 1)
-                let checkpointed = sqlite3_column_int(stmt, 2)
-                checkpointOK = (busy == 0 && logFrames == checkpointed)
-                print("[FullBackup] WAL checkpoint: busy=\(busy) log=\(logFrames) checkpointed=\(checkpointed)")
-            }
+        // PASSIVE first: it reports the TRUE frame counts.
+        // TRUNCATE resets the counters to (0, 0, 0), which
+        // proves nothing about how many frames were moved
+        // — and the old code then required the sidecar files
+        // to be gone. But SQLite only deletes them when the
+        // LAST connection closes, so a leaked writer
+        // connection (or any other open connection) made
+        // the checkpoint report (0, 0, 0) forever while the
+        // sidecars survived — device-proven 2026-12-04:
+        // ~28x "busy=0 log=0 checkpointed=0" + "sidecars
+        // survive the checkpoint" on a fresh process and
+        // after Create Folder. The safety property is not
+        // "the files are gone" but "every WAL frame is in
+        // the main file" — and a PASSIVE row proves exactly
+        // that: busy==0 and checkpointed==log means all
+        // frames present at checkpoint time are now in the
+        // main file. So: PASSIVE, then TRUNCATE (best
+        // effort, resets the WAL), then PASSIVE again — the
+        // second PASSIVE row is the proof (after a
+        // successful TRUNCATE it reads (0, 0, 0) because
+        // the WAL is empty, which is the complete state).
+        if let passive = checkpointRow(handle: handle, mode: "PASSIVE") {
+            print("[FullBackup] WAL checkpoint (PASSIVE): busy=\(passive.busy) log=\(passive.log) checkpointed=\(passive.checkpointed)")
         }
-        sqlite3_close(handle)
-        // Ground truth: the sidecars must be gone now. The
-        // close removes them when this was the last
-        // connection; if they survive, another connection
-        // holds the database or the checkpoint did not finish.
+        if let truncate = checkpointRow(handle: handle, mode: "TRUNCATE") {
+            print("[FullBackup] WAL checkpoint (TRUNCATE): busy=\(truncate.busy) log=\(truncate.log) checkpointed=\(truncate.checkpointed)")
+        }
+        let proof = checkpointRow(handle: handle, mode: "PASSIVE")
+        if let proof {
+            print("[FullBackup] WAL checkpoint (PASSIVE proof): busy=\(proof.busy) log=\(proof.log) checkpointed=\(proof.checkpointed)")
+        }
+        closeSQLite(handle)
+        guard let proof, proof.busy == 0, proof.checkpointed == proof.log else {
+            print("[FullBackup] WAL checkpoint: checkpoint did not complete — not reading the manifest")
+            return false
+        }
         let gone = !fm.fileExists(atPath: walURL.path) && !fm.fileExists(atPath: shmURL.path)
         if !gone {
-            print("[FullBackup] WAL checkpoint: sidecars survive the checkpoint — not reading the manifest")
+            // The manifest is complete (proven by the PASSIVE
+            // row above); the sidecar files survive only
+            // because another connection still holds the
+            // database open. They are empty vestiges (0
+            // frames left); reading the main file is safe,
+            // and a later clean close removes them. Never
+            // delete them by hand: a -wal that still held
+            // frames would lose rows.
+            print("[FullBackup] WAL checkpoint: sidecars survive the checkpoint (another connection is open) — manifest is complete, reading anyway")
         }
-        return checkpointOK && gone
+        return true
     }
 
     /// Checkpoint any WAL sidecars away, then report

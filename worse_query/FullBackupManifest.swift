@@ -777,10 +777,10 @@ enum FullBackupManifestWriter {
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX
         guard dbPath.withCString({ sqlite3_open_v2($0, &handle, flags, nil) }) == SQLITE_OK,
               let handle else {
-            if let handle { sqlite3_close(handle) }
+            if let handle { FullBackupManifestDirectReader.closeSQLite(handle) }
             return .failure(FullBackupManifestError(message: "Manifest.db in the edited copy could not be opened for writing — nothing was committed."))
         }
-        defer { sqlite3_close(handle) }
+        defer { FullBackupManifestDirectReader.closeSQLite(handle) }
         sqlite3_busy_timeout(handle, 5000)
 
         func exec(_ sql: String) -> Bool {
@@ -886,10 +886,10 @@ enum FullBackupManifestWriter {
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX
         guard dbPath.withCString({ sqlite3_open_v2($0, &handle, flags, nil) }) == SQLITE_OK,
               let handle else {
-            if let handle { sqlite3_close(handle) }
+            if let handle { FullBackupManifestDirectReader.closeSQLite(handle) }
             return .failure(FullBackupManifestError(message: "Manifest.db in the edited copy could not be opened for writing — nothing was added."))
         }
-        defer { sqlite3_close(handle) }
+        defer { FullBackupManifestDirectReader.closeSQLite(handle) }
         sqlite3_busy_timeout(handle, 5000)
 
         // Next inode: one past the highest InodeNumber in
@@ -983,10 +983,10 @@ enum FullBackupManifestWriter {
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX
         guard dbPath.withCString({ sqlite3_open_v2($0, &handle, flags, nil) }) == SQLITE_OK,
               let handle else {
-            if let handle { sqlite3_close(handle) }
+            if let handle { FullBackupManifestDirectReader.closeSQLite(handle) }
             return .failure(FullBackupManifestError(message: "Manifest.db in the edited copy could not be opened for writing — nothing was added."))
         }
-        defer { sqlite3_close(handle) }
+        defer { FullBackupManifestDirectReader.closeSQLite(handle) }
         sqlite3_busy_timeout(handle, 5000)
 
         // A directory has no blob file on disk, so the
