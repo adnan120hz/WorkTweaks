@@ -163,15 +163,24 @@ enum FullBackupManifestReader {
     ///
     /// The blob is an NSKeyedArchiver binary plist whose
     /// root object is an MBFile: a FLAT dict of those keys.
-    /// It is parsed directly with PropertyListSerialization
-    /// and the $top.root UID is resolved against $objects
-    /// (the same resolution dump_manifest_row.py does).
+    /// It is parsed from the raw bplist bytes (BplistReader)
+    /// — the UID integer is read from the marker bytes,
+    /// never from Foundation's UID objects, so it works on
+    /// iOS where the UID is __NSCFType and Mirror cannot
+    /// see its ivars. UIDs resolve against the $objects
+    /// array (resolveArchive).
     ///
     /// The old decode mapped MBFile onto NSDictionary via
     /// NSKeyedUnarchiver — that reads ONLY NS.keys /
     /// NS.objects, which a real MBFile archive does not
     /// have, so every device-written row decoded to an
     /// EMPTY dict and deriveTemplateValues always failed.
+    /// The next decode parsed with PropertyListSerialization
+    /// and read the UID via Mirror — that works on Linux
+    /// Swift but on iOS the UID is __NSCFType with 0
+    /// Mirror children, so the guard failed at $top.root
+    /// for every real blob (proven by the on-device
+    /// diagnostic on a healthy 433-byte blob).
     /// This parser reads both shapes: the flat dict real
     /// backups write, and the NS.keys/NS.objects form
     /// archiveMBFile() itself writes (so rows the app
@@ -179,85 +188,251 @@ enum FullBackupManifestReader {
     /// not a dict, or that is not a plist at all, returns
     /// nil — never a partial or guessed dict.
     static func decodeFileBlob(_ blob: Data) -> [String: Any]? {
-        guard let plist = try? PropertyListSerialization.propertyList(from: blob, options: [], format: nil) as? [String: Any],
-              let objects = plist["$objects"] as? [Any],
-              let top = plist["$top"] as? [String: Any],
-              let rootIndex = uidIndex(top["root"]),
-              rootIndex >= 0, rootIndex < objects.count,
-              let root = resolve(objects[rootIndex], objects: objects) as? [String: Any] else {
+        guard let reader = BplistReader(data: blob),
+              let top = reader.object(at: reader.topObject) as? [String: Any],
+              let objects = top["$objects"] as? [Any],
+              let topRef = top["$top"] as? [String: Any],
+              let root = resolveArchive(topRef["root"], objects: objects) as? [String: Any] else {
             print("[FullBackup] MBFile decode failed: not an NSKeyedArchiver plist with a $top.root dict")
             return nil
         }
         // App-written rows (archiveMBFile) store the
         // entries under NS.keys / NS.objects instead of
         // flat keys — unfold those into the same flat dict.
-        if let keys = resolve(root["NS.keys"], objects: objects) as? [Any],
-           let values = resolve(root["NS.objects"], objects: objects) as? [Any],
+        // Values are already resolved by resolveArchive.
+        if let keys = root["NS.keys"] as? [Any],
+           let values = root["NS.objects"] as? [Any],
            keys.count == values.count {
             var out: [String: Any] = [:]
             for (key, value) in zip(keys, values) {
                 guard let key = key as? String else { continue }
-                if let resolved = resolve(value, objects: objects) { out[key] = resolved }
+                out[key] = value
             }
             return out
         }
         var out: [String: Any] = [:]
         for (key, value) in root where !key.hasPrefix("$") {
-            if let resolved = resolve(value, objects: objects) { out[key] = resolved }
+            out[key] = value
         }
         return out
     }
 
-    /// The $objects index of a UID reference, or nil when
-    /// the value is not a reference. PropertyListSerialization
-    /// surfaces UID references as _NSKeyedArchiverUID objects
-    /// (private class, both Apple and Linux Foundation);
-    /// their index is the stored `value` property, which has
-    /// no public accessor, so it is read via Mirror (first
-    /// integer child). Plain plist values (String, Date,
-    /// Data, Array, Dictionary, NSNumber) are never
-    /// references — except a UID masquerading as a number,
-    /// which the "UID" type-name check catches first.
-    private static func uidIndex(_ value: Any?) -> Int? {
-        guard let value else { return nil }
-        if value is String || value is Date || value is Data
-            || value is [Any] || value is [String: Any] { return nil }
-        let mirror = Mirror(reflecting: value)
-        if String(describing: mirror.subjectType).contains("UID") {
-            return firstIntChild(mirror)
+    /// Raw bplist reader — parses the binary plist bytes
+    /// directly and resolves UID references from the marker
+    /// bytes, never from Foundation's UID objects.
+    ///
+    /// Why: decodeFileBlob used to resolve $top.root via
+    /// PropertyListSerialization + Mirror on the UID object.
+    /// On iOS the UID comes back as __NSCFType, whose ivars
+    /// Mirror cannot see (0 children), so uidIndex always
+    /// returned nil and EVERY real device blob failed to
+    /// decode. Reading the UID integer from the raw marker
+    /// bytes (0x80|n + big-endian integer) is deterministic
+    /// on every platform. The Linux harness passed only
+    /// because Linux Swift's UID class exposes a stored
+    /// property to Mirror.
+    ///
+    /// UID semantics (proven on the real 433-byte blob): a
+    /// UID value is an index into the archive's $objects
+    /// ARRAY, not into the raw object table. In the real
+    /// blob, $top.root is UID(1) and $objects is [raw 11,
+    /// raw 12, raw 34, raw 35], so UID(1) is the MBFile
+    /// dict at raw object 12 — while raw object 1 is the
+    /// "$version" string. Treating the UID as a raw-table
+    /// index resolves $top.root to "$version" and
+    /// RelativePath UID(2) to "$archiver". The reader
+    /// therefore leaves UID markers as BplistUID
+    /// placeholders during the raw parse; decodeFileBlob
+    /// resolves them against $objects via resolveArchive.
+    private struct BplistReader {
+        let data: Data
+        let numObjects: Int
+        let topObject: Int
+        let offsets: [Int]
+        let objectRefSize: Int
+
+        init?(data: Data) {
+            guard data.count >= 8 + 32 else { return nil }
+            // Header must be "bplist00".
+            guard data[0] == 0x62, data[1] == 0x70, data[2] == 0x6C, data[3] == 0x69,
+                  data[4] == 0x73, data[5] == 0x74, data[6] == 0x30, data[7] == 0x30 else { return nil }
+            // Trailer (last 32 bytes): 6 unused, offsetIntSize,
+            // objectRefSize, numObjects, topObject, offsetTableOffset.
+            // NOTE: Data(data.suffix(32)) — a raw suffix keeps the
+            // original indices (401..<433), so indexing it at 6
+            // would trap; copying re-bases to 0..<32.
+            let trailer = Data(data.suffix(32))
+            let offsetIntSize = Int(trailer[6])
+            let refSize = Int(trailer[7])
+            guard offsetIntSize >= 1, offsetIntSize <= 8, refSize >= 1, refSize <= 8 else { return nil }
+            let num = Int(BplistReader.readUInt(trailer, at: 8, count: 8))
+            let top = Int(BplistReader.readUInt(trailer, at: 16, count: 8))
+            let tableOff = Int(BplistReader.readUInt(trailer, at: 24, count: 8))
+            guard num > 0, top >= 0, top < num,
+                  tableOff >= 0, tableOff + num * offsetIntSize <= data.count else { return nil }
+            var offs: [Int] = []
+            offs.reserveCapacity(num)
+            for i in 0..<num {
+                offs.append(Int(BplistReader.readUInt(data, at: tableOff + i * offsetIntSize, count: offsetIntSize)))
+            }
+            self.data = data
+            self.numObjects = num
+            self.topObject = top
+            self.offsets = offs
+            self.objectRefSize = refSize
         }
-        if value is NSNumber { return nil }
-        // Any other object type carrying an integer is
-        // treated as a reference — the only such objects in
-        // an NSKeyedArchiver plist are UID references.
-        return firstIntChild(mirror)
+
+        /// Big-endian unsigned integer of `count` bytes at `at`.
+        /// Callers must bounds-check first.
+        static func readUInt(_ d: Data, at: Int, count: Int) -> UInt64 {
+            var v: UInt64 = 0
+            for i in 0..<count { v = (v << 8) | UInt64(d[at + i]) }
+            return v
+        }
+
+        private func readUInt(at: Int, count: Int) -> UInt64? {
+            guard count >= 1, count <= 8, at >= 0, at + count <= data.count else { return nil }
+            return BplistReader.readUInt(data, at: at, count: count)
+        }
+
+        /// The object at object-table index `index`, with raw
+        /// references resolved but UID markers left as
+        /// BplistUID placeholders (resolved later against
+        /// $objects). Nil when the index is out of range, the
+        /// bytes are malformed, or the nesting is too deep.
+        func object(at index: Int, depth: Int = 0) -> Any? {
+            guard index >= 0, index < numObjects, depth < 32 else { return nil }
+            let offset = offsets[index]
+            guard offset >= 0, offset < data.count else { return nil }
+            return parse(at: offset, depth: depth)
+        }
+
+        /// (count, payloadOffset) for an object whose marker is
+        /// at `offset` with low nibble `info`. A 0xF nibble
+        /// means the count follows in an int object.
+        private func countAndPayload(offset: Int, info: UInt8) -> (Int, Int)? {
+            if info != 0xF {
+                return (Int(info), offset + 1)
+            }
+            guard offset + 1 < data.count else { return nil }
+            let intMarker = data[offset + 1]
+            guard intMarker >> 4 == 0x1 else { return nil }
+            let n = 1 << (intMarker & 0x0F)
+            guard n <= 8, let v = readUInt(at: offset + 2, count: n), v <= UInt64(Int.max) else { return nil }
+            return (Int(v), offset + 2 + n)
+        }
+
+        /// One object-reference (objectRefSize bytes, big-endian).
+        private func ref(at: Int) -> Int? {
+            guard let v = readUInt(at: at, count: objectRefSize), v <= UInt64(Int.max) else { return nil }
+            return Int(v)
+        }
+
+        private func parse(at offset: Int, depth: Int) -> Any? {
+            guard offset >= 0, offset < data.count, depth < 32 else { return nil }
+            let marker = data[offset]
+            let type = marker >> 4
+            let info = marker & 0x0F
+            switch type {
+            case 0x0: // null / bool
+                if marker == 0x09 { return true }
+                if marker == 0x08 { return false }
+                return nil // 0x00 null — no value; dict callers skip it
+            case 0x1: // int, 2^info bytes, big-endian.
+                // Foundation writes negative ints as 8-byte
+                // two's complement and positive ints in the
+                // minimal unsigned bytes (verified: 33188 ->
+                // 2 bytes 81 a4, -32348 -> 8 bytes ff..81 a4).
+                // So only 8-byte ints are signed; shorter ones
+                // are unsigned magnitudes — sign-extending them
+                // would misread every regular file's Mode 33188
+                // as -32348.
+                let n = 1 << info
+                guard n <= 8, let v = readUInt(at: offset + 1, count: n) else { return nil }
+                if n == 8 { return Int(Int64(bitPattern: v)) }
+                return Int(v)
+            case 0x2: // real, 4- or 8-byte IEEE754 big-endian
+                let n = 1 << info
+                guard (n == 4 || n == 8), let v = readUInt(at: offset + 1, count: n) else { return nil }
+                if n == 4 { return Double(Float(bitPattern: UInt32(v))) }
+                return Double(bitPattern: v)
+            case 0x3: // date, 8-byte double seconds since 2001-01-01
+                guard info == 0x3, let v = readUInt(at: offset + 1, count: 8) else { return nil }
+                return Date(timeIntervalSinceReferenceDate: Double(bitPattern: v))
+            case 0x4: // data
+                guard let (count, payload) = countAndPayload(offset: offset, info: info),
+                      payload + count <= data.count else { return nil }
+                return data.subdata(in: payload..<(payload + count))
+            case 0x5: // ASCII string
+                guard let (count, payload) = countAndPayload(offset: offset, info: info),
+                      payload + count <= data.count else { return nil }
+                return String(bytes: data[payload..<(payload + count)], encoding: .ascii)
+            case 0x6: // UTF-16BE string
+                guard let (count, payload) = countAndPayload(offset: offset, info: info),
+                      payload + count * 2 <= data.count else { return nil }
+                var units: [UInt16] = []
+                units.reserveCapacity(count)
+                for i in 0..<count {
+                    units.append((UInt16(data[payload + i * 2]) << 8) | UInt16(data[payload + i * 2 + 1]))
+                }
+                return String(utf16CodeUnits: units, count: units.count)
+            case 0x8: // UID — info+1 bytes, big-endian integer.
+                // The integer is an index into the archive's
+                // $objects array, NOT into the raw object table
+                // (see the BplistReader doc comment). It is left
+                // as a placeholder; decodeFileBlob resolves it
+                // against $objects via resolveArchive.
+                let n = Int(info) + 1
+                guard let v = readUInt(at: offset + 1, count: n), v <= UInt64(Int.max) else { return nil }
+                return BplistUID(index: Int(v))
+            case 0xA: // array of object references
+                guard let (count, payload) = countAndPayload(offset: offset, info: info) else { return nil }
+                var out: [Any] = []
+                out.reserveCapacity(count)
+                for i in 0..<count {
+                    guard let r = ref(at: payload + i * objectRefSize),
+                          let val = object(at: r, depth: depth + 1) else { return nil }
+                    out.append(val)
+                }
+                return out
+            case 0xD: // dict: count key refs, then count value refs
+                guard let (count, payload) = countAndPayload(offset: offset, info: info) else { return nil }
+                var out: [String: Any] = [:]
+                for i in 0..<count {
+                    guard let kr = ref(at: payload + i * objectRefSize),
+                          let vr = ref(at: payload + (count + i) * objectRefSize),
+                          let key = object(at: kr, depth: depth + 1) as? String else { continue }
+                    if let val = object(at: vr, depth: depth + 1) { out[key] = val }
+                }
+                return out
+            default:
+                return nil
+            }
+        }
     }
 
-    /// First integer-valued stored property, if any.
-    private static func firstIntChild(_ mirror: Mirror) -> Int? {
-        for child in mirror.children {
-            if let n = child.value as? UInt32 { return Int(n) }
-            if let n = child.value as? Int { return n }
-            if let n = child.value as? UInt64, n <= UInt64(Int.max) { return Int(n) }
-        }
-        return nil
+    /// A UID reference as stored in the bplist bytes: an index
+    /// into the archive's $objects array (see BplistReader).
+    private struct BplistUID {
+        let index: Int
     }
 
-    /// Resolve one $objects entry: a UID reference becomes
-    /// its target (recursively), arrays/dicts resolve
-    /// element-wise, scalars pass through. Returns nil when
-    /// a reference is out of range or the nesting is too
+    /// Resolve BplistUID placeholders against the archive's
+    /// $objects array (the already raw-parsed $objects value):
+    /// a UID becomes its target (recursively), arrays/dicts
+    /// resolve element-wise, scalars pass through. Returns nil
+    /// when a UID index is out of range or the nesting is too
     /// deep — the caller treats that as an undecodable blob.
-    private static func resolve(_ value: Any?, objects: [Any], depth: Int = 0) -> Any? {
+    private static func resolveArchive(_ value: Any?, objects: [Any], depth: Int = 0) -> Any? {
         guard let value, depth < 32 else { return nil }
-        if let index = uidIndex(value) {
-            guard index >= 0, index < objects.count else { return nil }
-            return resolve(objects[index], objects: objects, depth: depth + 1)
+        if let uid = value as? BplistUID {
+            guard uid.index >= 0, uid.index < objects.count else { return nil }
+            return resolveArchive(objects[uid.index], objects: objects, depth: depth + 1)
         }
         if let array = value as? [Any] {
             var out: [Any] = []
             for element in array {
-                guard let resolved = resolve(element, objects: objects, depth: depth + 1) else { return nil }
+                guard let resolved = resolveArchive(element, objects: objects, depth: depth + 1) else { return nil }
                 out.append(resolved)
             }
             return out
@@ -265,7 +440,7 @@ enum FullBackupManifestReader {
         if let dict = value as? [String: Any] {
             var out: [String: Any] = [:]
             for (key, element) in dict where key != "$class" {
-                if let resolved = resolve(element, objects: objects, depth: depth + 1) { out[key] = resolved }
+                if let resolved = resolveArchive(element, objects: objects, depth: depth + 1) { out[key] = resolved }
             }
             return out
         }
@@ -278,62 +453,45 @@ enum FullBackupManifestReader {
     /// device blob, plus the raw bytes (first-32 hex +
     /// full base64) so the archive format can be checked
     /// off-device. Read-only: never throws, never writes,
-    /// never changes decoding. The step it is built to
-    /// test: uidIndex reads the $top.root UID's integer
-    /// via Mirror — that works on Linux Swift (Swift UID
-    /// class, visible stored property) but on Darwin the
-    /// UID object is an ObjC/CF class whose ivars Mirror
-    /// cannot see, so the guard would fail at $top.root
-    /// for every real blob.
+    /// never changes decoding. It traces the raw bplist
+    /// parser (BplistReader + resolveArchive): the old
+    /// Mirror-based UID trace is gone with the old decoder
+    /// — the on-device diagnostic proved that step failed
+    /// ($top.root type __NSCFType, Mirror children 0).
     private static func diagnoseFileBlob(_ blob: Data) -> [String] {
         var out: [String] = []
         out.append("[FullBackup] diag: blob first 32 bytes hex: \(blob.prefix(32).map { String(format: "%02x", $0) }.joined())")
         out.append("[FullBackup] diag: blob base64: \(blob.base64EncodedString())")
-        guard let plist = try? PropertyListSerialization.propertyList(from: blob, options: [], format: nil) else {
-            out.append("[FullBackup] diag: blob did NOT parse as a plist")
+        guard let reader = BplistReader(data: blob) else {
+            out.append("[FullBackup] diag: blob did NOT parse as a bplist (bad header/trailer)")
             return out
         }
-        guard let dict = plist as? [String: Any] else {
-            out.append("[FullBackup] diag: plist parsed but top level is \(String(describing: type(of: plist))), not a dict")
+        out.append("[FullBackup] diag: bplist objects: \(reader.numObjects), top object: \(reader.topObject)")
+        guard let top = reader.object(at: reader.topObject) as? [String: Any] else {
+            out.append("[FullBackup] diag: top object is not a dict")
             return out
         }
-        out.append("[FullBackup] diag: plist top-level keys: \(dict.keys.sorted().joined(separator: ", "))")
-        guard let objects = dict["$objects"] as? [Any] else {
+        out.append("[FullBackup] diag: plist top-level keys: \(top.keys.sorted().joined(separator: ", "))")
+        guard let objects = top["$objects"] as? [Any] else {
             out.append("[FullBackup] diag: no $objects array")
             return out
         }
         out.append("[FullBackup] diag: $objects count: \(objects.count)")
-        guard let top = dict["$top"] as? [String: Any] else {
+        guard let topRef = top["$top"] as? [String: Any] else {
             out.append("[FullBackup] diag: no $top dict")
             return out
         }
-        out.append("[FullBackup] diag: $top keys: \(top.keys.sorted().joined(separator: ", "))")
-        guard let rootValue = top["root"] else {
+        out.append("[FullBackup] diag: $top keys: \(topRef.keys.sorted().joined(separator: ", "))")
+        guard let rootValue = topRef["root"] else {
             out.append("[FullBackup] diag: $top has no root key")
             return out
         }
-        out.append("[FullBackup] diag: $top.root type: \(String(describing: type(of: rootValue)))")
-        let mirror = Mirror(reflecting: rootValue)
-        let children = Array(mirror.children)
-        out.append("[FullBackup] diag: $top.root Mirror children: \(children.count)")
-        if children.isEmpty {
-            out.append("[FullBackup] diag: $top.root Mirror children values: (none)")
+        if let uid = rootValue as? BplistUID {
+            out.append("[FullBackup] diag: $top.root UID index: \(uid.index) (objects count \(objects.count))")
         } else {
-            let desc = children.map { "\(String(describing: $0.label ?? "?"))=\(String(describing: type(of: $0.value))):\(String(describing: $0.value))" }.joined(separator: ", ")
-            out.append("[FullBackup] diag: $top.root Mirror children values: \(desc)")
+            out.append("[FullBackup] diag: $top.root is not a UID (type \(String(describing: type(of: rootValue))))")
         }
-        guard let rootIndex = uidIndex(rootValue) else {
-            out.append("[FullBackup] diag: $top.root did NOT resolve to a UID index (uidIndex nil)")
-            return out
-        }
-        out.append("[FullBackup] diag: $top.root UID index: \(rootIndex) (objects count \(objects.count))")
-        guard rootIndex >= 0, rootIndex < objects.count else {
-            out.append("[FullBackup] diag: root UID index out of range")
-            return out
-        }
-        let rootObject = objects[rootIndex]
-        out.append("[FullBackup] diag: root object type: \(String(describing: type(of: rootObject)))")
-        if let rootDict = resolve(rootObject, objects: objects) as? [String: Any] {
+        if let rootDict = resolveArchive(rootValue, objects: objects) as? [String: Any] {
             out.append("[FullBackup] diag: root dict keys: \(rootDict.keys.sorted().joined(separator: ", "))")
         } else {
             out.append("[FullBackup] diag: root object did NOT resolve to a dict")
