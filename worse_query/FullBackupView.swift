@@ -404,8 +404,8 @@ struct FullBackupView: View {
 // copy is never written by any path here.
 //
 // Jump-to shortcuts: TWO Liquid Glass targets. (1) the
-// feature-flags Global.plist — RootDomain,
-// preferences/FeatureFlags/Global.plist (on-device
+// feature-flags Global.plist — SystemPreferencesDomain,
+// FeatureFlags/Global.plist (on-device
 // /var/preferences/FeatureFlags/Global.plist, the file the
 // verified iOS 26.6 flag set came from). (2) the per-domain
 // SwiftUI flag plist — HomeDomain,
@@ -461,14 +461,14 @@ struct FullBackupBrowserView: View {
     }
 
     /// The TWO Liquid Glass jump targets: (1) the
-    /// feature-flags Global.plist — RootDomain,
-    /// preferences/FeatureFlags/Global.plist; (2) the
+    /// feature-flags Global.plist — SystemPreferencesDomain,
+    /// FeatureFlags/Global.plist; (2) the
     /// per-domain SwiftUI flag plist — HomeDomain,
     /// Library/Preferences/FeatureFlags/Domain/SwiftUI.plist
     /// (SwiftUI.Solarium Enabled = false, same flag as in
     /// Global.plist, one file per domain).
     private static let liquidGlassTargets: [JumpTarget] = [
-        JumpTarget(domain: "RootDomain", relativePath: "preferences/FeatureFlags/Global.plist", strictDomain: true),
+        JumpTarget(domain: "SystemPreferencesDomain", relativePath: "FeatureFlags/Global.plist", strictDomain: true),
         JumpTarget(domain: "HomeDomain", relativePath: "Library/Preferences/FeatureFlags/Domain/SwiftUI.plist", strictDomain: false),
     ]
 
@@ -1516,7 +1516,7 @@ struct FullBackupCreateFolderSheet: View {
     let backup: FullBackupSummary
 
     @Environment(\.dismiss) private var dismiss
-    @State private var domain = "RootDomain"
+    @State private var domain = "SystemPreferencesDomain"
     @State private var folderPath = ""
     @State private var message: String? = nil
     @State private var failed = false
@@ -1533,13 +1533,13 @@ struct FullBackupCreateFolderSheet: View {
                     footer: wtLang.tr("This edit is saved into the backup. Whether the device accepts it on restore is unverified until a restore is tested.")
                 ) {
                     VStack(alignment: .leading, spacing: 0) {
-                        TextField("RootDomain", text: $domain)
+                        TextField("SystemPreferencesDomain", text: $domain)
                             .disableAutocorrection(true)
                             .textInputAutocapitalization(.never)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 11)
                         Divider().padding(.leading, 14)
-                        TextField("preferences/FeatureFlags", text: $folderPath)
+                        TextField("FeatureFlags", text: $folderPath)
                             .disableAutocorrection(true)
                             .textInputAutocapitalization(.never)
                             .font(.system(.body, design: .monospaced))
