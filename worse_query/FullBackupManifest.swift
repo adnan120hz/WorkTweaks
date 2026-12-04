@@ -999,6 +999,11 @@ enum FullBackupManifestWriter {
     /// The app reads blobs through decodeFileBlob's direct
     /// bplist parser, never through this class — the
     /// init(coder:) exists because NSCoding requires it.
+    /// @objc(MBFile) gives the nested class the stable Objective-C
+    /// name NSCoding archiving requires (the compiler rejects a
+    /// nested Swift class with an unstable name); it is also the
+    /// name already written into archives by setClassName below.
+    @objc(MBFile)
     final class MBFileRecord: NSObject, NSCoding {
         let values: [String: Any]
 
