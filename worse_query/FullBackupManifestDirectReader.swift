@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 // MARK: - Query-free Manifest.db reader
 //
@@ -43,9 +44,11 @@ import Foundation
 //    skipped, same as the old query path.
 //  * Rows come back sorted by (domain, relativePath) —
 //    the same order as the old ORDER BY.
-//  * A Manifest.db-wal / -shm sidecar in the backup dir is
-//    reported as its own state (uncheckpointed WAL data
-//    may exist — the reader does NOT try to parse WAL).
+//  * A Manifest.db-wal / -shm sidecar means the device left
+//    WAL frames uncheckpointed: the reader checkpoints them
+//    into the main file first (PRAGMA wal_checkpoint), and
+//    only reports uncheckpointed WAL when the checkpoint
+//    itself fails. The reader never parses WAL directly.
 //
 // Provenance: the algorithm was cross-checked WITHOUT a
 // Swift toolchain by a Python mirror (/tmp, not committed)
@@ -74,7 +77,7 @@ enum FullBackupManifestDirectReader {
     /// is the blob's full length even when it overflows).
     /// Same signature/return as the old query path.
     static func listFiles(backupDir: URL) throws -> [FullBackupFileEntry] {
-        try checkNoWAL(backupDir: backupDir)
+        try ensureNoWAL(backupDir: backupDir)
         let db = try ParsedDatabase(backupDir: backupDir)
         let root = try db.filesTableRootPage()
         var out: [FullBackupFileEntry] = []
@@ -102,7 +105,7 @@ enum FullBackupManifestDirectReader {
     /// manifest cannot be read. Targeted lookup — it walks
     /// the Files B-tree and returns only the matching row.
     static func fileBlob(backupDir: URL, fileID: String) -> Data? {
-        guard (try? checkNoWAL(backupDir: backupDir)) != nil else { return nil }
+        guard (try? ensureNoWAL(backupDir: backupDir)) != nil else { return nil }
         guard let db = try? ParsedDatabase(backupDir: backupDir),
               let root = try? db.filesTableRootPage() else { return nil }
         var hit: Data? = nil
@@ -126,7 +129,7 @@ enum FullBackupManifestDirectReader {
     /// the max-inode scan, and the mbdx rebuild. Throws the
     /// specific manifest error when the DB cannot be read.
     static func enumerateFileBlobs(backupDir: URL, _ body: (String, Data) -> Void) throws {
-        try checkNoWAL(backupDir: backupDir)
+        try ensureNoWAL(backupDir: backupDir)
         let db = try ParsedDatabase(backupDir: backupDir)
         let root = try db.filesTableRootPage()
         try db.walkTable(rootPage: root) { values, _ in
@@ -144,7 +147,7 @@ enum FullBackupManifestDirectReader {
     /// only at first browse.
     static func validateManifest(backupDir: URL) -> Result<Void, FullBackupManifestError> {
         do {
-            try checkNoWAL(backupDir: backupDir)
+            try ensureNoWAL(backupDir: backupDir)
             let db = try ParsedDatabase(backupDir: backupDir)
             _ = try db.filesTableRootPage()
             return .success(())
@@ -156,16 +159,84 @@ enum FullBackupManifestDirectReader {
     }
 
     // MARK: - WAL sidecars
-
-    /// A -wal / -shm sidecar means uncheckpointed WAL data
-    /// may exist: rows the main file does not have yet.
-    /// Reported as its own state; WAL is never parsed.
-    static func checkNoWAL(backupDir: URL) throws {
+    //
+    // The device writes Manifest.db in WAL mode: the 100-byte
+    // header declares read/write version 2, and rows the
+    // device wrote land in Manifest.db-wal until a checkpoint
+    // moves them into the main file. When a backup finishes
+    // without a clean close the sidecars survive, and the main
+    // file alone does NOT have all rows — reading it as if it
+    // did would list a backup with files missing. The reader
+    // still never parses WAL: it checkpoints first (open with
+    // sqlite3, PRAGMA wal_checkpoint(TRUNCATE), close), which
+    // moves every WAL frame into the main file and removes the
+    // sidecars. That is a lossless flush — the logical rows
+    // are identical before and after, and it is exactly what
+    // any SQLite open/close does. It mutates the Manifest.db
+    // file bytes (including a pristine backup's, when
+    // validateManifest runs the post-backup check) but never
+    // the logical content; without it the manifest is
+    // unreadable at all. The -wal file is NEVER deleted:
+    // rows that exist only in the WAL would be lost. The
+    // "uncheckpointed WAL" error is kept ONLY for the case
+    // where the checkpoint itself fails (open failed,
+    // checkpoint incomplete, sidecars survive the close).
+    static func checkpointWALIfNeeded(backupDir: URL) -> Bool {
         let fm = FileManager.default
-        for suffix in ["-wal", "-shm"] {
-            if fm.fileExists(atPath: backupDir.appendingPathComponent("Manifest.db\(suffix)").path) {
-                throw FullBackupManifestError(message: manifestMessage("Manifest.db has uncheckpointed WAL data — the backup may be incomplete."))
+        let walURL = backupDir.appendingPathComponent("Manifest.db-wal")
+        let shmURL = backupDir.appendingPathComponent("Manifest.db-shm")
+        guard fm.fileExists(atPath: walURL.path) || fm.fileExists(atPath: shmURL.path) else { return true }
+        let dbPath = backupDir.appendingPathComponent("Manifest.db").path
+        var handle: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX
+        guard dbPath.withCString({ sqlite3_open_v2($0, &handle, flags, nil) }) == SQLITE_OK,
+              let handle else {
+            if let handle { sqlite3_close(handle) }
+            print("[FullBackup] WAL checkpoint: Manifest.db could not be opened for checkpointing")
+            return false
+        }
+        // PRAGMA wal_checkpoint(TRUNCATE) returns one row:
+        // busy / log frames / checkpointed frames. busy != 0
+        // or checkpointed < log means the checkpoint did not
+        // finish (another connection holds the database). With
+        // TRUNCATE a successful checkpoint reports (0, 0, 0):
+        // the truncate resets the counters, so log==checkpointed
+        // still means complete (verified: PASSIVE reports
+        // (0, 2, 2) for the same fixture, TRUNCATE (0, 0, 0)).
+        var checkpointOK = false
+        var stmt: OpaquePointer?
+        if sqlite3_prepare_v2(handle, "PRAGMA wal_checkpoint(TRUNCATE)", -1, &stmt, nil) == SQLITE_OK, let stmt {
+            defer { sqlite3_finalize(stmt) }
+            if sqlite3_step(stmt) == SQLITE_ROW {
+                let busy = sqlite3_column_int(stmt, 0)
+                let logFrames = sqlite3_column_int(stmt, 1)
+                let checkpointed = sqlite3_column_int(stmt, 2)
+                checkpointOK = (busy == 0 && logFrames == checkpointed)
+                print("[FullBackup] WAL checkpoint: busy=\(busy) log=\(logFrames) checkpointed=\(checkpointed)")
             }
+        }
+        sqlite3_close(handle)
+        // Ground truth: the sidecars must be gone now. The
+        // close removes them when this was the last
+        // connection; if they survive, another connection
+        // holds the database or the checkpoint did not finish.
+        let gone = !fm.fileExists(atPath: walURL.path) && !fm.fileExists(atPath: shmURL.path)
+        if !gone {
+            print("[FullBackup] WAL checkpoint: sidecars survive the checkpoint — not reading the manifest")
+        }
+        return checkpointOK && gone
+    }
+
+    /// Checkpoint any WAL sidecars away, then report
+    /// uncheckpointed WAL ONLY when the checkpoint itself
+    /// failed. Every read entry point (listFiles, fileBlob,
+    /// enumerateFileBlobs, validateManifest) goes through
+    /// here, so browse, template derivation, modified
+    /// detection, Save and the post-backup check all see a
+    /// checkpointed manifest.
+    static func ensureNoWAL(backupDir: URL) throws {
+        guard checkpointWALIfNeeded(backupDir: backupDir) else {
+            throw FullBackupManifestError(message: manifestMessage("Manifest.db has uncheckpointed WAL data — the backup may be incomplete."))
         }
     }
 
