@@ -161,29 +161,117 @@ enum FullBackupManifestReader {
     /// Decode an MBFile `file` blob into its flat key/value
     /// dict (Birth, GroupID, InodeNumber, LastModified,
     /// LastStatusChange, Mode, ProtectionClass, RelativePath,
-    /// Size, UserID). The blob is an NSKeyedArchiver archive
-    /// of the private MBFile class, so it is unarchived with
-    /// MBFile mapped onto NSDictionary — never by guessing
-    /// at the $objects array layout.
+    /// Size, UserID).
+    ///
+    /// The blob is an NSKeyedArchiver binary plist whose
+    /// root object is an MBFile: a FLAT dict of those keys.
+    /// It is parsed directly with PropertyListSerialization
+    /// and the $top.root UID is resolved against $objects
+    /// (the same resolution dump_manifest_row.py does).
+    ///
+    /// The old decode mapped MBFile onto NSDictionary via
+    /// NSKeyedUnarchiver — that reads ONLY NS.keys /
+    /// NS.objects, which a real MBFile archive does not
+    /// have, so every device-written row decoded to an
+    /// EMPTY dict and deriveTemplateValues always failed.
+    /// This parser reads both shapes: the flat dict real
+    /// backups write, and the NS.keys/NS.objects form
+    /// archiveMBFile() itself writes (so rows the app
+    /// added can be read back too). A blob whose root is
+    /// not a dict, or that is not a plist at all, returns
+    /// nil — never a partial or guessed dict.
     static func decodeFileBlob(_ blob: Data) -> [String: Any]? {
-        do {
-            let unarchiver = try NSKeyedUnarchiver(forReadingFrom: blob)
-            unarchiver.requiresSecureCoding = false
-            unarchiver.setClass(NSDictionary.self, forClassName: "MBFile")
-            guard let dict = unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? NSDictionary else {
-                return nil
-            }
-            unarchiver.finishDecoding()
-            var out: [String: Any] = [:]
-            for key in dict.allKeys {
-                guard let k = key as? String else { continue }
-                out[k] = dict[k]
-            }
-            return out
-        } catch {
-            print("[FullBackup] MBFile decode failed: \(error)")
+        guard let plist = try? PropertyListSerialization.propertyList(from: blob, options: [], format: nil) as? [String: Any],
+              let objects = plist["$objects"] as? [Any],
+              let top = plist["$top"] as? [String: Any],
+              let rootIndex = uidIndex(top["root"]),
+              rootIndex >= 0, rootIndex < objects.count,
+              let root = resolve(objects[rootIndex], objects: objects) as? [String: Any] else {
+            print("[FullBackup] MBFile decode failed: not an NSKeyedArchiver plist with a $top.root dict")
             return nil
         }
+        // App-written rows (archiveMBFile) store the
+        // entries under NS.keys / NS.objects instead of
+        // flat keys — unfold those into the same flat dict.
+        if let keys = resolve(root["NS.keys"], objects: objects) as? [Any],
+           let values = resolve(root["NS.objects"], objects: objects) as? [Any],
+           keys.count == values.count {
+            var out: [String: Any] = [:]
+            for (key, value) in zip(keys, values) {
+                guard let key = key as? String else { continue }
+                if let resolved = resolve(value, objects: objects) { out[key] = resolved }
+            }
+            return out
+        }
+        var out: [String: Any] = [:]
+        for (key, value) in root where !key.hasPrefix("$") {
+            if let resolved = resolve(value, objects: objects) { out[key] = resolved }
+        }
+        return out
+    }
+
+    /// The $objects index of a UID reference, or nil when
+    /// the value is not a reference. PropertyListSerialization
+    /// surfaces UID references as _NSKeyedArchiverUID objects
+    /// (private class, both Apple and Linux Foundation);
+    /// their index is the stored `value` property, which has
+    /// no public accessor, so it is read via Mirror (first
+    /// integer child). Plain plist values (String, Date,
+    /// Data, Array, Dictionary, NSNumber) are never
+    /// references — except a UID masquerading as a number,
+    /// which the "UID" type-name check catches first.
+    private static func uidIndex(_ value: Any?) -> Int? {
+        guard let value else { return nil }
+        if value is String || value is Date || value is Data
+            || value is [Any] || value is [String: Any] { return nil }
+        let mirror = Mirror(reflecting: value)
+        if String(describing: mirror.subjectType).contains("UID") {
+            return firstIntChild(mirror)
+        }
+        if value is NSNumber { return nil }
+        // Any other object type carrying an integer is
+        // treated as a reference — the only such objects in
+        // an NSKeyedArchiver plist are UID references.
+        return firstIntChild(mirror)
+    }
+
+    /// First integer-valued stored property, if any.
+    private static func firstIntChild(_ mirror: Mirror) -> Int? {
+        for child in mirror.children {
+            if let n = child.value as? UInt32 { return Int(n) }
+            if let n = child.value as? Int { return n }
+            if let n = child.value as? UInt64, n <= UInt64(Int.max) { return Int(n) }
+        }
+        return nil
+    }
+
+    /// Resolve one $objects entry: a UID reference becomes
+    /// its target (recursively), arrays/dicts resolve
+    /// element-wise, scalars pass through. Returns nil when
+    /// a reference is out of range or the nesting is too
+    /// deep — the caller treats that as an undecodable blob.
+    private static func resolve(_ value: Any?, objects: [Any], depth: Int = 0) -> Any? {
+        guard let value, depth < 32 else { return nil }
+        if let index = uidIndex(value) {
+            guard index >= 0, index < objects.count else { return nil }
+            return resolve(objects[index], objects: objects, depth: depth + 1)
+        }
+        if let array = value as? [Any] {
+            var out: [Any] = []
+            for element in array {
+                guard let resolved = resolve(element, objects: objects, depth: depth + 1) else { return nil }
+                out.append(resolved)
+            }
+            return out
+        }
+        if let dict = value as? [String: Any] {
+            var out: [String: Any] = [:]
+            for (key, element) in dict where key != "$class" {
+                if let resolved = resolve(element, objects: objects, depth: depth + 1) { out[key] = resolved }
+            }
+            return out
+        }
+        return value
     }
 
     /// The inspector dump: the decoded MBFile keys for one
@@ -250,8 +338,72 @@ struct FullBackupManifestError: Error {
 // UserID, GroupID) used when adding a file. It is a record,
 // not a gate — commits no longer wait on it. Template
 // values recorded here are preferred; when none are
-// recorded, addFile derives them from the first row of the
-// same backup's Manifest.db instead of guessing.
+// recorded, addFile/addFolder derive them by scanning this
+// backup's Manifest.db rows instead of guessing.
+//
+// UserID/GroupID keep their ORIGINAL type: real backups
+// store them as numbers (501) or as strings ("mobile") —
+// a string stored as a number would write a different
+// blob than the device wrote, so the schema stores them
+// as FullBackupTemplateID (string or number), not Int.
+
+/// A UserID/GroupID value as stored in a real MBFile blob:
+/// a number (501) or a string ("mobile"). Encodes as a bare
+/// JSON value, so a schema recorded by the old Int-only
+/// build (e.g. `"templateUserID": 501`) still decodes — as
+/// `.number(501)` — and keeps working.
+enum FullBackupTemplateID: Codable, Equatable {
+    case string(String)
+    case number(Int64)
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let n = try? container.decode(Int64.self) { self = .number(n); return }
+        if let s = try? container.decode(String.self) { self = .string(s); return }
+        throw DecodingError.typeMismatch(
+            FullBackupTemplateID.self,
+            DecodingError.Context(codingPath: decoder.codingPath,
+                                  debugDescription: "Template ID is neither a number nor a string."))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .string(let s): try container.encode(s)
+        case .number(let n): try container.encode(n)
+        }
+    }
+
+    /// Extract from a decoded MBFile value: NSNumber or
+    /// NSString. Anything else (missing, bool, date) is
+    /// not a usable ID.
+    static func from(_ value: Any?) -> FullBackupTemplateID? {
+        if let number = value as? NSNumber { return .number(number.int64Value) }
+        if let text = value as? NSString { return .string(text as String) }
+        return nil
+    }
+
+    /// The plist value to write into a new row's MBFile
+    /// record: a string stays a string, a number stays a
+    /// number — the new row's blob carries the same types
+    /// as the rows it was derived from.
+    var plistValue: Any {
+        switch self {
+        case .string(let s): return s as NSString
+        case .number(let n): return NSNumber(value: n)
+        }
+    }
+}
+
+/// The four template values a new row's MBFile record is
+/// built from. Mode and ProtectionClass are always numbers;
+/// UserID/GroupID keep their original type.
+struct FullBackupTemplate {
+    let mode: Int
+    let protectionClass: Int
+    let userID: FullBackupTemplateID
+    let groupID: FullBackupTemplateID
+}
 
 struct FullBackupManifestSchema: Codable {
     /// MBFile keys seen in the last inspector dump.
@@ -264,8 +416,11 @@ struct FullBackupManifestSchema: Codable {
     /// or addFile derived them from the backup itself.
     var templateMode: Int? = nil
     var templateProtectionClass: Int? = nil
-    var templateUserID: Int? = nil
-    var templateGroupID: Int? = nil
+    /// UserID/GroupID keep their original type (number or
+    /// string — see FullBackupTemplateID). Old Int-only
+    /// records decode as .number and keep working.
+    var templateUserID: FullBackupTemplateID? = nil
+    var templateGroupID: FullBackupTemplateID? = nil
     /// Manifest.mbdx as observed in the dumped backup.
     var mbdxPresent: Bool? = nil
     var mbdxHeaderHex: String? = nil
@@ -283,6 +438,28 @@ struct FullBackupManifestSchema: Codable {
     ]
 
     private static let defaultsKey = "wt.fullBackup.manifestSchema"
+
+    init() {}
+
+    /// Tolerant decode: every field falls back to its
+    /// default when the key is absent, so a schema recorded
+    /// by an older build (fewer keys, or Int-only template
+    /// IDs) still decodes and keeps working instead of
+    /// failing the whole record. The synthesised init would
+    /// require every non-optional key to be present.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        observedFileBlobKeys = try container.decodeIfPresent([String].self, forKey: .observedFileBlobKeys) ?? []
+        sizeKey = try container.decodeIfPresent(String.self, forKey: .sizeKey) ?? nil
+        templateMode = try container.decodeIfPresent(Int.self, forKey: .templateMode) ?? nil
+        templateProtectionClass = try container.decodeIfPresent(Int.self, forKey: .templateProtectionClass) ?? nil
+        templateUserID = try container.decodeIfPresent(FullBackupTemplateID.self, forKey: .templateUserID) ?? nil
+        templateGroupID = try container.decodeIfPresent(FullBackupTemplateID.self, forKey: .templateGroupID) ?? nil
+        mbdxPresent = try container.decodeIfPresent(Bool.self, forKey: .mbdxPresent) ?? nil
+        mbdxHeaderHex = try container.decodeIfPresent(String.self, forKey: .mbdxHeaderHex) ?? nil
+        recordedUDID = try container.decodeIfPresent(String.self, forKey: .recordedUDID) ?? nil
+        recordedDate = try container.decodeIfPresent(Date.self, forKey: .recordedDate) ?? nil
+    }
 
     static var current: FullBackupManifestSchema {
         guard let data = UserDefaults.standard.data(forKey: defaultsKey),
@@ -313,12 +490,14 @@ struct FullBackupManifestSchema: Codable {
     /// Record add-file template values from a decoded
     /// MBFile blob dict (Mode, ProtectionClass, UserID,
     /// GroupID). Values already recorded are kept when the
-    /// new dict lacks them.
+    /// new dict lacks them. Mode/ProtectionClass are
+    /// numeric only; UserID/GroupID accept a number OR a
+    /// string, and the original type is kept.
     mutating func recordTemplateValues(from template: [String: Any]) {
         if let mode = (template["Mode"] as? NSNumber)?.intValue { templateMode = mode }
         if let protClass = (template["ProtectionClass"] as? NSNumber)?.intValue { templateProtectionClass = protClass }
-        if let uid = (template["UserID"] as? NSNumber)?.intValue { templateUserID = uid }
-        if let gid = (template["GroupID"] as? NSNumber)?.intValue { templateGroupID = gid }
+        if let uid = FullBackupTemplateID.from(template["UserID"]) { templateUserID = uid }
+        if let gid = FullBackupTemplateID.from(template["GroupID"]) { templateGroupID = gid }
     }
 
     /// True when all four add-file template values are
@@ -437,29 +616,20 @@ enum FullBackupManifestWriter {
     /// "domain-relativePath".
     ///
     /// Template values come from the recorded schema first.
-    /// When the schema record has none, they are derived
-    /// from the FIRST row of this same backup's Manifest.db
-    /// (its decoded `file` blob) and recorded into the
-    /// schema — never guessed. An empty manifest fails
-    /// honestly.
+    /// When the schema record has none, they are derived by
+    /// scanning this same backup's Manifest.db rows
+    /// (resolveTemplateValues) and recorded into the schema
+    /// — never guessed. An empty manifest fails honestly.
+    /// UserID/GroupID are written with their ORIGINAL type
+    /// (string stays string, number stays number).
     static func addFile(backupDir: URL, domain: String, relativePath: String, data: Data) -> Result<String, FullBackupManifestError> {
         guard backupDir.lastPathComponent.hasSuffix("-edited") else {
             return .failure(FullBackupManifestError(message: "Refusing to add a file to a pristine backup — files are added only to the edited duplicate."))
         }
-        var schema = FullBackupManifestSchema.current
-        if !schema.hasTemplateValues {
-            guard let derived = deriveTemplateValues(backupDir: backupDir) else {
-                return .failure(FullBackupManifestError(message: "This backup's Manifest.db has no readable rows to derive the new file's template values (Mode, ProtectionClass, UserID, GroupID) from — nothing was added."))
-            }
-            schema.recordTemplateValues(from: derived)
-            schema.save()
-            print("[FullBackup] add-file template values derived from the first row of this backup's Manifest.db")
-        }
-        guard let mode = schema.templateMode,
-              let protClass = schema.templateProtectionClass,
-              let uid = schema.templateUserID,
-              let gid = schema.templateGroupID else {
-            return .failure(FullBackupManifestError(message: "No template values (Mode, ProtectionClass, UserID, GroupID) could be found or derived for the new file — nothing was added."))
+        let template: FullBackupTemplate
+        switch resolveTemplateValues(backupDir: backupDir) {
+        case .success(let resolved): template = resolved
+        case .failure(let error): return .failure(error)
         }
         let fileID = FullBackupHash.fileID(domain: domain, relativePath: relativePath)
         let blobURL = backupDir.appendingPathComponent(fileID)
@@ -499,15 +669,15 @@ enum FullBackupManifestWriter {
         let now = Date()
         let record: [String: Any] = [
             "Birth": now,
-            "GroupID": NSNumber(value: gid),
+            "GroupID": template.groupID.plistValue,
             "InodeNumber": NSNumber(value: maxInode + 1),
             "LastModified": now,
             "LastStatusChange": now,
-            "Mode": NSNumber(value: mode),
-            "ProtectionClass": NSNumber(value: protClass),
+            "Mode": NSNumber(value: template.mode),
+            "ProtectionClass": NSNumber(value: template.protectionClass),
             "RelativePath": relativePath,
             "Size": NSNumber(value: data.count),
-            "UserID": NSNumber(value: uid),
+            "UserID": template.userID.plistValue,
         ]
         guard let archive = archiveMBFile(record) else {
             return .failure(FullBackupManifestError(message: "The new file's manifest record could not be built — nothing was added."))
@@ -555,28 +725,20 @@ enum FullBackupManifestWriter {
     /// flags=1 row would tell the device this is a file.
     ///
     /// Template values come from the recorded schema first.
-    /// When the schema record has none, they are derived
-    /// from the FIRST row of this same backup's Manifest.db
-    /// (its decoded `file` blob) and recorded into the
-    /// schema — never guessed. An empty manifest fails
-    /// honestly.
+    /// When the schema record has none, they are derived by
+    /// scanning this same backup's Manifest.db rows
+    /// (resolveTemplateValues) and recorded into the schema
+    /// — never guessed. An empty manifest fails honestly.
+    /// UserID/GroupID are written with their ORIGINAL type
+    /// (string stays string, number stays number).
     static func addFolder(backupDir: URL, domain: String, relativePath: String) -> Result<String, FullBackupManifestError> {
         guard backupDir.lastPathComponent.hasSuffix("-edited") else {
             return .failure(FullBackupManifestError(message: "Refusing to add a folder to a pristine backup — folders are added only to the edited duplicate."))
         }
-        var schema = FullBackupManifestSchema.current
-        if !schema.hasTemplateValues {
-            guard let derived = deriveTemplateValues(backupDir: backupDir) else {
-                return .failure(FullBackupManifestError(message: "This backup's Manifest.db has no readable rows to derive the new folder's template values (Mode, ProtectionClass, UserID, GroupID) from — nothing was added."))
-            }
-            schema.recordTemplateValues(from: derived)
-            schema.save()
-            print("[FullBackup] add-folder template values derived from the first row of this backup's Manifest.db")
-        }
-        guard let protClass = schema.templateProtectionClass,
-              let uid = schema.templateUserID,
-              let gid = schema.templateGroupID else {
-            return .failure(FullBackupManifestError(message: "No template values (ProtectionClass, UserID, GroupID) could be found or derived for the new folder — nothing was added."))
+        let template: FullBackupTemplate
+        switch resolveTemplateValues(backupDir: backupDir) {
+        case .success(let resolved): template = resolved
+        case .failure(let error): return .failure(error)
         }
         let fileID = FullBackupHash.fileID(domain: domain, relativePath: relativePath)
         let mbdxURL = backupDir.appendingPathComponent("Manifest.mbdx")
@@ -627,15 +789,15 @@ enum FullBackupManifestWriter {
         let now = Date()
         let record: [String: Any] = [
             "Birth": now,
-            "GroupID": NSNumber(value: gid),
+            "GroupID": template.groupID.plistValue,
             "InodeNumber": NSNumber(value: maxInode + 1),
             "LastModified": now,
             "LastStatusChange": now,
             "Mode": NSNumber(value: 0o40755),
-            "ProtectionClass": NSNumber(value: protClass),
+            "ProtectionClass": NSNumber(value: template.protectionClass),
             "RelativePath": relativePath,
             "Size": NSNumber(value: 0),
-            "UserID": NSNumber(value: uid),
+            "UserID": template.userID.plistValue,
         ]
         guard let archive = archiveMBFile(record) else {
             return .failure(FullBackupManifestError(message: "The new folder's manifest record could not be built — nothing was added."))
@@ -664,38 +826,106 @@ enum FullBackupManifestWriter {
         return .success("Created \(domain)/\(relativePath) in the edited backup.")
     }
 
-    /// Derive add-file template values from the FIRST row
-    /// of this backup's Manifest.db: decode its `file` blob
-    /// and read Mode, ProtectionClass, UserID, GroupID.
-    /// Returns nil when the manifest is empty, the row
-    /// cannot be read or decoded, or any value is missing.
-    /// The returned dict is in the same shape
-    /// recordTemplateValues expects.
+    /// Shared template resolution for addFile/addFolder:
+    /// the recorded schema's values when complete, else
+    /// derived by scanning this backup's Manifest.db rows
+    /// (deriveTemplateValues) and recorded into the schema.
+    /// Never guesses. On failure the error names the step
+    /// that actually failed.
+    static func resolveTemplateValues(backupDir: URL) -> Result<FullBackupTemplate, FullBackupManifestError> {
+        var schema = FullBackupManifestSchema.current
+        if schema.hasTemplateValues,
+           let mode = schema.templateMode,
+           let protClass = schema.templateProtectionClass,
+           let uid = schema.templateUserID,
+           let gid = schema.templateGroupID {
+            return .success(FullBackupTemplate(mode: mode, protectionClass: protClass, userID: uid, groupID: gid))
+        }
+        switch deriveTemplateValues(backupDir: backupDir) {
+        case .success(let template):
+            schema.templateMode = template.mode
+            schema.templateProtectionClass = template.protectionClass
+            schema.templateUserID = template.userID
+            schema.templateGroupID = template.groupID
+            schema.save()
+            return .success(template)
+        case .failure(let error):
+            return .failure(error)
+        }
+    }
+
+    /// Derive add-file template values by scanning this
+    /// backup's Manifest.db rows in listFiles order until
+    /// one yields all four values (Mode, ProtectionClass,
+    /// UserID, GroupID). At most `maxRows` rows are tried;
+    /// rows whose blob is missing or cannot be decoded are
+    /// skipped and counted, not fatal. A file row
+    /// (flags 1) is preferred — a directory row is only a
+    /// fallback — so a new FILE never inherits a directory
+    /// Mode (0o40755) from the first row. Returns a
+    /// specific failure naming the step that failed:
+    /// empty manifest, no row decoded, or rows decoded but
+    /// without usable (numeric Mode/ProtectionClass,
+    /// number-or-string UserID/GroupID) values.
     ///
-    /// Query-free: the first row comes from the direct
-    /// reader (same (domain, relativePath) order as the old
-    /// ORDER BY ... LIMIT 1) and its blob from the direct
-    /// targeted lookup — the old SELECT is deleted.
-    static func deriveTemplateValues(backupDir: URL) -> [String: Any]? {
-        guard let first = try? FullBackupManifestReader.listFiles(backupDir: backupDir).first,
-              let blob = FullBackupManifestReader.fileBlob(backupDir: backupDir, fileID: first.fileID),
-              let decoded = FullBackupManifestReader.decodeFileBlob(blob),
-              decoded["Mode"] != nil,
-              decoded["ProtectionClass"] != nil,
-              decoded["UserID"] != nil,
-              decoded["GroupID"] != nil else { return nil }
-        return decoded
+    /// Query-free: rows come from the direct reader (same
+    /// (domain, relativePath) order as the old ORDER BY
+    /// ... LIMIT 1) and each blob from the direct targeted
+    /// lookup — the old SELECT is deleted.
+    static func deriveTemplateValues(backupDir: URL, maxRows: Int = 50) -> Result<FullBackupTemplate, FullBackupManifestError> {
+        let entries: [FullBackupFileEntry]
+        do {
+            entries = try FullBackupManifestReader.listFiles(backupDir: backupDir)
+        } catch let error as FullBackupManifestError {
+            return .failure(error)
+        } catch {
+            return .failure(FullBackupManifestError(message: "Manifest.db could not be listed, so the new file's template values (Mode, ProtectionClass, UserID, GroupID) could not be derived — nothing was added."))
+        }
+        guard !entries.isEmpty else {
+            return .failure(FullBackupManifestError(message: "No readable rows — the manifest is empty, so there is nothing to derive the new file's template values (Mode, ProtectionClass, UserID, GroupID) from. Nothing was added."))
+        }
+        let candidates = Array(entries.prefix(maxRows))
+        var tried = 0
+        var decodedCount = 0
+        var fallback: FullBackupTemplate? = nil
+        for entry in candidates {
+            tried += 1
+            guard let blob = FullBackupManifestReader.fileBlob(backupDir: backupDir, fileID: entry.fileID),
+                  let decoded = FullBackupManifestReader.decodeFileBlob(blob) else { continue }
+            decodedCount += 1
+            guard let mode = (decoded["Mode"] as? NSNumber)?.intValue,
+                  let protClass = (decoded["ProtectionClass"] as? NSNumber)?.intValue,
+                  let uid = FullBackupTemplateID.from(decoded["UserID"]),
+                  let gid = FullBackupTemplateID.from(decoded["GroupID"]) else { continue }
+            let template = FullBackupTemplate(mode: mode, protectionClass: protClass, userID: uid, groupID: gid)
+            if entry.flags == 1 {
+                print("[FullBackup] template values derived from \(entry.domain)/\(entry.relativePath) (row \(tried) of \(entries.count))")
+                return .success(template)
+            }
+            if fallback == nil { fallback = template }
+        }
+        if let fallback {
+            print("[FullBackup] template values derived from a directory row — no file row yielded values in the first \(tried) rows")
+            return .success(fallback)
+        }
+        if decodedCount == 0 {
+            return .failure(FullBackupManifestError(message: "Could not decode any of the first \(tried) rows of this backup's Manifest.db — none decoded as MBFile records, so the new file's template values (Mode, ProtectionClass, UserID, GroupID) could not be derived. Nothing was added."))
+        }
+        return .failure(FullBackupManifestError(message: "The first \(tried) rows of this backup's Manifest.db do not carry usable template values — UserID/GroupID are not numbers or strings in this backup, or Mode/ProtectionClass are missing. Nothing was added."))
     }
 
     // MARK: - MBFile (re-)encoding
 
     /// Re-encode an MBFile `file` blob with ONLY its Size
-    /// changed. The blob is an NSKeyedArchiver archive of
-    /// the private MBFile class, so it is unarchived with
-    /// MBFile mapped onto NSDictionary and re-archived with
-    /// the NSDictionary class name set back to MBFile.
-    /// Every other key (Mode, ProtectionClass, timestamps,
-    /// IDs) passes through untouched.
+    /// changed. The blob is decoded by decodeFileBlob (direct
+    /// bplist parse — the old NSDictionary mapping could not
+    /// read device-written blobs at all) and re-archived with
+    /// the NSDictionary class name set back to MBFile, so the
+    /// re-encoded blob is in the NS.keys/NS.objects form
+    /// decodeFileBlob also reads. Every other key (Mode,
+    /// ProtectionClass, timestamps, IDs) passes through
+    /// untouched — including a string GroupID/UserID, which
+    /// stays a string.
     static func reencodeFileBlobWithSize(_ blob: Data, newSize: Int) -> Data? {
         guard let decoded = FullBackupManifestReader.decodeFileBlob(blob) else { return nil }
         var record = decoded
