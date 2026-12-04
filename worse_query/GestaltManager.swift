@@ -962,6 +962,8 @@ final class GestaltManager: ObservableObject {
     @Published var deviceName: String = ""
     @Published var enableCustomRegion: Bool = false
     @Published var customRegionSuffix: String = ""
+    @Published var enableCustomModel: Bool = false
+    @Published var customModelNumber: String = ""
     @Published var productType: String = ""
 
     @Published var snapshots: [BackupSnapshot] = []
@@ -1124,6 +1126,8 @@ final class GestaltManager: ObservableObject {
                 let newDeviceName = artwork["ArtworkDeviceProductDescription"] as? String ?? ogDeviceName
                 let ogRegionSuffix = ogExtra["zHeENZu+wbg7PUprwNwBWg"] as? String ?? ""
                 let newRegionSuffix = extra["zHeENZu+wbg7PUprwNwBWg"] as? String ?? ogRegionSuffix
+                let ogModelNumber = ogExtra["97JDvERpVwO+GHtthIh7hA"] as? String ?? ""
+                let newModelNumber = extra["97JDvERpVwO+GHtthIh7hA"] as? String ?? ogModelNumber
                 let newProductType: String
                 if let pt = extra["h9jDsbgj7xIVeIQ8S3/X3Q"] as? String, !pt.isEmpty {
                     newProductType = pt
@@ -1151,6 +1155,8 @@ final class GestaltManager: ObservableObject {
                     self.enableDeviceName = newDeviceName != ogDeviceName
                     self.customRegionSuffix = newRegionSuffix
                     self.enableCustomRegion = !newRegionSuffix.isEmpty && newRegionSuffix != ogRegionSuffix
+                    self.customModelNumber = newModelNumber
+                    self.enableCustomModel = !newModelNumber.isEmpty && newModelNumber != ogModelNumber
                     self.productType = newProductType
                     self.isValid = true
                     self.isEmpty = fileSize == 0
@@ -1196,6 +1202,9 @@ final class GestaltManager: ObservableObject {
         if let region = extra["zHeENZu+wbg7PUprwNwBWg"] as? String {
             customRegionSuffix = region
         }
+        if let model = extra["97JDvERpVwO+GHtthIh7hA"] as? String {
+            customModelNumber = model
+        }
         if let pt = extra["h9jDsbgj7xIVeIQ8S3/X3Q"] as? String, !pt.isEmpty {
             productType = pt
         }
@@ -1211,6 +1220,10 @@ final class GestaltManager: ObservableObject {
     static let regionCodeKey = "h63QSdBCiT/z0WU6rdQv6Q"
     static let regionInfoKey = "zHeENZu+wbg7PUprwNwBWg"
     static let legacyRegionInfoKey = "yK+xavymRGZ3xWc1tb8XDg"
+
+    /// MobileGestalt key for the full model number shown in
+    /// Settings > General > About (e.g. "MPUA3PA/A").
+    static let modelNumberKey = "97JDvERpVwO+GHtthIh7hA"
 
     /// Normalizes a typed region suffix ("PA/A", "pa", "PA") into
     /// the (code, suffix) pair. Every documented suffix ends in
@@ -1374,12 +1387,23 @@ final class GestaltManager: ObservableObject {
                 }
             }
 
+            // Custom Model: the typed model number (e.g. "MPUA3PA/A")
+            // is written as-is to the Model Number key (trimmed only —
+            // no uppercasing or other normalization).
+            if enableCustomModel {
+                let trimmedModel = customModelNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmedModel.isEmpty {
+                    extra[Self.modelNumberKey] = trimmedModel
+                }
+            }
+
             // mond serializes as XML.
             let data = try PropertyListSerialization.data(fromPropertyList: dictNow, format: .xml, options: 0)
             try mgWrite(data)
             reloadFromDisk()
             enableDeviceName = false
             enableCustomRegion = false
+            enableCustomModel = false
 
             // WorkTweaks add-on: automatic backup of the state this
             // Apply just produced — the "After Apply Tweaks" snapshot.

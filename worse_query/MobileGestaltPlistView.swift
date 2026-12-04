@@ -998,6 +998,7 @@ struct SiriGuideCard: View {
                             .foregroundStyle(Color.accentColor)
                     }
                     .buttonStyle(.plain)
+                    .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
                 }
             }
         }
@@ -1076,6 +1077,7 @@ struct SilentIconGuideCard: View {
                             .foregroundStyle(Color.accentColor)
                     }
                     .buttonStyle(.plain)
+                    .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
                 }
             }
         }
@@ -1118,5 +1120,6 @@ struct MobileGestaltPlistMenuRow: View {
             .wtGlassCard(cornerRadius: 14)
         }
         .buttonStyle(.plain)
+        .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
     }
 }

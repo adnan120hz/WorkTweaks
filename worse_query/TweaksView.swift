@@ -197,6 +197,7 @@ struct TweaksView: View {
                 if tweaksEnabled && !useOldUI {
                     ToolbarItem(placement: .navigationBarTrailing) {
                         Button {
+                            SoundEffects.playTap()
                             searchActive = true
                         } label: {
                             Label(wtLang.tr("Search"), systemImage: "magnifyingglass")
@@ -205,7 +206,7 @@ struct TweaksView: View {
                     }
                 }
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
-                    Button { manager.load() } label: { Image(systemName: "arrow.clockwise") }
+                    Button { SoundEffects.playTap(); manager.load() } label: { Image(systemName: "arrow.clockwise") }
                         .disabled(manager.isLoading)
                     NavigationLink {
                         TutorialsView()
@@ -213,12 +214,14 @@ struct TweaksView: View {
                         Image(systemName: "book")
                     }
                     .accessibilityLabel(wtLang.tr("Tutorials"))
+                    .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
                     NavigationLink {
                         LicenseView()
                     } label: {
                         Image(systemName: "doc.text")
                     }
                     .accessibilityLabel(wtLang.tr("License & Credits"))
+                    .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
                 }
             }
             .fullScreenCover(isPresented: $searchActive) {
@@ -297,6 +300,7 @@ struct TweaksView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Button {
+                SoundEffects.playTap()
                 onOpenSandbox()
             } label: {
                 Label(wtLang.tr("Go to Sandbox Tab"), systemImage: "shippingbox")
@@ -495,6 +499,7 @@ struct TweaksView: View {
                     categoryRow(section: section)
                 }
                 .buttonStyle(.plain)
+                .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
             }
         }
     }
@@ -604,6 +609,7 @@ struct TweaksView: View {
                         .focused($searchFocused)
                     if !searchText.isEmpty {
                         Button {
+                            SoundEffects.playTap()
                             searchText = ""
                         } label: {
                             Image(systemName: "xmark.circle.fill")
@@ -618,6 +624,7 @@ struct TweaksView: View {
                 .wtGlassCard(cornerRadius: 999)
 
                 Button(wtLang.tr("Cancel")) {
+                    SoundEffects.playTap()
                     closeSearch()
                 }
             }
@@ -810,6 +817,7 @@ struct TweaksView: View {
 
         if section == .tweaks || section == .all {
             deviceNameCard
+            customModelCard
             regionModelCard
             persistCard
         }
@@ -848,6 +856,7 @@ struct TweaksView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
     }
 
     /// Enable iPadOS Mode stays locked unless the device class in
@@ -897,6 +906,7 @@ struct TweaksView: View {
             }
             .labelsHidden()
             .pickerStyle(.menu)
+            .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -959,6 +969,36 @@ struct TweaksView: View {
         .wtGlassCard(cornerRadius: 14)
     }
 
+    /// Device Artwork: Custom Model toggle + field.
+    /// The typed model number (e.g. MPUA3PA/A) is the full
+    /// Model Number shown in Settings > General > About;
+    /// it is written on Apply, like Custom Device Name.
+    private var customModelCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle(isOn: $manager.enableCustomModel) {
+                HStack(spacing: 8) {
+                    RowIcon(systemImage: "iphone")
+                    Text(wtLang.tr("Custom Model"))
+                        .font(.subheadline.weight(.semibold))
+                }
+            }
+            .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+            if manager.enableCustomModel {
+                TextField(wtLang.tr("Model number (e.g. MPUA3PA/A)"), text: $manager.customModelNumber)
+                    .autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder)
+                Text(wtLang.tr("Type the model number as shown in Settings > General > About, e.g. MPUA3PA/A. It changes the Model Number after Apply."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        // The model field slides in/out with the toggle
+        // instead of snapping (v8.0 menu motion).
+        .animation(.wtMenu, value: manager.enableCustomModel)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .wtGlassCard(cornerRadius: 14)
+    }
+
     /// Eligibility: the device-model spoofing picker.
     private var spoofingCard: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -968,6 +1008,7 @@ struct TweaksView: View {
                     .font(.subheadline.weight(.semibold))
                 Spacer(minLength: 0)
                 Button {
+                    SoundEffects.playTap()
                     infoTitle = wtLang.tr("Device Spoofing Info")
                     infoMessage = wtLang.tr("Only spoof your device model if you want to download Apple Intelligence. This may break Face ID. If you decide to unspoof and want to keep Apple Intelligence, do NOT re-enter the Apple Intelligence & Siri menu in Settings.")
                 } label: {
@@ -1004,6 +1045,7 @@ struct TweaksView: View {
             }
             .labelsHidden()
             .pickerStyle(.menu)
+            .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1082,6 +1124,7 @@ struct TweaksView: View {
                 footerLinkLabel(title: wtLang.tr("Tutorials"), systemImage: "book")
             }
             .buttonStyle(.plain)
+            .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
 
             NavigationLink {
                 LicenseView()
@@ -1089,6 +1132,7 @@ struct TweaksView: View {
                 footerLinkLabel(title: wtLang.tr("License & Credits"), systemImage: "doc.text")
             }
             .buttonStyle(.plain)
+            .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
 
             // English only, like the terms themselves: the
             // standalone TermsView (same content as onboarding
@@ -1099,6 +1143,7 @@ struct TweaksView: View {
                 footerLinkLabel(title: "Terms & Conditions", systemImage: "doc.plaintext")
             }
             .buttonStyle(.plain)
+            .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
 
             Text(wtLang.tr("Built on the worse_query core system by ForceQuit OS, with CacheExtra key knowledge from mond by rooootdev (AGPL-3.0)."))
                 .font(.caption).foregroundStyle(.secondary)
@@ -1153,7 +1198,7 @@ struct TweakCard: View {
                 RowIcon(systemImage: tweak.icon)
                 Spacer(minLength: 0)
                 if tweak.infoMessage != nil {
-                    Button { onInfo(tweak) } label: {
+                    Button { SoundEffects.playTap(); onInfo(tweak) } label: {
                         Image(systemName: tweak.infoType == .warning || tweak.infoType == .error
                               ? "exclamationmark.triangle"
                               : "info.circle")

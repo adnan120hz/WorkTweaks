@@ -217,6 +217,15 @@ struct OldTweaksView: View {
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.characters)
             }
+
+            Toggle(wtLang.tr("Custom Model"), isOn: $manager.enableCustomModel)
+                .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+
+            if manager.enableCustomModel {
+                TextField(wtLang.tr("Model number (e.g. MPUA3PA/A)"), text: $manager.customModelNumber)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.characters)
+            }
         } header: {
             Label(wtLang.tr("Device Artwork"), systemImage: "paintbrush.pointed")
         }
