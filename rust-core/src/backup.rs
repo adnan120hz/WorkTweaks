@@ -366,6 +366,14 @@ pub fn list_local_backups(backup_root: &str) -> Result<String, String> {
             continue;
         }
         let udid = entry.file_name().to_string_lossy().into_owned();
+        // Edited duplicates (<UDID>-edited) are NOT backups
+        // (2026-12-04 audit): listing them produced a bogus second
+        // row in the Backups list (same name/date/size), and deleting
+        // that row deleted the real edited copy. Same filter as the
+        // Swift local-scan fallback.
+        if udid.ends_with("-edited") {
+            continue;
+        }
         let info = read_info(&dir);
         let status = read_status(&dir);
         let (_files, bytes) = dir_stats(&dir);
@@ -731,11 +739,35 @@ fn parse_restore_options(json: &str) -> Result<RestoreOptions, String> {
         default
     };
     let mut o = RestoreOptions::new();
-    o.reboot = get_bool(&["reboot"], true);
-    o.preserve_settings = get_bool(&["preserve_settings", "preserve-settings"], true);
-    o.system_files = get_bool(&["system_files", "system-files"], false);
+    // Accept BOTH spellings (2026-12-04 audit): the short keys
+    // ("reboot", "dont-copy-backup", ...) the lib.rs docs show, AND
+    // the Restore* keys Swift actually sends ("RestoreShouldReboot",
+    // "RestoreDontCopyBackup", ...). The old code only looked for the
+    // short keys, so Swift's RestoreDontCopyBackup=true was silently
+    // dropped and the device copied the backup aside first (copy=true)
+    // on every restore. RemoveItemsNotRestored was not read at all.
+    o.reboot = get_bool(&["reboot", "RestoreShouldReboot"], true);
+    o.preserve_settings = get_bool(
+        &["preserve_settings", "preserve-settings", "RestorePreserveSettings"],
+        true,
+    );
+    o.system_files = get_bool(
+        &["system_files", "system-files", "RestoreSystemFiles"],
+        false,
+    );
     // options_json "dont-copy-backup" maps to RestoreOptions.copy = false.
-    o.copy = !get_bool(&["dont_copy_backup", "dont-copy-backup"], false);
+    o.copy = !get_bool(
+        &["dont_copy_backup", "dont-copy-backup", "RestoreDontCopyBackup"],
+        false,
+    );
+    o.remove_items_not_restored = get_bool(
+        &[
+            "remove_items_not_restored",
+            "remove-items-not-restored",
+            "RemoveItemsNotRestored",
+        ],
+        false,
+    );
     Ok(o)
 }
 
@@ -755,12 +787,26 @@ async fn restore_run(
     let mut tunnel = connect_tunnel(&pairing_bytes, logger).await?;
 
     // UDID comes from the connected device (the FFI contract has no udid
-    // parameter); the backup dir is <backup_root>/<UDID>/.
+    // parameter). The restore reads the EDITED duplicate
+    // (<backup_root>/<UDID>-edited/), NOT the pristine backup
+    // (2026-12-04 audit): the old code passed the plain UDID as the
+    // source identifier, so restore_from_path served every file from
+    // <backup_root>/<UDID>/ and the user's saved edits never reached
+    // the phone — the whole modified-only gate was bypassed in effect.
+    // The "<UDID>-edited" source is the directory name the DL loop
+    // resolves file requests under, so the device asks for
+    // "<UDID>-edited/Manifest.db" and "<UDID>-edited/<fileID>" and
+    // reads the edited manifest + blobs. DEVICE-UNPROVEN: the device
+    // may validate the SourceIdentifier against the backup's
+    // Info.plist (which carries the real UDID); if it refuses, the
+    // restore fails honestly at the start with the device's error,
+    // and the first restore test on the test phone decides.
     let (info, _will_encrypt) = gather_device_info(&mut tunnel, logger).await?;
-    let backup_dir = Path::new(&backup_root).join(&info.udid);
+    let edited_source = format!("{}-edited", info.udid);
+    let backup_dir = Path::new(&backup_root).join(&edited_source);
     if read_info(&backup_dir).is_none() {
         return Err(format!(
-            "no Info.plist in backup {} — the device refuses a restore without it",
+            "no Info.plist in edited backup {} — restore runs only on the modified backup, never on a raw backup",
             backup_dir.display()
         ));
     }
@@ -768,7 +814,7 @@ async fn restore_run(
     let mut client = connect_mobilebackup2(&mut tunnel, &info.udid, logger).await?;
     let delegate = WtBackupDelegate::new(progress_cb, progress_ctx, "restore");
     let res = client
-        .restore_from_path(Path::new(&backup_root), Some(&info.udid), Some(opts), &delegate)
+        .restore_from_path(Path::new(&backup_root), Some(&edited_source), Some(opts), &delegate)
         .await;
     match res {
         Ok(final_dict) => {
@@ -1203,6 +1249,35 @@ mod tests {
         .unwrap();
         assert!(!o.reboot && !o.copy && !o.preserve_settings && o.system_files);
         assert!(parse_restore_options("{not json").is_err());
+        // Swift's Restore* keys (FullBackupRestore.restoreOptionsJSON):
+        // the old parser dropped them all, so RestoreDontCopyBackup=true
+        // silently left copy=true (device copies the backup aside first).
+        let swift = parse_restore_options(
+            r#"{"RestoreSystemFiles":false,"RestoreShouldReboot":true,"RestoreDontCopyBackup":true,"RestorePreserveSettings":true,"RemoveItemsNotRestored":false}"#,
+        )
+        .unwrap();
+        assert!(swift.reboot && !swift.copy && swift.preserve_settings);
+        assert!(!swift.system_files && !swift.remove_items_not_restored);
+        let swift_remove = parse_restore_options(
+            r#"{"RemoveItemsNotRestored":true}"#,
+        )
+        .unwrap();
+        assert!(swift_remove.remove_items_not_restored);
+    }
+
+    #[test]
+    fn list_skips_edited_copies() {
+        // An <UDID>-edited duplicate must not appear as a second backup.
+        let root = tmp_backup_root("list-edited");
+        let udid = "00008110-001A2B3C4D5E6F70";
+        sample_backup(&root, udid);
+        sample_backup(&root, &format!("{udid}-edited"));
+        let list_json = list_local_backups(root.to_str().unwrap()).unwrap();
+        let list: serde_json::Value = serde_json::from_str(&list_json).unwrap();
+        let arr = list.as_array().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["udid"], udid);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

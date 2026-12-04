@@ -10,16 +10,21 @@ import CryptoKit
 // content-hash field). Edits commit for real into the
 // EDITED duplicate; the pristine backup is never written.
 //
-// READ PATH IS QUERY-FREE (2026-12-03): listFiles,
-// fileBlob and deriveTemplateValues parse the SQLite file
-// format directly (FullBackupManifestDirectReader) — no
-// SQL text, no sqlite3_prepare. The only SQL left in this
-// file is the WRITE path (commitEditedBlob / addFile /
-// addFolder) and
-// rawFileBlobs (modified-detection for the Restore menu),
-// which stay on SQLite deliberately: the writer needs
-// transactions, and hand-editing B-tree pages is out of
-// scope.
+// READ PATH IS QUERY-FREE (2026-12-03, completed
+// 2026-12-04): listFiles, fileBlob, deriveTemplateValues
+// AND rawFileBlobs parse the SQLite file format directly
+// (FullBackupManifestDirectReader) — no SQL text, no
+// sqlite3_prepare anywhere on a read path. The only SQL
+// left in this file is the WRITE path (commitEditedBlob /
+// addFile / addFolder), which needs transactions. The last
+// read-path SQL was rawFileBlobs (modified detection): its
+// `SELECT fileID, file FROM Files` is the same prepare
+// class that failed on a real finished backup while the
+// open succeeded, and a prepare failure there returned nil
+// — so modifiedFiles silently returned [] and the Restore
+// menu showed nothing after a successful Save. The
+// query-free replacement throws the specific manifest
+// error instead of returning nil.
 //
 // Schema, verified 2026-12-02 against a synthesised fixture
 // backup (~/workspace/fullbackup-fixture/<UDID>/, 5 rows) and
@@ -123,31 +128,24 @@ enum FullBackupManifestReader {
     }
 
     /// All raw `file` blobs in the manifest, keyed by
-    /// fileID, read in ONE connection. Used by the
+    /// fileID, read in ONE direct-reader walk. Used by the
     /// modified-backup comparison so a 100k-file backup is
-    /// not re-opened per row. Nil when Manifest.db is
-    /// missing or cannot be read.
-    static func rawFileBlobs(backupDir: URL) -> [String: Data]? {
-        let dbPath = backupDir.appendingPathComponent("Manifest.db").path
-        guard FileManager.default.fileExists(atPath: dbPath) else { return nil }
-        var handle: OpaquePointer?
-        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
-        guard dbPath.withCString({ sqlite3_open_v2($0, &handle, flags, nil) }) == SQLITE_OK,
-              let handle else {
-            if let handle { sqlite3_close(handle) }
-            return nil
-        }
-        defer { sqlite3_close(handle) }
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(handle, "SELECT fileID, file FROM Files", -1, &stmt, nil) == SQLITE_OK,
-              let stmt else { return nil }
-        defer { sqlite3_finalize(stmt) }
+    /// not re-opened per row.
+    ///
+    /// Query-free: the blobs come from
+    /// FullBackupManifestDirectReader.enumerateFileBlobs —
+    /// no SQL text, no sqlite3_prepare. The old SQL
+    /// `SELECT fileID, file FROM Files` is deleted, not
+    /// patched: on a real finished backup that prepare
+    /// failed while the open succeeded, and the nil it
+    /// returned made modifiedFiles silently report [] —
+    /// the Restore menu showed nothing after a successful
+    /// Save. This version throws the specific manifest
+    /// error instead, so the caller can report it.
+    static func rawFileBlobs(backupDir: URL) throws -> [String: Data] {
         var out: [String: Data] = [:]
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            guard let fileID = columnText(stmt, 0),
-                  sqlite3_column_type(stmt, 1) == SQLITE_BLOB,
-                  let bytes = sqlite3_column_blob(stmt, 1) else { continue }
-            out[fileID] = Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 1)))
+        try FullBackupManifestDirectReader.enumerateFileBlobs(backupDir: backupDir) { fileID, blob in
+            out[fileID] = blob
         }
         return out
     }
@@ -317,12 +315,6 @@ enum FullBackupManifestReader {
         let url = backupDir.appendingPathComponent("Manifest.mbdx")
         guard let data = try? Data(contentsOf: url) else { return nil }
         return data.prefix(16).map { String(format: "%02x", $0) }.joined()
-    }
-
-    private static func columnText(_ stmt: OpaquePointer, _ index: Int32) -> String? {
-        guard sqlite3_column_type(stmt, index) != SQLITE_NULL,
-              let raw = sqlite3_column_text(stmt, index) else { return nil }
-        return String(cString: UnsafeRawPointer(raw).assumingMemoryBound(to: CChar.self))
     }
 }
 
@@ -533,6 +525,10 @@ enum FullBackupManifestWriter {
 
     /// Sync Manifest.db's Size for `fileID` to the blob
     /// file's current byte count, in the EDITED duplicate.
+    /// The commit also stamps LastModified/LastStatusChange
+    /// to the commit time (see reencodeFileBlobWithSize):
+    /// a same-size edit changes no other manifest byte, so
+    /// without the stamp modified detection would miss it.
     static func commitEditedBlob(backupDir: URL, fileID: String) -> Result<String, FullBackupManifestError> {
         guard backupDir.lastPathComponent.hasSuffix("-edited") else {
             return .failure(FullBackupManifestError(message: "Refusing to write the manifest of a pristine backup — edits commit only into the edited duplicate."))
@@ -565,6 +561,7 @@ enum FullBackupManifestWriter {
         // Read the current file blob, re-encode it as an
         // MBFile archive with ONLY Size changed.
         var newBlob: Data?
+        var selectError: String? = nil
         var stmt: OpaquePointer?
         if sqlite3_prepare_v2(handle, "SELECT file FROM Files WHERE fileID = ?", -1, &stmt, nil) == SQLITE_OK, let stmt {
             defer { sqlite3_finalize(stmt) }
@@ -575,16 +572,24 @@ enum FullBackupManifestWriter {
                 let old = Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0)))
                 newBlob = reencodeFileBlobWithSize(old, newSize: newSize)
             }
+        } else {
+            // The prepare itself failed: name the SQLite error
+            // instead of a generic message (the old "Files query
+            // failed" hid which failure it was).
+            selectError = sqliteMessage(handle)
         }
         guard let newBlob else {
             _ = exec("ROLLBACK")
+            if let selectError {
+                return .failure(FullBackupManifestError(message: "The Manifest.db row for this file could not be read (\(selectError)) — nothing was committed."))
+            }
             return .failure(FullBackupManifestError(message: "The Manifest.db row for this file could not be re-encoded with the new Size — nothing was committed."))
         }
         var update: OpaquePointer?
         guard sqlite3_prepare_v2(handle, "UPDATE Files SET file = ? WHERE fileID = ?", -1, &update, nil) == SQLITE_OK,
               let update else {
             _ = exec("ROLLBACK")
-            return .failure(FullBackupManifestError(message: "The Manifest.db update could not be prepared — nothing was committed."))
+            return .failure(FullBackupManifestError(message: "The Manifest.db update could not be prepared (\(sqliteMessage(handle))) — nothing was committed."))
         }
         defer { sqlite3_finalize(update) }
         newBlob.withUnsafeBytes { ptr in
@@ -636,6 +641,13 @@ enum FullBackupManifestWriter {
         guard !FileManager.default.fileExists(atPath: blobURL.path) else {
             return .failure(FullBackupManifestError(message: "A file already exists at \(domain)/\(relativePath) in this backup."))
         }
+        // A row may already exist without a blob file on disk
+        // (e.g. a directory row at this path): the blob-exists
+        // check above would miss it and the INSERT would fail
+        // on the primary key. Check the row, not just the file.
+        if FullBackupManifestReader.fileBlob(backupDir: backupDir, fileID: fileID) != nil {
+            return .failure(FullBackupManifestError(message: "A file or folder already exists at \(domain)/\(relativePath) in this backup."))
+        }
         let mbdxURL = backupDir.appendingPathComponent("Manifest.mbdx")
 
         let dbPath = backupDir.appendingPathComponent("Manifest.db").path
@@ -650,20 +662,12 @@ enum FullBackupManifestWriter {
         sqlite3_busy_timeout(handle, 5000)
 
         // Next inode: one past the highest InodeNumber in
-        // the manifest (read from the decoded blobs).
-        var maxInode: Int64 = 0
-        var scan: OpaquePointer?
-        if sqlite3_prepare_v2(handle, "SELECT file FROM Files", -1, &scan, nil) == SQLITE_OK, let scan {
-            defer { sqlite3_finalize(scan) }
-            while sqlite3_step(scan) == SQLITE_ROW,
-                  sqlite3_column_type(scan, 0) == SQLITE_BLOB,
-                  let bytes = sqlite3_column_blob(scan, 0) {
-                let blob = Data(bytes: bytes, count: Int(sqlite3_column_bytes(scan, 0)))
-                if let decoded = FullBackupManifestReader.decodeFileBlob(blob),
-                   let inode = (decoded["InodeNumber"] as? NSNumber)?.int64Value {
-                    maxInode = max(maxInode, inode)
-                }
-            }
+        // the manifest (maxInodeNumber — one query-free walk;
+        // it fails honestly when no row yields an inode).
+        let maxInode: Int64
+        switch maxInodeNumber(backupDir: backupDir) {
+        case .success(let value): maxInode = value
+        case .failure(let error): return .failure(error)
         }
 
         let now = Date()
@@ -691,7 +695,7 @@ enum FullBackupManifestWriter {
         guard sqlite3_prepare_v2(handle, "INSERT INTO Files (fileID, domain, relativePath, flags, file) VALUES (?, ?, ?, 1, ?)", -1, &insert, nil) == SQLITE_OK,
               let insert else {
             try? FileManager.default.removeItem(at: blobURL)
-            return .failure(FullBackupManifestError(message: "The Manifest.db insert could not be prepared — nothing was added."))
+            return .failure(FullBackupManifestError(message: "The Manifest.db insert could not be prepared (\(sqliteMessage(handle))) — nothing was added."))
         }
         defer { sqlite3_finalize(insert) }
         sqlite3_bind_text(insert, 1, fileID, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
@@ -702,7 +706,7 @@ enum FullBackupManifestWriter {
         }
         guard sqlite3_step(insert) == SQLITE_DONE else {
             try? FileManager.default.removeItem(at: blobURL)
-            return .failure(FullBackupManifestError(message: "The Manifest.db insert failed — nothing was added."))
+            return .failure(FullBackupManifestError(message: "The Manifest.db insert failed (\(sqliteMessage(handle))) — nothing was added."))
         }
         print("[FullBackup] added \(domain)/\(relativePath) as \(fileID) (\(data.count) bytes)")
         if FileManager.default.fileExists(atPath: mbdxURL.path) {
@@ -757,33 +761,21 @@ enum FullBackupManifestWriter {
         // A directory has no blob file on disk, so the
         // duplicate check is a row lookup instead of the
         // blob-exists check addFile uses: fail when a row
-        // with this fileID already exists.
-        var existing: OpaquePointer?
-        guard sqlite3_prepare_v2(handle, "SELECT 1 FROM Files WHERE fileID = ?", -1, &existing, nil) == SQLITE_OK,
-              let existing else {
-            return .failure(FullBackupManifestError(message: "The Manifest.db duplicate check could not be prepared — nothing was added."))
-        }
-        defer { sqlite3_finalize(existing) }
-        sqlite3_bind_text(existing, 1, fileID, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
-        if sqlite3_step(existing) == SQLITE_ROW {
+        // with this fileID already exists. Query-free
+        // (2026-12-04 audit): the old SELECT 1 ... WHERE
+        // fileID = ? prepare could fail the same way the
+        // read-path SELECT did.
+        if FullBackupManifestReader.fileBlob(backupDir: backupDir, fileID: fileID) != nil {
             return .failure(FullBackupManifestError(message: "A file or folder already exists at \(domain)/\(relativePath) in this backup."))
         }
 
         // Next inode: one past the highest InodeNumber in
-        // the manifest (read from the decoded blobs).
-        var maxInode: Int64 = 0
-        var scan: OpaquePointer?
-        if sqlite3_prepare_v2(handle, "SELECT file FROM Files", -1, &scan, nil) == SQLITE_OK, let scan {
-            defer { sqlite3_finalize(scan) }
-            while sqlite3_step(scan) == SQLITE_ROW,
-                  sqlite3_column_type(scan, 0) == SQLITE_BLOB,
-                  let bytes = sqlite3_column_blob(scan, 0) {
-                let blob = Data(bytes: bytes, count: Int(sqlite3_column_bytes(scan, 0)))
-                if let decoded = FullBackupManifestReader.decodeFileBlob(blob),
-                   let inode = (decoded["InodeNumber"] as? NSNumber)?.int64Value {
-                    maxInode = max(maxInode, inode)
-                }
-            }
+        // the manifest (maxInodeNumber — one query-free walk;
+        // it fails honestly when no row yields an inode).
+        let maxInode: Int64
+        switch maxInodeNumber(backupDir: backupDir) {
+        case .success(let value): maxInode = value
+        case .failure(let error): return .failure(error)
         }
 
         let now = Date()
@@ -805,7 +797,7 @@ enum FullBackupManifestWriter {
         var insert: OpaquePointer?
         guard sqlite3_prepare_v2(handle, "INSERT INTO Files (fileID, domain, relativePath, flags, file) VALUES (?, ?, ?, 2, ?)", -1, &insert, nil) == SQLITE_OK,
               let insert else {
-            return .failure(FullBackupManifestError(message: "The Manifest.db insert could not be prepared — nothing was added."))
+            return .failure(FullBackupManifestError(message: "The Manifest.db insert could not be prepared (\(sqliteMessage(handle))) — nothing was added."))
         }
         defer { sqlite3_finalize(insert) }
         sqlite3_bind_text(insert, 1, fileID, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
@@ -815,7 +807,7 @@ enum FullBackupManifestWriter {
             sqlite3_bind_blob(insert, 4, ptr.baseAddress, Int32(archive.count), unsafeBitCast(-1, to: sqlite3_destructor_type.self))
         }
         guard sqlite3_step(insert) == SQLITE_DONE else {
-            return .failure(FullBackupManifestError(message: "The Manifest.db insert failed — nothing was added."))
+            return .failure(FullBackupManifestError(message: "The Manifest.db insert failed (\(sqliteMessage(handle))) — nothing was added."))
         }
         print("[FullBackup] added folder \(domain)/\(relativePath) as \(fileID)")
         if FileManager.default.fileExists(atPath: mbdxURL.path) {
@@ -914,32 +906,138 @@ enum FullBackupManifestWriter {
         return .failure(FullBackupManifestError(message: "The first \(tried) rows of this backup's Manifest.db do not carry usable template values — UserID/GroupID are not numbers or strings in this backup, or Mode/ProtectionClass are missing. Nothing was added."))
     }
 
+    /// Highest InodeNumber in this backup's manifest, from
+    /// one query-free direct-reader walk. Fails honestly
+    /// when no row yields an inode (unreadable manifest, or
+    /// no row decoding with an InodeNumber) instead of
+    /// defaulting to 0 — a default of 0 would hand the new
+    /// file InodeNumber 1, which is wrong on a real backup.
+    /// Depends on the corrected decodeFileBlob: until it
+    /// lands, real blobs decode to an empty dict and this
+    /// fails honestly instead of writing a colliding inode.
+    static func maxInodeNumber(backupDir: URL) -> Result<Int64, FullBackupManifestError> {
+        var maxInode: Int64? = nil
+        do {
+            try FullBackupManifestDirectReader.enumerateFileBlobs(backupDir: backupDir) { _, blob in
+                guard let decoded = FullBackupManifestReader.decodeFileBlob(blob),
+                      let inode = (decoded["InodeNumber"] as? NSNumber)?.int64Value else { return }
+                maxInode = max(maxInode ?? inode, inode)
+            }
+        } catch let error as FullBackupManifestError {
+            return .failure(error)
+        } catch {
+            return .failure(FullBackupManifestError(message: "Manifest.db could not be read, so the new file's InodeNumber could not be determined — nothing was added."))
+        }
+        guard let maxInode else {
+            return .failure(FullBackupManifestError(message: "No row in this backup's Manifest.db decoded with an InodeNumber — nothing was added."))
+        }
+        return .success(maxInode)
+    }
+
+    /// The SQLite error string for the last failure on
+    /// this handle, so a write-path failure names the real
+    /// cause instead of a generic message (the old "Files
+    /// query failed" hid which failure it was).
+    static func sqliteMessage(_ handle: OpaquePointer?) -> String {
+        guard let handle, let raw = sqlite3_errmsg(handle) else { return "unknown SQLite error" }
+        return String(cString: raw)
+    }
+
     // MARK: - MBFile (re-)encoding
 
-    /// Re-encode an MBFile `file` blob with ONLY its Size
-    /// changed. The blob is decoded by decodeFileBlob (direct
-    /// bplist parse — the old NSDictionary mapping could not
-    /// read device-written blobs at all) and re-archived with
-    /// the NSDictionary class name set back to MBFile, so the
-    /// re-encoded blob is in the NS.keys/NS.objects form
-    /// decodeFileBlob also reads. Every other key (Mode,
-    /// ProtectionClass, timestamps, IDs) passes through
+    /// Re-encode an MBFile `file` blob with its Size changed
+    /// to the new byte count — and its LastModified /
+    /// LastStatusChange stamped to the commit time. The
+    /// stamp is load-bearing, not cosmetic: a same-size edit
+    /// (a boolean flip in a binary plist — the Liquid Glass
+    /// edit) changes no Size and no other manifest byte, so
+    /// modified detection (which compares manifest blobs)
+    /// would miss it and the Restore menu would stay empty.
+    /// Stamping the commit time makes every committed Save
+    /// visible as a manifest difference; it is also
+    /// semantically correct — the file WAS modified now.
+    /// Every other key (Mode, ProtectionClass, IDs,
+    /// RelativePath, InodeNumber, Birth) passes through
     /// untouched — including a string GroupID/UserID, which
     /// stays a string.
     static func reencodeFileBlobWithSize(_ blob: Data, newSize: Int) -> Data? {
         guard let decoded = FullBackupManifestReader.decodeFileBlob(blob) else { return nil }
+        // Guard (2026-12-04 audit): refuse to re-encode a
+        // record that is missing expected MBFile keys. The
+        // old NSDictionary-mapping decode returned an EMPTY
+        // dict for every device-written blob, and re-encoding
+        // that empty dict wrote a 1-key MBFile record —
+        // silently destroying Mode, ProtectionClass,
+        // RelativePath, the IDs and the timestamps while
+        // reporting success. A partial decode must fail
+        // honestly here instead of corrupting the row.
+        let missing = FullBackupManifestSchema.expectedFileBlobKeys.subtracting(Set(decoded.keys))
+        guard missing.isEmpty else {
+            print("[FullBackup] re-encode refused: decoded MBFile record is missing \(missing.sorted())")
+            return nil
+        }
         var record = decoded
         record["Size"] = NSNumber(value: newSize)
+        let now = Date()
+        record["LastModified"] = now
+        record["LastStatusChange"] = now
         return archiveMBFile(record)
     }
 
+    /// The MBFile record as a real NSCoding class, so
+    /// archiveMBFile writes the FLAT-key form the device
+    /// writes — not the NSDictionary NS.keys/NS.objects
+    /// form. A real MBFile archive is a custom-class object
+    /// whose $objects entry is a flat dict (Birth, GroupID,
+    /// Mode, ...); NSDictionary's keyed encoding writes
+    /// NS.keys/NS.objects instead, and the device's real
+    /// MBFile decoder reads flat keys only — it finds
+    /// nothing in an NSDictionary-form archive. Archiving
+    /// this class (with its class name set to "MBFile")
+    /// produces the flat form: the same shape
+    /// decodeFileBlob parses from device-written blobs.
+    /// The app reads blobs through decodeFileBlob's direct
+    /// bplist parser, never through this class — the
+    /// init(coder:) exists because NSCoding requires it.
+    final class MBFileRecord: NSObject, NSCoding {
+        let values: [String: Any]
+
+        init(values: [String: Any]) {
+            self.values = values
+            super.init()
+        }
+
+        required init?(coder: NSCoder) {
+            var values: [String: Any] = [:]
+            for key in FullBackupManifestSchema.expectedFileBlobKeys {
+                guard let value = coder.decodeObject(forKey: key) else { continue }
+                values[key] = value
+            }
+            guard !values.isEmpty else { return nil }
+            self.values = values
+            super.init()
+        }
+
+        func encode(with coder: NSCoder) {
+            for (key, value) in values {
+                coder.encode(value, forKey: key)
+            }
+        }
+    }
+
     /// Archive a flat MBFile key dict as an NSKeyedArchiver
-    /// blob whose root class is MBFile.
+    /// blob whose root class is MBFile, in the flat-key form
+    /// the device itself writes (see MBFileRecord). The old
+    /// implementation archived an NSDictionary with its
+    /// class name set to MBFile, which writes NS.keys /
+    /// NS.objects — a form the device's MBFile decoder
+    /// cannot read. Rows written by this function (Save,
+    /// Add File, Create Folder) now use the flat form.
     static func archiveMBFile(_ record: [String: Any]) -> Data? {
-        let dict = record as NSDictionary
+        let mbfile = MBFileRecord(values: record)
         let archiver = NSKeyedArchiver(requiringSecureCoding: false)
-        archiver.setClassName("MBFile", for: NSDictionary.self)
-        archiver.encode(dict, forKey: NSKeyedArchiveRootObjectKey)
+        archiver.setClassName("MBFile", for: MBFileRecord.self)
+        archiver.encode(mbfile, forKey: NSKeyedArchiveRootObjectKey)
         archiver.finishEncoding()
         return archiver.encodedData
     }
@@ -969,14 +1067,29 @@ enum FullBackupManifestWriter {
         } catch {
             return false
         }
+        // ONE direct-reader walk for every row's Mode
+        // (2026-12-04 audit): the old code called fileBlob()
+        // per entry, and fileBlob re-reads the whole DB file
+        // per call — 45,814 full walks for a 45,814-row
+        // backup on every Save / Add / Create Folder when an
+        // mbdx exists. The walk collects Mode per fileID; the
+        // listFiles order above is kept for the entry order.
+        var modes: [String: UInt16] = [:]
+        do {
+            try FullBackupManifestDirectReader.enumerateFileBlobs(backupDir: backupDir) { fileID, blob in
+                guard let decoded = FullBackupManifestReader.decodeFileBlob(blob),
+                      let mode = (decoded["Mode"] as? NSNumber)?.uint16Value else { return }
+                modes[fileID] = mode
+            }
+        } catch {
+            return false
+        }
         var out = Data()
         out.append(contentsOf: [0x6d, 0x62, 0x64, 0x78, 0x02, 0x00]) // "mbdx" + version 2
         var count = UInt32(entries.count).bigEndian
         out.append(Data(bytes: &count, count: 4))
         for entry in entries {
-            guard let blob = FullBackupManifestReader.fileBlob(backupDir: backupDir, fileID: entry.fileID),
-                  let decoded = FullBackupManifestReader.decodeFileBlob(blob),
-                  let mode = (decoded["Mode"] as? NSNumber)?.uint16Value else {
+            guard let mode = modes[entry.fileID] else {
                 print("[FullBackup] mbdx rebuild: Mode unreadable for \(entry.fileID)")
                 return false
             }
@@ -1045,12 +1158,50 @@ enum FullBackupModifiedFiles {
     /// bytes differ is an edit. newSize comes from the
     /// edited row's decoded Size field, falling back to the
     /// blob file's byte length on disk. Returns [] when
-    /// there is no edited copy or no differences.
+    /// there is no edited copy or no differences — and also
+    /// when a manifest cannot be READ, because the view body
+    /// calls this on every evaluation and must never throw.
+    /// Use modifiedFilesResult when the caller needs to tell
+    /// "no changes" apart from "could not read": the
+    /// pre-restore checks use it, so an unreadable manifest
+    /// is reported honestly instead of as "no saved changes".
     static func modifiedFiles(pristineDir: URL, editedDir: URL) -> [FullBackupModifiedFile] {
-        guard let editedBlobs = FullBackupManifestReader.rawFileBlobs(backupDir: editedDir),
-              let pristineBlobs = FullBackupManifestReader.rawFileBlobs(backupDir: pristineDir),
-              let editedEntries = try? FullBackupManifestReader.listFiles(backupDir: editedDir) else {
-            return []
+        (try? modifiedFilesResult(pristineDir: pristineDir, editedDir: editedDir).get()) ?? []
+    }
+
+    /// Same comparison, but the failure is reported: a
+    /// manifest that cannot be read is an error, not "no
+    /// modifications". Results are cached under an
+    /// mtime+size key over both Manifest.db files (see
+    /// cacheKey): the view body calls modifiedFiles on every
+    /// evaluation — during a backup run that is every
+    /// progress tick — and each uncached call re-reads both
+    /// manifests fully (two ~45k-blob loads). Any committed
+    /// Save / Add / Create Folder writes the edited
+    /// Manifest.db and invalidates the key. Failures are not
+    /// cached, so a transient read error retries next call.
+    static func modifiedFilesResult(pristineDir: URL, editedDir: URL) -> Result<[FullBackupModifiedFile], FullBackupManifestError> {
+        let key = cacheKey(pristineDir: pristineDir, editedDir: editedDir)
+        if let key, let cached = cachedFiles(forKey: key) { return .success(cached) }
+        let result = computeModifiedFiles(pristineDir: pristineDir, editedDir: editedDir)
+        if let key, case .success(let files) = result {
+            storeCachedFiles(files, forKey: key)
+        }
+        return result
+    }
+
+    private static func computeModifiedFiles(pristineDir: URL, editedDir: URL) -> Result<[FullBackupModifiedFile], FullBackupManifestError> {
+        let editedBlobs: [String: Data]
+        let pristineBlobs: [String: Data]
+        let editedEntries: [FullBackupFileEntry]
+        do {
+            editedBlobs = try FullBackupManifestReader.rawFileBlobs(backupDir: editedDir)
+            pristineBlobs = try FullBackupManifestReader.rawFileBlobs(backupDir: pristineDir)
+            editedEntries = try FullBackupManifestReader.listFiles(backupDir: editedDir)
+        } catch let error as FullBackupManifestError {
+            return .failure(error)
+        } catch {
+            return .failure(FullBackupManifestError(message: "The backup manifests could not be compared — refusing to treat this backup as modified."))
         }
         var out: [FullBackupModifiedFile] = []
         for entry in editedEntries {
@@ -1074,7 +1225,40 @@ enum FullBackupModifiedFiles {
                 ))
             }
         }
-        return out.sorted { ($0.domain, $0.relativePath) < ($1.domain, $1.relativePath) }
+        return .success(out.sorted { ($0.domain, $0.relativePath) < ($1.domain, $1.relativePath) })
+    }
+
+    // MARK: - mtime+size cache
+
+    private static let cacheLock = NSLock()
+    private static var cache: [String: [FullBackupModifiedFile]] = [:]
+
+    /// "<pristine mtime>-<pristine size>|<edited mtime>-<edited size>".
+    /// Nil when either Manifest.db is missing (no edited copy yet,
+    /// or no backup at all) — then nothing is cached.
+    private static func cacheKey(pristineDir: URL, editedDir: URL) -> String? {
+        func fingerprint(_ dir: URL) -> String? {
+            let url = dir.appendingPathComponent("Manifest.db")
+            guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
+                  let date = values.contentModificationDate,
+                  let size = values.fileSize else { return nil }
+            return "\(date.timeIntervalSinceReferenceDate)-\(size)"
+        }
+        guard let p = fingerprint(pristineDir), let e = fingerprint(editedDir) else { return nil }
+        return p + "|" + e
+    }
+
+    private static func cachedFiles(forKey key: String) -> [FullBackupModifiedFile]? {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return cache[key]
+    }
+
+    private static func storeCachedFiles(_ files: [FullBackupModifiedFile], forKey key: String) {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        if cache.count > 8 { cache.removeAll() }
+        cache[key] = files
     }
 
     /// The new size for an edited/added file: the decoded

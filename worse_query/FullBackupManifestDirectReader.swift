@@ -115,6 +115,28 @@ enum FullBackupManifestDirectReader {
         return hit
     }
 
+    /// Every row's raw `file` blob in ONE walk of the Files
+    /// B-tree, calling the handler with (fileID, blob) per
+    /// row. This is the query-free replacement for the old
+    /// `SELECT fileID, file FROM Files`: a single pass loads
+    /// all blobs without SQL, and without the per-row full
+    /// walk that fileBlob does (fileBlob re-reads the whole
+    /// DB file per call — 45,814 walks for a 45,814-row
+    /// backup). Used by rawFileBlobs (modified detection),
+    /// the max-inode scan, and the mbdx rebuild. Throws the
+    /// specific manifest error when the DB cannot be read.
+    static func enumerateFileBlobs(backupDir: URL, _ body: (String, Data) -> Void) throws {
+        try checkNoWAL(backupDir: backupDir)
+        let db = try ParsedDatabase(backupDir: backupDir)
+        let root = try db.filesTableRootPage()
+        try db.walkTable(rootPage: root) { values, _ in
+            guard values.count >= 5,
+                  case .text(let fileID) = values[0],
+                  case .blob(let data) = values[4] else { return }
+            body(fileID, data)
+        }
+    }
+
     /// Light check (exists, non-empty, valid header, page 1
     /// parses, Files table present). Used by the
     /// startBackup post-run check so a finished backup with

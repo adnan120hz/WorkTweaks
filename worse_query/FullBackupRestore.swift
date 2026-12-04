@@ -166,16 +166,54 @@ enum FullBackupRestore {
     /// modifications vs the pristine copy. The dir name
     /// alone is not enough — an untouched "<UDID>-edited"
     /// duplicate (no manifest differences) is refused.
+    /// A manifest that cannot be READ is a different failure
+    /// from "no changes": modifiedFilesResult reports it
+    /// specifically (2026-12-04 audit — the old path returned
+    /// [] for an unreadable manifest, so a successful Save
+    /// could be refused here as "no saved changes").
     static func checkIsModified(backupDir: URL, udid: String) -> Result<Void, RestoreError> {
         guard backupDir.lastPathComponent == "\(udid)-edited" else {
             return .failure(.preCheckFailed("This is not the edited backup — restore runs only on the modified backup (\(udid)-edited), never on a raw backup."))
         }
         let pristineDir = backupDir.deletingLastPathComponent().appendingPathComponent(udid, isDirectory: true)
-        let modified = FullBackupModifiedFiles.modifiedFiles(pristineDir: pristineDir, editedDir: backupDir)
-        guard !modified.isEmpty else {
-            return .failure(.preCheckFailed("This edited backup has no saved changes yet — restore runs only on a backup with saved modifications."))
+        switch FullBackupModifiedFiles.modifiedFilesResult(pristineDir: pristineDir, editedDir: backupDir) {
+        case .failure(let error):
+            return .failure(.preCheckFailed("The edited backup could not be compared against the pristine backup (\(error.message)) — refusing to restore."))
+        case .success(let modified):
+            guard !modified.isEmpty else {
+                return .failure(.preCheckFailed("This edited backup has no saved changes yet — restore runs only on a backup with saved modifications."))
+            }
+            if case .failure(let error) = checkModifiedBlobsPresent(backupDir: backupDir, modified: modified) {
+                return .failure(error)
+            }
+            print("[FullBackup] pre-restore: \(modified.count) modified file(s) in the edited backup")
+            return .success(())
         }
-        print("[FullBackup] pre-restore: \(modified.count) modified file(s) in the edited backup")
+    }
+
+    /// Every modified FILE row (flags 1) must have its blob
+    /// file present on disk in the edited copy. A missing
+    /// blob would surface only mid-restore as a per-file
+    /// ENOENT (-6) from the device, which the DL loop reports
+    /// as a multi-status — the restore could end "successful"
+    /// with files missing. Refuse up front instead.
+    /// Directory rows (flags 2) have no blob file by design.
+    static func checkModifiedBlobsPresent(backupDir: URL, modified: [FullBackupModifiedFile]) -> Result<Void, RestoreError> {
+        let entries: [FullBackupFileEntry]
+        do {
+            entries = try FullBackupManifestReader.listFiles(backupDir: backupDir)
+        } catch {
+            return .failure(.preCheckFailed("Manifest.db could not be read (\(error)) — refusing to restore."))
+        }
+        var flagsByID: [String: Int] = [:]
+        for entry in entries { flagsByID[entry.fileID] = entry.flags }
+        for file in modified {
+            guard flagsByID[file.fileID] == 1 else { continue }
+            let blobURL = backupDir.appendingPathComponent(file.fileID)
+            guard FileManager.default.fileExists(atPath: blobURL.path) else {
+                return .failure(.preCheckFailed("The edited file \(file.domain)/\(file.relativePath) has no blob in the edited backup — refusing to restore."))
+            }
+        }
         return .success(())
     }
 

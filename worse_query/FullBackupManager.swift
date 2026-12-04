@@ -355,10 +355,14 @@ final class FullBackupManager: ObservableObject {
     }
 
     /// Local scan of Documents/FullBackups: every <UDID>/
-    /// dir holding a Manifest.db is a backup. Info.plist
-    /// gives the device name / iOS version / date,
-    /// Status.plist gives the finished state, Manifest.plist
-    /// confirms it is unencrypted.
+    /// dir holding an Info.plist, a Manifest.db or a
+    /// Status.plist is a backup. The Manifest.db requirement
+    /// was dropped (2026-12-04 audit): an unfinished backup
+    /// whose transfer never started has Info.plist only (the
+    /// 245-byte case) and must still be listed, so the user
+    /// gets its Retry / Delete actions instead of silence.
+    /// Edited duplicates (<UDID>-edited) are skipped here,
+    /// same as the FFI list path.
     nonisolated static func scanBackupRoot() -> [FullBackupSummary] {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let root = docs.appendingPathComponent("FullBackups", isDirectory: true)
@@ -369,7 +373,9 @@ final class FullBackupManager: ObservableObject {
         for dir in children where dir.lastPathComponent.hasSuffix("-edited") == false {
             var isDir: ObjCBool = false
             guard FileManager.default.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue,
-                  FileManager.default.fileExists(atPath: dir.appendingPathComponent("Manifest.db").path) else {
+                  FileManager.default.fileExists(atPath: dir.appendingPathComponent("Info.plist").path)
+                    || FileManager.default.fileExists(atPath: dir.appendingPathComponent("Manifest.db").path)
+                    || FileManager.default.fileExists(atPath: dir.appendingPathComponent("Status.plist").path) else {
                 continue
             }
             let udid = dir.lastPathComponent
@@ -567,8 +573,18 @@ final class FullBackupManager: ObservableObject {
                     // the Rust side — show the translated
                     // interruption text, not "Full backup
                     // failed." with the raw engine string.
+                    // Device error 105 (insufficient free disk
+                    // space — the device enforces it via
+                    // DLMessageGetFreeDiskSpace; the 5 GB
+                    // pre-check is only a floor, a real backup
+                    // needs about as much free space as the
+                    // data on the iPhone) gets the same
+                    // treatment: a plain-language refusal, not
+                    // the raw "device reported error 105".
                     if let errStr, errStr.contains("backup interrupted: timed out") {
                         self.lastError = L("The backup was interrupted — the iPhone stopped sending data for 10 minutes. It may be locked or waiting for the passcode. Keep the iPhone unlocked and try again.")
+                    } else if let errStr, errStr.contains("error 105") {
+                        self.lastError = L("Not enough free space on this iPhone for the full backup. A full backup needs about as much free space as the data on the iPhone. Free some space and try again.")
                     } else {
                         self.lastError = "\(L("Full backup failed.")) \(errStr ?? "rc=\(rc)")"
                     }

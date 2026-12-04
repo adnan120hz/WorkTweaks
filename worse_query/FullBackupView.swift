@@ -936,10 +936,17 @@ struct FullBackupBrowserView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                .sheet(isPresented: $showAddFile) {
+                // Re-read the manifest when an Add / Create
+                // sheet dismisses (2026-12-04 audit): the
+                // sheet may have created the edited duplicate
+                // and added a row to it, and the entries loaded
+                // onAppear are otherwise stale — the new file
+                // or folder would not appear until leaving and
+                // re-entering the browser.
+                .sheet(isPresented: $showAddFile, onDismiss: { loadEntries() }) {
                     FullBackupAddFileSheet(backup: backup)
                 }
-                .sheet(isPresented: $showCreateFolder) {
+                .sheet(isPresented: $showCreateFolder, onDismiss: { loadEntries() }) {
                     FullBackupCreateFolderSheet(backup: backup)
                 }
             }

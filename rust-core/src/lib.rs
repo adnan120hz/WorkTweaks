@@ -297,7 +297,11 @@ pub unsafe extern "C" fn al_backup_will_encrypt(
 /// Restore a backup to the connected device. BLOCKS — run off the main thread.
 /// `options_json` — e.g. `{"reboot":true,"preserve-settings":true,
 /// "system-files":false,"dont-copy-backup":false}` (all optional; these are
-/// the defaults). `out_json` — `{"udid","backup_dir"}` on success.
+/// the defaults). Swift's `Restore*` keys are accepted too
+/// (`RestoreShouldReboot`, `RestorePreserveSettings`, `RestoreSystemFiles`,
+/// `RestoreDontCopyBackup`, `RemoveItemsNotRestored`).
+/// Restores the EDITED duplicate (`<backup_root>/<UDID>-edited/`), never
+/// the pristine backup. `out_json` — `{"udid","backup_dir"}` on success.
 ///
 /// HARD-GATED OFF in Swift: this function is implemented, but it must NEVER
 /// be called until the unmodified-restore device test passes. A restore
