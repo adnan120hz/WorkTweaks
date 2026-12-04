@@ -272,6 +272,75 @@ enum FullBackupManifestReader {
         return value
     }
 
+    /// Diagnosis-only trace of the decodeFileBlob guard
+    /// chain, for the Manifest inspector. It re-runs each
+    /// guard step and reports which one fails on a real
+    /// device blob, plus the raw bytes (first-32 hex +
+    /// full base64) so the archive format can be checked
+    /// off-device. Read-only: never throws, never writes,
+    /// never changes decoding. The step it is built to
+    /// test: uidIndex reads the $top.root UID's integer
+    /// via Mirror — that works on Linux Swift (Swift UID
+    /// class, visible stored property) but on Darwin the
+    /// UID object is an ObjC/CF class whose ivars Mirror
+    /// cannot see, so the guard would fail at $top.root
+    /// for every real blob.
+    private static func diagnoseFileBlob(_ blob: Data) -> [String] {
+        var out: [String] = []
+        out.append("[FullBackup] diag: blob first 32 bytes hex: \(blob.prefix(32).map { String(format: "%02x", $0) }.joined())")
+        out.append("[FullBackup] diag: blob base64: \(blob.base64EncodedString())")
+        guard let plist = try? PropertyListSerialization.propertyList(from: blob, options: [], format: nil) else {
+            out.append("[FullBackup] diag: blob did NOT parse as a plist")
+            return out
+        }
+        guard let dict = plist as? [String: Any] else {
+            out.append("[FullBackup] diag: plist parsed but top level is \(String(describing: type(of: plist))), not a dict")
+            return out
+        }
+        out.append("[FullBackup] diag: plist top-level keys: \(dict.keys.sorted().joined(separator: ", "))")
+        guard let objects = dict["$objects"] as? [Any] else {
+            out.append("[FullBackup] diag: no $objects array")
+            return out
+        }
+        out.append("[FullBackup] diag: $objects count: \(objects.count)")
+        guard let top = dict["$top"] as? [String: Any] else {
+            out.append("[FullBackup] diag: no $top dict")
+            return out
+        }
+        out.append("[FullBackup] diag: $top keys: \(top.keys.sorted().joined(separator: ", "))")
+        guard let rootValue = top["root"] else {
+            out.append("[FullBackup] diag: $top has no root key")
+            return out
+        }
+        out.append("[FullBackup] diag: $top.root type: \(String(describing: type(of: rootValue)))")
+        let mirror = Mirror(reflecting: rootValue)
+        let children = Array(mirror.children)
+        out.append("[FullBackup] diag: $top.root Mirror children: \(children.count)")
+        if children.isEmpty {
+            out.append("[FullBackup] diag: $top.root Mirror children values: (none)")
+        } else {
+            let desc = children.map { "\(String(describing: $0.label ?? "?"))=\(String(describing: type(of: $0.value))):\(String(describing: $0.value))" }.joined(separator: ", ")
+            out.append("[FullBackup] diag: $top.root Mirror children values: \(desc)")
+        }
+        guard let rootIndex = uidIndex(rootValue) else {
+            out.append("[FullBackup] diag: $top.root did NOT resolve to a UID index (uidIndex nil)")
+            return out
+        }
+        out.append("[FullBackup] diag: $top.root UID index: \(rootIndex) (objects count \(objects.count))")
+        guard rootIndex >= 0, rootIndex < objects.count else {
+            out.append("[FullBackup] diag: root UID index out of range")
+            return out
+        }
+        let rootObject = objects[rootIndex]
+        out.append("[FullBackup] diag: root object type: \(String(describing: type(of: rootObject)))")
+        if let rootDict = resolve(rootObject, objects: objects) as? [String: Any] {
+            out.append("[FullBackup] diag: root dict keys: \(rootDict.keys.sorted().joined(separator: ", "))")
+        } else {
+            out.append("[FullBackup] diag: root object did NOT resolve to a dict")
+        }
+        return out
+    }
+
     /// The inspector dump: the decoded MBFile keys for one
     /// file, as log lines. This is how the first real iOS 27
     /// backup answers the manifest question — the dump goes
@@ -303,6 +372,10 @@ enum FullBackupManifestReader {
         } else {
             lines.append("[FullBackup] inspector: file blob did not decode as an MBFile archive")
         }
+        // Diagnosis-only: which decode step fails on a
+        // real device blob, plus the raw bytes. Appended
+        // after the existing lines, in both branches.
+        lines.append(contentsOf: diagnoseFileBlob(blob))
         let dump = lines.joined(separator: "\n")
         print(dump)
         return dump
