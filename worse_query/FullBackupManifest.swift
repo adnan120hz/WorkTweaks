@@ -217,6 +217,67 @@ enum FullBackupManifestReader {
         return out
     }
 
+    /// True when a decoded MBFile timestamp is already a
+    /// plain integer (the device's own shape). A Date or an
+    /// NSDate-dict converts (see the Writer's
+    /// mbfileTimestampToUnixInt) but is NOT device-shaped —
+    /// the strict pre-restore check rejects it. A bare
+    /// double counts only when it is integral.
+    static func isDeviceShapedTimestamp(_ value: Any?) -> Bool {
+        guard let n = value as? NSNumber else { return false }
+        return n.doubleValue == Double(n.int64Value)
+    }
+
+    /// Strict device-shape validation of one MBFile `file`
+    /// blob: nil when the blob is exactly what the device
+    /// itself would have written, else ALL reasons joined
+    /// (not just the first — a restore refusal should name
+    /// everything wrong with the row).
+    /// Checks: parses as an NSKeyedArchiver plist with a
+    /// $top.root dict whose class is MBFile; all 10 expected
+    /// keys present; the three timestamps are plain integers
+    /// (not NSDate objects / nested dicts — the shape the
+    /// app wrote before the timestamp fix, which the
+    /// device's decoder rejects at restore).
+    /// This is the pre-restore gate: the lenient
+    /// decodeFileBlob is for browsing, never for restore
+    /// validation.
+    static func validateFileBlobStrict(_ blob: Data) -> String? {
+        guard let decoded = decodeFileBlob(blob) else {
+            return "not an NSKeyedArchiver plist with a $top.root dict"
+        }
+        var reasons: [String] = []
+        // Root class, from the raw parse: resolveArchive
+        // strips "$class" from resolved dicts, so read it
+        // from the $objects entry before resolving.
+        if let reader = BplistReader(data: blob),
+           let top = reader.object(at: reader.topObject) as? [String: Any],
+           let objects = top["$objects"] as? [Any],
+           let topRef = top["$top"] as? [String: Any],
+           let uid = topRef["root"] as? BplistUID,
+           uid.index >= 0, uid.index < objects.count,
+           let rawRoot = objects[uid.index] as? [String: Any],
+           let classUID = rawRoot["$class"] as? BplistUID,
+           let classDict = resolveArchive(classUID, objects: objects) as? [String: Any],
+           let classname = classDict["$classname"] as? String {
+            if classname != "MBFile" {
+                reasons.append("root class is \(classname), not MBFile")
+            }
+        } else {
+            reasons.append("root object has no MBFile class")
+        }
+        let missing = FullBackupManifestSchema.expectedFileBlobKeys.subtracting(Set(decoded.keys))
+        if !missing.isEmpty {
+            reasons.append("missing keys: \(missing.sorted().joined(separator: ", "))")
+        }
+        for key in ["Birth", "LastModified", "LastStatusChange"] {
+            if !isDeviceShapedTimestamp(decoded[key]) {
+                reasons.append("\(key) is not a plain integer timestamp")
+            }
+        }
+        return reasons.isEmpty ? nil : reasons.joined(separator: "; ")
+    }
+
     /// Raw bplist reader — parses the binary plist bytes
     /// directly and resolves UID references from the marker
     /// bytes, never from Foundation's UID objects.
@@ -931,13 +992,23 @@ enum FullBackupManifestWriter {
         case .failure(let error): return .failure(error)
         }
 
-        let now = Date()
+        // Timestamps are Unix-epoch INTEGERS — the exact
+        // form the device itself writes (proven on Dima's
+        // real 433-byte blob: Birth 1796304484). Writing
+        // Date objects made NSKeyedArchiver store NSDate
+        // objects ({"NS.time": ...}) instead, and the
+        // device's MBFile decoder rejects the manifest at
+        // restore for it (2026-12-05: restore failed 2
+        // minutes in with a generic iOS error). Flags: 0
+        // is what the device writes on every row.
+        let unixNow = Int(Date().timeIntervalSince1970)
         let record: [String: Any] = [
-            "Birth": now,
+            "Birth": NSNumber(value: unixNow),
+            "Flags": NSNumber(value: 0),
             "GroupID": template.groupID.plistValue,
             "InodeNumber": NSNumber(value: maxInode + 1),
-            "LastModified": now,
-            "LastStatusChange": now,
+            "LastModified": NSNumber(value: unixNow),
+            "LastStatusChange": NSNumber(value: unixNow),
             "Mode": NSNumber(value: template.mode),
             "ProtectionClass": NSNumber(value: template.protectionClass),
             "RelativePath": relativePath,
@@ -1048,6 +1119,120 @@ enum FullBackupManifestWriter {
             }
         }
         return .success("Deleted \(domain)/\(relativePath) from the edited backup.")
+    }
+
+    /// Repair MBFile timestamps in the EDITED duplicate:
+    /// scan every Files row; any row whose Birth /
+    /// LastModified / LastStatusChange is not a plain int
+    /// (the NSDate-object / nested-dict shape the app wrote
+    /// before the timestamp fix) is re-encoded with
+    /// Unix-epoch int timestamps + Flags: 0, and
+    /// Manifest.mbdx is rebuilt. Rows already in device
+    /// shape are untouched. The pristine backup is never
+    /// touched — the -edited guard refuses any other dir.
+    ///
+    /// This is the only way to fix the folder row
+    /// (Delete File refuses folders) and the only fix that
+    /// does not need a full re-backup. A row that cannot be
+    /// decoded at all fails the whole repair honestly
+    /// (naming the fileID) — nothing is written then.
+    static func repairTimestamps(backupDir: URL) -> Result<String, FullBackupManifestError> {
+        guard backupDir.lastPathComponent.hasSuffix("-edited") else {
+            return .failure(FullBackupManifestError(message: "Refusing to repair the manifest of a pristine backup — repairs happen only in the edited duplicate."))
+        }
+        // Checkpoint the WAL first (listFiles does that) so
+        // the walk below sees the committed manifest.
+        do {
+            _ = try FullBackupManifestReader.listFiles(backupDir: backupDir)
+        } catch let error as FullBackupManifestError {
+            return .failure(error)
+        } catch {
+            return .failure(FullBackupManifestError(message: "Manifest.db could not be read, so the timestamps could not be repaired — nothing was changed."))
+        }
+        // Classify first, write second: an undecodable row
+        // fails the repair before anything is written.
+        var toRepair: [(fileID: String, archive: Data)] = []
+        var undecodable: [String] = []
+        do {
+            try FullBackupManifestDirectReader.enumerateFileBlobs(backupDir: backupDir) { fileID, blob in
+                guard let decoded = FullBackupManifestReader.decodeFileBlob(blob) else {
+                    undecodable.append(fileID)
+                    return
+                }
+                let needsRepair = ["Birth", "LastModified", "LastStatusChange"].contains {
+                    !FullBackupManifestReader.isDeviceShapedTimestamp(decoded[$0])
+                } || decoded["Flags"] == nil
+                guard needsRepair else { return }
+                guard let archive = archiveMBFile(decoded) else {
+                    undecodable.append(fileID)
+                    return
+                }
+                toRepair.append((fileID: fileID, archive: archive))
+            }
+        } catch let error as FullBackupManifestError {
+            return .failure(error)
+        } catch {
+            return .failure(FullBackupManifestError(message: "Manifest.db could not be read, so the timestamps could not be repaired — nothing was changed."))
+        }
+        guard undecodable.isEmpty else {
+            let shown = undecodable.prefix(3).joined(separator: ", ")
+            return .failure(FullBackupManifestError(message: "Could not repair: \(undecodable.count) manifest row(s) could not be decoded (\(shown)) — nothing was changed."))
+        }
+        guard !toRepair.isEmpty else {
+            return .success("No rows needed repair — every timestamp is already a plain number.")
+        }
+        let mbdxURL = backupDir.appendingPathComponent("Manifest.mbdx")
+        let mbdxExists = FileManager.default.fileExists(atPath: mbdxURL.path)
+        let dbPath = backupDir.appendingPathComponent("Manifest.db").path
+        var handle: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX
+        guard dbPath.withCString({ sqlite3_open_v2($0, &handle, flags, nil) }) == SQLITE_OK,
+              let handle else {
+            if let handle { FullBackupManifestDirectReader.closeSQLite(handle) }
+            return .failure(FullBackupManifestError(message: "Manifest.db in the edited copy could not be opened for writing — nothing was repaired."))
+        }
+        defer { FullBackupManifestDirectReader.closeSQLite(handle) }
+        sqlite3_busy_timeout(handle, 5000)
+        func exec(_ sql: String) -> Bool {
+            sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK
+        }
+        guard exec("BEGIN IMMEDIATE") else {
+            return .failure(FullBackupManifestError(message: "Manifest.db transaction could not start — nothing was repaired."))
+        }
+        var update: OpaquePointer?
+        for row in toRepair {
+            // Prepare per row (instead of reset + re-bind):
+            // the harness's minimal sqlite3 header has no
+            // sqlite3_reset, and re-preparing is equally
+            // correct on iOS.
+            guard sqlite3_prepare_v2(handle, "UPDATE Files SET file = ? WHERE fileID = ?", -1, &update, nil) == SQLITE_OK,
+                  let update else {
+                _ = exec("ROLLBACK")
+                return .failure(FullBackupManifestError(message: "The Manifest.db update could not be prepared (\(sqliteMessage(handle))) — nothing was repaired."))
+            }
+            row.archive.withUnsafeBytes { ptr in
+                sqlite3_bind_blob(update, 1, ptr.baseAddress, Int32(row.archive.count), unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+            }
+            sqlite3_bind_text(update, 2, row.fileID, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+            let stepped = sqlite3_step(update)
+            let changed = sqlite3_changes(handle)
+            sqlite3_finalize(update)
+            guard stepped == SQLITE_DONE, changed == 1 else {
+                _ = exec("ROLLBACK")
+                return .failure(FullBackupManifestError(message: "The Manifest.db update for \(row.fileID) failed (\(sqliteMessage(handle))) — nothing was repaired."))
+            }
+        }
+        guard exec("COMMIT") else {
+            _ = exec("ROLLBACK")
+            return .failure(FullBackupManifestError(message: "The Manifest.db transaction could not commit — nothing was repaired."))
+        }
+        print("[FullBackup] repaired timestamps on \(toRepair.count) manifest row(s)")
+        if mbdxExists {
+            guard rebuildMbdx(backupDir: backupDir) else {
+                return .failure(FullBackupManifestError(message: "Timestamps were repaired, but Manifest.mbdx could not be rebuilt — re-duplicate from the pristine backup before editing again."))
+            }
+        }
+        return .success("Repaired \(toRepair.count) manifest row(s) — timestamps are now plain numbers the iPhone accepts at restore.")
     }
 
     /// Generate the verified minimal Global.plist and add it
@@ -1263,13 +1448,17 @@ enum FullBackupManifestWriter {
         case .failure(let error): return .failure(error)
         }
 
-        let now = Date()
+        // Unix-epoch int timestamps + Flags: 0 — see
+        // addFile: the device writes ints, never NSDate
+        // objects, and the restore was refused for it.
+        let unixNow = Int(Date().timeIntervalSince1970)
         let record: [String: Any] = [
-            "Birth": now,
+            "Birth": NSNumber(value: unixNow),
+            "Flags": NSNumber(value: 0),
             "GroupID": template.groupID.plistValue,
             "InodeNumber": NSNumber(value: maxInode + 1),
-            "LastModified": now,
-            "LastStatusChange": now,
+            "LastModified": NSNumber(value: unixNow),
+            "LastStatusChange": NSNumber(value: unixNow),
             "Mode": NSNumber(value: 0o40755),
             "ProtectionClass": NSNumber(value: template.protectionClass),
             "RelativePath": relativePath,
@@ -1463,9 +1652,12 @@ enum FullBackupManifestWriter {
         }
         var record = decoded
         record["Size"] = NSNumber(value: newSize)
-        let now = Date()
-        record["LastModified"] = now
-        record["LastStatusChange"] = now
+        // Stamp as Unix-epoch ints (see addFile): the old
+        // code stamped Date objects, which archive as
+        // NSDate objects the device's decoder rejects.
+        let unixNow = Int(Date().timeIntervalSince1970)
+        record["LastModified"] = NSNumber(value: unixNow)
+        record["LastStatusChange"] = NSNumber(value: unixNow)
         return archiveMBFile(record)
     }
 
@@ -1515,6 +1707,72 @@ enum FullBackupManifestWriter {
         }
     }
 
+    /// Convert an MBFile timestamp value to a Unix-epoch
+    /// int (the form the device itself writes), or nil when
+    /// it cannot be interpreted.
+    ///
+    /// Device-written rows store Birth / LastModified /
+    /// LastStatusChange as plain integers (Unix seconds).
+    /// Rows the app wrote before the timestamp fix store
+    /// them as NSDate objects — which decodeFileBlob
+    /// resolves to a dict {"NS.time": <Cocoa seconds>} —
+    /// or, after a re-encode, as a nested NSDictionary
+    /// {"NS.keys": ["NS.time"], "NS.objects": [...]}. A
+    /// bare Date (bplist 0x33 marker) converts directly.
+    /// NS.time counts seconds since 2001-01-01 (Cocoa
+    /// reference date); Unix epoch is 978,307,200 seconds
+    /// later.
+    static func mbfileTimestampToUnixInt(_ value: Any?) -> Int? {
+        switch value {
+        case let n as NSNumber:
+            return n.intValue
+        case let date as Date:
+            return Int(date.timeIntervalSince1970)
+        case let dict as [String: Any]:
+            // NSDate archived by NSKeyedArchiver.
+            if let nsTime = (dict["NS.time"] as? NSNumber)?.doubleValue {
+                return Int(nsTime + 978_307_200)
+            }
+            // Degraded nested-dict form (an NSDictionary
+            // re-encoded from a decoded NSDate dict).
+            if let keys = dict["NS.keys"] as? [Any],
+               let objects = dict["NS.objects"] as? [Any],
+               keys.count == objects.count,
+               let idx = keys.firstIndex(where: { ($0 as? String) == "NS.time" }),
+               let nsTime = (objects[idx] as? NSNumber)?.doubleValue {
+                return Int(nsTime + 978_307_200)
+            }
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    /// Normalize an MBFile record to the device's own shape
+    /// before archiving: the three timestamps become
+    /// Unix-epoch ints, and a missing Flags becomes 0 (the
+    /// device always writes Flags: 0). A timestamp that
+    /// cannot be interpreted is stamped with the current
+    /// time (and logged) — a record reaching archiveMBFile
+    /// must never carry a dict / Date timestamp into the
+    /// manifest again.
+    static func normalizedMBFileRecord(_ record: [String: Any]) -> [String: Any] {
+        var out = record
+        let unixNow = Int(Date().timeIntervalSince1970)
+        for key in ["Birth", "LastModified", "LastStatusChange"] {
+            if let unix = mbfileTimestampToUnixInt(out[key]) {
+                out[key] = NSNumber(value: unix)
+            } else {
+                print("[FullBackup] timestamp \(key) could not be interpreted (\(String(describing: out[key]))) — stamping now")
+                out[key] = NSNumber(value: unixNow)
+            }
+        }
+        if out["Flags"] == nil {
+            out["Flags"] = NSNumber(value: 0)
+        }
+        return out
+    }
+
     /// Archive a flat MBFile key dict as an NSKeyedArchiver
     /// blob whose root class is MBFile, in the flat-key form
     /// the device itself writes (see MBFileRecord). The old
@@ -1524,7 +1782,7 @@ enum FullBackupManifestWriter {
     /// cannot read. Rows written by this function (Save,
     /// Add File, Create Folder) now use the flat form.
     static func archiveMBFile(_ record: [String: Any]) -> Data? {
-        let mbfile = MBFileRecord(values: record)
+        let mbfile = MBFileRecord(values: normalizedMBFileRecord(record))
         let archiver = NSKeyedArchiver(requiringSecureCoding: false)
         archiver.setClassName("MBFile", for: MBFileRecord.self)
         archiver.encode(mbfile, forKey: NSKeyedArchiveRootObjectKey)

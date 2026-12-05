@@ -98,6 +98,7 @@ enum FullBackupRestore {
         if case .failure(let error) = checkInfoPresent(backupDir: backupDir) { return .failure(error) }
         if case .failure(let error) = checkNotEncrypted(backupDir: backupDir) { return .failure(error) }
         if case .failure(let error) = checkManifestReadable(backupDir: backupDir) { return .failure(error) }
+        if case .failure(let error) = checkManifestDeviceShaped(backupDir: backupDir) { return .failure(error) }
         if case .failure(let error) = checkBackupDirMatchesUDID(backupDir: backupDir, udid: udid) { return .failure(error) }
         if case .failure(let error) = checkIsModified(backupDir: backupDir, udid: udid) { return .failure(error) }
         return .success(())
@@ -148,6 +149,38 @@ enum FullBackupRestore {
         } catch {
             return .failure(.preCheckFailed("Manifest.db could not be read (\(error)) — refusing to restore."))
         }
+        return .success(())
+    }
+
+    /// Every MBFile row must be in the device's own shape:
+    /// root class MBFile, all expected keys, timestamps as
+    /// plain integers. The app's lenient decoder accepts the
+    /// NSDate-object timestamps the app wrote before the
+    /// timestamp fix, but the device's decoder rejects them
+    /// at restore (2026-12-05: restore failed 2 minutes in
+    /// with a generic iOS error). Refuse up front and name
+    /// the first bad row + the repair that fixes it, instead
+    /// of letting the device fail mid-restore.
+    static func checkManifestDeviceShaped(backupDir: URL) -> Result<Void, RestoreError> {
+        var badFileID: String? = nil
+        var badReason: String? = nil
+        var checked = 0
+        do {
+            try FullBackupManifestDirectReader.enumerateFileBlobs(backupDir: backupDir) { fileID, blob in
+                checked += 1
+                guard badFileID == nil else { return }
+                if let reason = FullBackupManifestReader.validateFileBlobStrict(blob) {
+                    badFileID = fileID
+                    badReason = reason
+                }
+            }
+        } catch {
+            return .failure(.preCheckFailed("Manifest.db could not be read (\(error)) — refusing to restore."))
+        }
+        if let badFileID, let badReason {
+            return .failure(.preCheckFailed("The manifest row \(badFileID) is not in the device's format (\(badReason)) — refusing to restore. Open Browse Backup and tap Repair Manifest first."))
+        }
+        print("[FullBackup] pre-restore: \(checked) manifest row(s) in device format")
         return .success(())
     }
 
@@ -220,13 +253,19 @@ enum FullBackupRestore {
     // MARK: - Restore options
     //
     // Matches idevicebackup2's restore options (design doc
-    // §2.3): never restore system files, reboot at the end,
-    // do not copy the backup aside first, preserve settings,
-    // do not remove items that were not restored.
+    // §2.3) — with one deliberate difference: system files
+    // ARE restored. The old "never restore system files"
+    // choice made this feature pointless: its only added
+    // file lives in SystemPreferencesDomain, a system
+    // domain, so the device would skip it and Liquid Glass
+    // would stay on even after a successful restore. The
+    // other system files in the backup are identical to
+    // what is already on the phone, so restoring them is
+    // the same as a normal iTunes restore.
 
     static func restoreOptionsJSON() -> String {
         let options: [String: Any] = [
-            "RestoreSystemFiles": false,
+            "RestoreSystemFiles": true,
             "RestoreShouldReboot": true,
             "RestoreDontCopyBackup": true,
             "RestorePreserveSettings": true,

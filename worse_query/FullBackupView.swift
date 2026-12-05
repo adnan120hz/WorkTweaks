@@ -449,6 +449,10 @@ struct FullBackupBrowserView: View {
     @State private var jumpActive = false
     @State private var showDeleteConfirm = false
     @State private var showDeleteFinishedConfirm = false
+    @State private var showRepairConfirm = false
+    @State private var isRepairing = false
+    @State private var repairMessage: String? = nil
+    @State private var showRepairResult = false
 
     /// One Liquid Glass jump target. `domain` is the
     /// expected domain (shown in the row). When
@@ -936,6 +940,25 @@ struct FullBackupBrowserView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    // Repair Manifest (edited copy only):
+                    // fixes rows whose timestamps are not
+                    // plain numbers, so the iPhone accepts
+                    // the manifest at restore. Only needed
+                    // for backups edited by an older build.
+                    if isBrowsingEditedCopy {
+                        Divider().padding(.leading, 14)
+                        Button {
+                            showRepairConfirm = true
+                        } label: {
+                            Label(wtLang.tr("Repair Manifest"), systemImage: "wrench.and.screwdriver")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 11)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isRepairing)
+                    }
                 }
                 // Re-read the manifest when an Add / Create
                 // sheet dismisses (2026-12-04 audit): the
@@ -972,8 +995,43 @@ struct FullBackupBrowserView: View {
         } message: {
             Text(wtLang.tr("This deletes the unfinished backup from this iPhone. It cannot be undone."))
         }
+        .alert(wtLang.tr("Repair this manifest?"), isPresented: $showRepairConfirm) {
+            Button(wtLang.tr("Repair")) {
+                runRepair()
+            }
+            Button(wtLang.tr("Cancel"), role: .cancel) {}
+        } message: {
+            Text(wtLang.tr("Scans the edited backup's manifest and fixes rows whose timestamps are not plain numbers, so the iPhone accepts it at restore. The pristine backup is never touched."))
+        }
+        .alert(wtLang.tr("Manifest repair"), isPresented: $showRepairResult) {
+            Button(wtLang.tr("OK"), role: .cancel) {}
+        } message: {
+            Text(repairMessage ?? "")
+        }
         .onAppear {
             loadEntries()
+        }
+    }
+
+    /// Run the manifest repair off the main thread (it scans
+    /// every row), then show the result and re-read the
+    /// manifest.
+    private func runRepair() {
+        isRepairing = true
+        let dir = browseDir
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = FullBackupManifestWriter.repairTimestamps(backupDir: dir)
+            DispatchQueue.main.async {
+                isRepairing = false
+                switch result {
+                case .success(let message):
+                    repairMessage = message
+                    loadEntries()
+                case .failure(let error):
+                    repairMessage = error.message
+                }
+                showRepairResult = true
+            }
         }
     }
 
