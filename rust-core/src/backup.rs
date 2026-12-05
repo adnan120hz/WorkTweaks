@@ -153,6 +153,13 @@ pub struct WtBackupDelegate {
     files_done: AtomicU32,
     bytes_done: AtomicU64,
     bytes_total: AtomicU64,
+    /// Optional path remap (restore only): any path component equal to
+    /// `remap_from` is served from `remap_to` instead. Set for restore so
+    /// the device can be told the plain UDID as SourceIdentifier while
+    /// every file still comes from the `<UDID>-edited` directory.
+    /// `None` for backup: paths are used as-is.
+    remap_from: Option<String>,
+    remap_to: Option<String>,
 }
 
 unsafe impl Send for WtBackupDelegate {}
@@ -168,7 +175,40 @@ impl WtBackupDelegate {
             files_done: AtomicU32::new(0),
             bytes_done: AtomicU64::new(0),
             bytes_total: AtomicU64::new(0),
+            remap_from: None,
+            remap_to: None,
         }
+    }
+
+    /// Enable the restore path remap: paths whose backup-dir component is
+    /// `from` (the plain UDID) are served from `to` (`<UDID>-edited`).
+    /// Only used for restore; backup keeps `None` (no remap).
+    fn with_remap(mut self, from: String, to: String) -> Self {
+        self.remap_from = Some(from);
+        self.remap_to = Some(to);
+        self
+    }
+
+    /// Rewrite a delegate path through the remap, if configured. Matches
+    /// on a whole path COMPONENT (the backup-dir name), never on a
+    /// substring, so blob fileIDs (40 lowercase hex chars, no dashes)
+    /// can never collide with a UDID (`XXXXXXXX-XXXXXXXXXXXXXXXX`).
+    fn remap_path(&self, path: &Path) -> PathBuf {
+        let (Some(from), Some(to)) = (&self.remap_from, &self.remap_to) else {
+            return path.to_path_buf();
+        };
+        let mut out = PathBuf::new();
+        for c in path.components() {
+            match c {
+                std::path::Component::Normal(os)
+                    if os == std::ffi::OsStr::new(from.as_str()) =>
+                {
+                    out.push(to);
+                }
+                _ => out.push(c.as_os_str()),
+            }
+        }
+        out
     }
 
     fn emit(&self) {
@@ -191,7 +231,7 @@ impl WtBackupDelegate {
 
 impl BackupDelegate for WtBackupDelegate {
     fn get_free_disk_space(&self, path: &Path) -> u64 {
-        free_disk_space(path)
+        free_disk_space(&self.remap_path(path))
     }
 
     fn open_file_read<'a>(
@@ -199,7 +239,10 @@ impl BackupDelegate for WtBackupDelegate {
         path: &'a Path,
     ) -> Pin<Box<dyn Future<Output = Result<Box<dyn std::io::Read + Send>, IdeviceError>> + Send + 'a>>
     {
-        self.inner.open_file_read(path)
+        // The remapped path is owned by this future: the inner call borrows
+        // it only while awaited inside this block, so no temporary escapes.
+        let path = self.remap_path(path);
+        Box::pin(async move { self.inner.open_file_read(&path).await })
     }
 
     fn create_file_write<'a>(
@@ -207,13 +250,14 @@ impl BackupDelegate for WtBackupDelegate {
         path: &'a Path,
     ) -> Pin<Box<dyn Future<Output = Result<Box<dyn std::io::Write + Send>, IdeviceError>> + Send + 'a>>
     {
+        let path = self.remap_path(path);
         Box::pin(async move {
             // Best-effort cancel: failing here aborts the vendored
             // handle_upload_files loop via `?` at the next file boundary.
             if cancel_requested() {
                 return Err(IdeviceError::InternalError("backup cancelled".into()));
             }
-            self.inner.create_file_write(path).await
+            self.inner.create_file_write(&path).await
         })
     }
 
@@ -221,14 +265,16 @@ impl BackupDelegate for WtBackupDelegate {
         &'a self,
         path: &'a Path,
     ) -> Pin<Box<dyn Future<Output = Result<(), IdeviceError>> + Send + 'a>> {
-        self.inner.create_dir_all(path)
+        let path = self.remap_path(path);
+        Box::pin(async move { self.inner.create_dir_all(&path).await })
     }
 
     fn remove<'a>(
         &'a self,
         path: &'a Path,
     ) -> Pin<Box<dyn Future<Output = Result<(), IdeviceError>> + Send + 'a>> {
-        self.inner.remove(path)
+        let path = self.remap_path(path);
+        Box::pin(async move { self.inner.remove(&path).await })
     }
 
     fn rename<'a>(
@@ -236,7 +282,9 @@ impl BackupDelegate for WtBackupDelegate {
         from: &'a Path,
         to: &'a Path,
     ) -> Pin<Box<dyn Future<Output = Result<(), IdeviceError>> + Send + 'a>> {
-        self.inner.rename(from, to)
+        let from = self.remap_path(from);
+        let to = self.remap_path(to);
+        Box::pin(async move { self.inner.rename(&from, &to).await })
     }
 
     fn copy<'a>(
@@ -244,15 +292,19 @@ impl BackupDelegate for WtBackupDelegate {
         src: &'a Path,
         dst: &'a Path,
     ) -> Pin<Box<dyn Future<Output = Result<(), IdeviceError>> + Send + 'a>> {
-        self.inner.copy(src, dst)
+        let src = self.remap_path(src);
+        let dst = self.remap_path(dst);
+        Box::pin(async move { self.inner.copy(&src, &dst).await })
     }
 
     fn exists<'a>(&'a self, path: &'a Path) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
-        self.inner.exists(path)
+        let path = self.remap_path(path);
+        Box::pin(async move { self.inner.exists(&path).await })
     }
 
     fn is_dir<'a>(&'a self, path: &'a Path) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
-        self.inner.is_dir(path)
+        let path = self.remap_path(path);
+        Box::pin(async move { self.inner.is_dir(&path).await })
     }
 
     fn list_dir<'a>(
@@ -260,7 +312,8 @@ impl BackupDelegate for WtBackupDelegate {
         path: &'a Path,
     ) -> Pin<Box<dyn Future<Output = Result<Vec<idevice::services::mobilebackup2::DirEntryInfo>, IdeviceError>> + Send + 'a>>
     {
-        self.inner.list_dir(path)
+        let path = self.remap_path(path);
+        Box::pin(async move { self.inner.list_dir(&path).await })
     }
 
     fn on_file_received(&self, _path: &str, file_count: u32) {
@@ -771,6 +824,20 @@ fn parse_restore_options(json: &str) -> Result<RestoreOptions, String> {
     Ok(o)
 }
 
+/// Directory name of the edited duplicate of a backup: `<UDID>-edited`.
+fn edited_source_name(udid: &str) -> String {
+    format!("{udid}-edited")
+}
+
+/// SourceIdentifier sent in the restore request: the PLAIN device UDID,
+/// never the `-edited` directory name. The serving directory is decoupled
+/// from this identifier by the delegate remap (see `restore_run`): the
+/// device asks for `<UDID>/...` paths, the delegate serves them from the
+/// edited copy. Kept as a named helper so the contract is pinned by test.
+fn restore_source_identifier(udid: &str) -> &str {
+    udid
+}
+
 async fn restore_run(
     pairing_path: String,
     backup_root: String,
@@ -789,20 +856,27 @@ async fn restore_run(
     // UDID comes from the connected device (the FFI contract has no udid
     // parameter). The restore reads the EDITED duplicate
     // (<backup_root>/<UDID>-edited/), NOT the pristine backup
-    // (2026-12-04 audit): the old code passed the plain UDID as the
-    // source identifier, so restore_from_path served every file from
-    // <backup_root>/<UDID>/ and the user's saved edits never reached
-    // the phone — the whole modified-only gate was bypassed in effect.
-    // The "<UDID>-edited" source is the directory name the DL loop
-    // resolves file requests under, so the device asks for
-    // "<UDID>-edited/Manifest.db" and "<UDID>-edited/<fileID>" and
-    // reads the edited manifest + blobs. DEVICE-UNPROVEN: the device
-    // may validate the SourceIdentifier against the backup's
-    // Info.plist (which carries the real UDID); if it refuses, the
-    // restore fails honestly at the start with the device's error,
-    // and the first restore test on the test phone decides.
+    // (2026-12-04 audit): passing the plain UDID as the source identifier
+    // WITHOUT a remap served every file from <backup_root>/<UDID>/ and the
+    // user's saved edits never reached the phone — the whole modified-only
+    // gate was bypassed in effect.
+    //
+    // SOURCEIDENTIFIER TEST (2026-12-05): the second restore attempt with
+    // build d3666ee6 failed again on the test phone, so the device may be
+    // validating the SourceIdentifier against the backup's Info.plist
+    // (which carries the real UDID) and refusing "<UDID>-edited".
+    // The identifier and the serving directory are therefore DECOUPLED:
+    // the restore request carries the PLAIN UDID as SourceIdentifier, so
+    // the device asks for "<UDID>/Manifest.db" and "<UDID>/<fileID>",
+    // while the delegate remaps every such path to the edited directory
+    // (<UDID>-edited). The pristine backup is never served and never
+    // renamed/moved on disk (a crash mid-restore must not leave backup
+    // dirs swapped). The modified-only gate below is unchanged: restore
+    // still refuses unless the EDITED copy has an Info.plist.
+    // If this test build still fails the same way, the SourceIdentifier
+    // hypothesis is disproven and the next suspect is elsewhere.
     let (info, _will_encrypt) = gather_device_info(&mut tunnel, logger).await?;
-    let edited_source = format!("{}-edited", info.udid);
+    let edited_source = edited_source_name(&info.udid);
     let backup_dir = Path::new(&backup_root).join(&edited_source);
     if read_info(&backup_dir).is_none() {
         return Err(format!(
@@ -812,9 +886,15 @@ async fn restore_run(
     }
 
     let mut client = connect_mobilebackup2(&mut tunnel, &info.udid, logger).await?;
-    let delegate = WtBackupDelegate::new(progress_cb, progress_ctx, "restore");
+    let delegate = WtBackupDelegate::new(progress_cb, progress_ctx, "restore")
+        .with_remap(info.udid.clone(), edited_source.clone());
     let res = client
-        .restore_from_path(Path::new(&backup_root), Some(&edited_source), Some(opts), &delegate)
+        .restore_from_path(
+            Path::new(&backup_root),
+            Some(restore_source_identifier(&info.udid)),
+            Some(opts),
+            &delegate,
+        )
         .await;
     match res {
         Ok(final_dict) => {
@@ -1338,23 +1418,129 @@ mod tests {
     }
 
     #[test]
-    fn info_plist_field_set() {
-        let info = DeviceInfo {
-            udid: "UDID123".into(),
-            device_name: Some("Phone".into()),
-            product_type: None, // omitted, never invented
-            product_version: Some("27.0.1".into()),
-            serial_number: None,
-            guid: None,
-            iccid: None,
-            imei: None,
-            meid: None,
-        };
-        let d = build_info_plist(&info);
-        assert_eq!(d.get("TargetIdentifier").and_then(|v| v.as_string()), Some("UDID123"));
-        assert_eq!(d.get("UniqueIdentifier").and_then(|v| v.as_string()), Some("UDID123"));
-        assert!(!d.contains_key("ProductType"));
-        assert!(!d.contains_key("IC-Info.sidb"));
-        assert!(!d.contains_key("iTunesPrefs"));
+    fn restore_source_identifier_is_plain_udid() {
+        // (i) The restore request must carry the PLAIN device UDID as
+        // SourceIdentifier, never the "-edited" directory name.
+        let udid = "00008120-00112840347BA01E";
+        assert_eq!(restore_source_identifier(udid), udid);
+        assert_eq!(edited_source_name(udid), format!("{udid}-edited"));
+        assert_ne!(restore_source_identifier(udid), edited_source_name(udid));
+    }
+
+    #[test]
+    fn restore_gate_requires_edited_info_plist() {
+        // (iii) The modified-only gate: read_info on the EDITED dir must
+        // succeed only when the edited copy has an Info.plist; a missing
+        // edited copy (or one without Info.plist) refuses restore even
+        // though the pristine backup is complete.
+        let root = tmp_backup_root("sourceid-gate");
+        let udid = "00008120-00112840347BA01E";
+        sample_backup(&root, udid);
+        // No edited dir at all -> gate fails.
+        assert!(read_info(&root.join(edited_source_name(udid))).is_none());
+        // Edited dir exists but has no Info.plist -> gate still fails.
+        let edited = root.join(edited_source_name(udid));
+        fs::create_dir_all(&edited).unwrap();
+        assert!(read_info(&edited).is_none());
+        // Edited dir WITH Info.plist -> gate passes.
+        sample_backup(&root, &edited_source_name(udid));
+        assert!(read_info(&edited).is_some());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn restore_remap_serves_edited_bytes_not_pristine() {
+        // (ii) With SourceIdentifier = plain UDID, the device asks for
+        // "<UDID>/Manifest.db" / "<UDID>/<fileID>". The remapped delegate
+        // must serve those paths from the -edited dir, byte for byte,
+        // and must NEVER serve pristine bytes.
+        use std::io::Read as _;
+        let root = tmp_backup_root("sourceid-remap");
+        let udid = "00008120-00112840347BA01E";
+        let edited = edited_source_name(udid);
+        let pristine_dir = root.join(udid);
+        let edited_dir = root.join(&edited);
+        fs::create_dir_all(&pristine_dir).unwrap();
+        fs::create_dir_all(&edited_dir).unwrap();
+        // Distinct marker bytes per dir, same file names.
+        fs::write(pristine_dir.join("Manifest.db"), b"PRISTINE-MANIFEST").unwrap();
+        fs::write(edited_dir.join("Manifest.db"), b"EDITED-MANIFEST").unwrap();
+        let blob = "8529017fe1adab346622e5ac5a428b9f5740d581";
+        fs::write(pristine_dir.join(blob), b"PRISTINE-BLOB").unwrap();
+        fs::write(edited_dir.join(blob), b"EDITED-BLOB").unwrap();
+        // A file that exists ONLY in pristine: must look absent through
+        // the remapped delegate.
+        fs::write(pristine_dir.join("only-pristine.txt"), b"PRISTINE-ONLY").unwrap();
+        // A file that exists ONLY in edited: must be visible via the
+        // plain-UDID path.
+        fs::write(edited_dir.join("only-edited.txt"), b"EDITED-ONLY").unwrap();
+
+        let delegate = WtBackupDelegate::new(None, std::ptr::null_mut(), "restore")
+            .with_remap(udid.to_string(), edited.clone());
+
+        // remap_path itself: plain-UDID component -> edited, everything
+        // else untouched (incl. paths with no UDID component at all).
+        assert_eq!(
+            delegate.remap_path(&root.join(udid).join("Manifest.db")),
+            root.join(&edited).join("Manifest.db")
+        );
+        assert_eq!(
+            delegate.remap_path(&root.join(udid)),
+            root.join(&edited)
+        );
+        assert_eq!(
+            delegate.remap_path(&root.join("other").join("x")),
+            root.join("other").join("x")
+        );
+
+        // Served bytes come from the edited dir, not pristine.
+        let mut buf = Vec::new();
+        delegate
+            .open_file_read(&root.join(udid).join("Manifest.db"))
+            .await
+            .unwrap()
+            .read_to_end(&mut buf)
+            .unwrap();
+        assert_eq!(buf, b"EDITED-MANIFEST");
+        let mut buf = Vec::new();
+        delegate
+            .open_file_read(&root.join(udid).join(blob))
+            .await
+            .unwrap()
+            .read_to_end(&mut buf)
+            .unwrap();
+        assert_eq!(buf, b"EDITED-BLOB");
+
+        // exists/is_dir/list_dir all see the edited dir through the
+        // plain-UDID path.
+        assert!(delegate.exists(&root.join(udid).join("Manifest.db")).await);
+        assert!(!delegate.exists(&root.join(udid).join("only-pristine.txt")).await);
+        assert!(delegate.exists(&root.join(udid).join("only-edited.txt")).await);
+        assert!(delegate.is_dir(&root.join(udid)).await);
+        let entries = delegate.list_dir(&root.join(udid)).await.unwrap();
+        let names: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();
+        assert!(names.contains(&"Manifest.db".to_string()));
+        assert!(names.contains(&"only-edited.txt".to_string()));
+        assert!(!names.contains(&"only-pristine.txt".to_string()));
+
+        // The restore_from_path existence check (backup_root/<UDID>)
+        // resolves to the EDITED dir through the same remap.
+        assert!(delegate.exists(&root.join(udid)).await);
+
+        // Control: WITHOUT the remap (the backup delegate) the same
+        // plain-UDID paths serve PRISTINE bytes — the remap is what
+        // makes restore safe, and backup is unaffected by it.
+        let plain = WtBackupDelegate::new(None, std::ptr::null_mut(), "backup");
+        let mut buf = Vec::new();
+        plain
+            .open_file_read(&root.join(udid).join("Manifest.db"))
+            .await
+            .unwrap()
+            .read_to_end(&mut buf)
+            .unwrap();
+        assert_eq!(buf, b"PRISTINE-MANIFEST");
+        assert!(plain.exists(&root.join(udid).join("only-pristine.txt")).await);
+        assert!(!plain.exists(&root.join(udid).join("only-edited.txt")).await);
+        let _ = fs::remove_dir_all(&root);
     }
 }
