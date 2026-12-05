@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Disable Full Liquid Glass page (Phase 1 + Phase 2 + Phase 3)
 //
@@ -1054,6 +1055,7 @@ struct FullBackupFileDetailView: View {
     let backup: FullBackupSummary
     let entry: FullBackupFileEntry
 
+    @Environment(\.dismiss) private var dismiss
     @State private var blobData: Data? = nil
     @State private var blobMissing = false
     @State private var inspectorDump: String? = nil
@@ -1066,6 +1068,10 @@ struct FullBackupFileDetailView: View {
     @State private var prepareError: String? = nil
     @State private var showRestorePrompt = false
     @State private var showRestoreConfirm = false
+    @State private var showDeleteFileConfirm = false
+    @State private var isDeletingFile = false
+    @State private var deleteFileMessage: String? = nil
+    @State private var deleteFileFailed = false
 
     /// True when the blob in the edited copy differs from the
     /// pristine blob — i.e. this file has a saved edit.
@@ -1242,6 +1248,43 @@ struct FullBackupFileDetailView: View {
                     }
                 }
             }
+
+            // Delete this one file from the EDITED duplicate
+            // only — the pristine backup is never touched.
+            // After a delete, Add File accepts the same path
+            // again, so a bad add (for example an empty file)
+            // can be fixed without deleting the whole backup.
+            // Folders cannot be deleted (their children rows
+            // would be orphaned).
+            if entry.flags == 1 {
+                WTSectionCard(
+                    header: wtLang.tr("Delete File"),
+                    footer: wtLang.tr("This deletes the file from the edited backup only. The pristine backup is never touched.")
+                ) {
+                    Button {
+                        showDeleteFileConfirm = true
+                    } label: {
+                        Label(isDeletingFile ? wtLang.tr("Deleting…") : wtLang.tr("Delete File"), systemImage: "trash")
+                            .foregroundStyle(.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isDeletingFile)
+                }
+
+                if let deleteFileMessage {
+                    WTSectionCard {
+                        Text(deleteFileMessage)
+                            .font(.caption)
+                            .foregroundStyle(deleteFileFailed ? .orange : .secondary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                    }
+                }
+            }
         }
         .navigationTitle(entry.relativePath)
         .navigationBarTitleDisplayMode(.inline)
@@ -1258,6 +1301,14 @@ struct FullBackupFileDetailView: View {
         }
         .sheet(isPresented: $showRestoreConfirm) {
             FullBackupRestoreConfirmView(backup: backup, modifiedFiles: manager.modifiedFiles(udid: backup.udid))
+        }
+        .alert(wtLang.tr("Delete this file?"), isPresented: $showDeleteFileConfirm) {
+            Button(wtLang.tr("Delete"), role: .destructive) {
+                deleteFile()
+            }
+            Button(wtLang.tr("Cancel"), role: .cancel) {}
+        } message: {
+            Text(wtLang.tr("This deletes %@ from the edited backup only. The pristine backup is never touched. It cannot be undone.", "\(entry.domain)/\(entry.relativePath)"))
         }
     }
 
@@ -1341,6 +1392,51 @@ struct FullBackupFileDetailView: View {
         }
     }
 
+    /// Delete this file from the edited duplicate (the
+    /// edited copy is prepared first when it does not exist
+    /// yet, exactly like Open in Plist Editor). On success
+    /// the detail view dismisses — the browser re-reads the
+    /// manifest on appear, so the deleted file is gone from
+    /// the list and Add File accepts the path again.
+    private func deleteFile() {
+        guard !isDeletingFile else { return }
+        isDeletingFile = true
+        deleteFileMessage = nil
+        deleteFileFailed = false
+        let domain = entry.domain
+        let relativePath = entry.relativePath
+        manager.prepareEditedCopy(for: backup.udid) { result in
+            switch result {
+            case .failure(let error):
+                Task { @MainActor in
+                    self.isDeletingFile = false
+                    self.deleteFileMessage = error.message
+                    self.deleteFileFailed = true
+                }
+            case .success(let dir):
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let deleteResult = FullBackupManifestWriter.deleteFile(
+                        backupDir: dir, domain: domain, relativePath: relativePath
+                    )
+                    Task { @MainActor in
+                        self.isDeletingFile = false
+                        switch deleteResult {
+                        case .success(let message):
+                            self.deleteFileMessage = message
+                            self.deleteFileFailed = false
+                            print("[FullBackup] delete file: \(message)")
+                            self.dismiss()
+                        case .failure(let error):
+                            self.deleteFileMessage = error.message
+                            self.deleteFileFailed = true
+                            print("[FullBackup] delete file failed: \(error.message)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Text when the blob decodes as UTF-8 and holds no NUL
     /// bytes (a binary file that happens to decode is not
     /// shown as text).
@@ -1371,10 +1467,14 @@ struct FullBackupTextViewerView: View {
 
 // MARK: - Add file to the edited backup
 //
-// New blob + new Manifest.db row. The content is typed as
-// text (plist / text adds). The add writes into the edited
-// copy for real; whether the device accepts it on restore
-// is unverified until a restore is tested.
+// New blob + new Manifest.db row. The content comes from a
+// file the user picks (Choose File) — its RAW BYTES become
+// the blob, so a .plist arrives byte-exact. There is no
+// copy-paste in this flow: the tester saves the file to
+// Files first (for example from Telegram), then picks it
+// here. The add writes into the edited copy for real;
+// whether the device accepts it on restore is unverified
+// until a restore is tested.
 
 struct FullBackupAddFileSheet: View {
     @EnvironmentObject private var wtLang: WTLangStore
@@ -1384,7 +1484,9 @@ struct FullBackupAddFileSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var domain = "HomeDomain"
     @State private var relativePath = ""
-    @State private var content = ""
+    @State private var chosenFileName: String? = nil
+    @State private var chosenData: Data? = nil
+    @State private var showFileImporter = false
     @State private var message: String? = nil
     @State private var failed = false
     @State private var isWorking = false
@@ -1397,7 +1499,7 @@ struct FullBackupAddFileSheet: View {
             WTGlassPage {
                 WTSectionCard(
                     header: wtLang.tr("Add File"),
-                    footer: wtLang.tr("This edit is saved into the backup. Whether the device accepts it on restore is unverified until a restore is tested.")
+                    footer: wtLang.tr("Save the file to Files first (for example from Telegram), then choose it here. This edit is saved into the backup. Whether the device accepts it on restore is unverified until a restore is tested.")
                 ) {
                     VStack(alignment: .leading, spacing: 0) {
                         TextField("HomeDomain", text: $domain)
@@ -1413,11 +1515,28 @@ struct FullBackupAddFileSheet: View {
                             .padding(.horizontal, 14)
                             .padding(.vertical, 11)
                         Divider().padding(.leading, 14)
-                        TextEditor(text: $content)
-                            .font(.system(.body, design: .monospaced))
-                            .frame(minHeight: 160)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
+                        Button {
+                            showFileImporter = true
+                        } label: {
+                            HStack {
+                                Image(systemName: "doc.badge.plus")
+                                    .foregroundStyle(.secondary)
+                                Text(chosenFileName ?? wtLang.tr("Choose File"))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .foregroundStyle(chosenFileName == nil ? .secondary : .primary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                if let data = chosenData {
+                                    Text(ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
 
@@ -1440,9 +1559,27 @@ struct FullBackupAddFileSheet: View {
                             .padding(.vertical, 11)
                             .contentShape(Rectangle())
                     }
-                    .disabled(isWorking || isPreparingCopy
+                    .disabled(isWorking || isPreparingCopy || chosenData == nil
                         || domain.trimmingCharacters(in: .whitespaces).isEmpty
                         || relativePath.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+
+                // Generate the verified Global.plist in-app —
+                // no file to pick, no paste: the app writes the
+                // exact bytes itself (see generateGlobalPlist).
+                WTSectionCard(
+                    header: wtLang.tr("Generate Global.plist"),
+                    footer: wtLang.tr("Creates the verified Global.plist that turns Liquid Glass off and adds it as SystemPreferencesDomain / FeatureFlags/Global.plist.")
+                ) {
+                    Button {
+                        generateGlobalPlist()
+                    } label: {
+                        Text(isWorking ? wtLang.tr("Saving…") : wtLang.tr("Generate Global.plist"))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 11)
+                            .contentShape(Rectangle())
+                    }
+                    .disabled(isWorking || isPreparingCopy)
                 }
             }
             .navigationTitle(wtLang.tr("Add File"))
@@ -1450,6 +1587,20 @@ struct FullBackupAddFileSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(wtLang.tr("Cancel")) { dismiss() }
+                }
+            }
+            // Any file can be picked — Add File is generic.
+            // The writer validates the bytes (empty refused;
+            // a .plist target must parse as a property list)
+            // before writing anything.
+            .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
+                switch result {
+                case .success(let urls):
+                    guard let url = urls.first else { return }
+                    readChosenFile(url)
+                case .failure(let error):
+                    message = "Could not open the file picker (\(error.localizedDescription))."
+                    failed = true
                 }
             }
             // Same "Ready to restore?" popup as after Save
@@ -1466,15 +1617,43 @@ struct FullBackupAddFileSheet: View {
         }
     }
 
-    private func addFile() {
+    /// Read the picked file's raw bytes into the sheet.
+    /// An empty file is refused at pick time (the writer
+    /// refuses it again — this is only the early message).
+    /// A .plist target is validated by the writer on Add.
+    private func readChosenFile(_ url: URL) {
+        guard url.startAccessingSecurityScopedResource() else {
+            message = "Could not read the chosen file."
+            failed = true
+            return
+        }
+        defer { url.stopAccessingSecurityScopedResource() }
+        guard let data = try? Data(contentsOf: url) else {
+            message = "Could not read the chosen file."
+            failed = true
+            return
+        }
+        guard !data.isEmpty else {
+            message = "The chosen file is empty — choose a file with content."
+            failed = true
+            return
+        }
+        chosenFileName = url.lastPathComponent
+        chosenData = data
+        message = nil
+        failed = false
+    }
+
+    /// Shared edited-copy write for Add File and Generate:
+    /// prepare the edited duplicate, run the writer on a
+    /// background queue, report the result. On success the
+    /// "Ready to restore?" popup offers the restore flow.
+    private func runEditedWrite(_ work: @escaping (URL) -> Result<String, FullBackupManifestError>, logLabel: String) {
         guard !isWorking else { return }
         isWorking = true
         isPreparingCopy = true
         message = nil
         failed = false
-        let domain = domain.trimmingCharacters(in: .whitespaces)
-        let relativePath = relativePath.trimmingCharacters(in: .whitespaces)
-        let data = Data(content.utf8)
         manager.prepareEditedCopy(for: backup.udid) { result in
             switch result {
             case .failure(let error):
@@ -1486,27 +1665,51 @@ struct FullBackupAddFileSheet: View {
                 }
             case .success(let dir):
                 DispatchQueue.global(qos: .userInitiated).async {
-                    let addResult = FullBackupManifestWriter.addFile(
-                        backupDir: dir, domain: domain, relativePath: relativePath, data: data
-                    )
+                    let writeResult = work(dir)
                     Task { @MainActor in
                         self.isWorking = false
                         self.isPreparingCopy = false
-                        switch addResult {
+                        switch writeResult {
                         case .success(let message):
                             self.message = message
                             self.failed = false
-                            print("[FullBackup] add file: \(message)")
+                            print("[FullBackup] \(logLabel): \(message)")
                             self.showRestorePrompt = true
                         case .failure(let error):
                             self.message = error.message
                             self.failed = true
-                            print("[FullBackup] add file failed: \(error.message)")
+                            print("[FullBackup] \(logLabel) failed: \(error.message)")
                         }
                     }
                 }
             }
         }
+    }
+
+    private func addFile() {
+        guard let data = chosenData, !data.isEmpty else {
+            message = "Choose a file first."
+            failed = true
+            return
+        }
+        let domain = domain.trimmingCharacters(in: .whitespaces)
+        let relativePath = relativePath.trimmingCharacters(in: .whitespaces)
+        runEditedWrite({ dir in
+            FullBackupManifestWriter.addFile(
+                backupDir: dir, domain: domain, relativePath: relativePath, data: data
+            )
+        }, logLabel: "add file")
+    }
+
+    /// Generate the verified Global.plist in-app and add it
+    /// as SystemPreferencesDomain / FeatureFlags/Global.plist
+    /// (same write path as Add File). Refuses honestly when
+    /// the file already exists — delete it first, then
+    /// generate again.
+    private func generateGlobalPlist() {
+        runEditedWrite({ dir in
+            FullBackupManifestWriter.generateGlobalPlist(backupDir: dir)
+        }, logLabel: "generate Global.plist")
     }
 }
 

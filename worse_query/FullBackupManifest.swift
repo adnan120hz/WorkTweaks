@@ -862,6 +862,36 @@ enum FullBackupManifestWriter {
         guard backupDir.lastPathComponent.hasSuffix("-edited") else {
             return .failure(FullBackupManifestError(message: "Refusing to add a file to a pristine backup — files are added only to the edited duplicate."))
         }
+        // Validation FIRST (2026-12-05 Add File fix): nothing
+        // is written — no row, no blob — for content that
+        // cannot be a real file. The tester added an empty
+        // Global.plist (the paste failed silently and the
+        // editor was empty) and the 0-byte row stuck in the
+        // backup: Add File refused the path afterwards and
+        // the app had no way to remove one file. An empty
+        // file is refused here; a .plist must also parse as
+        // a property list. The UI pre-checks the same
+        // conditions, but this guard is load-bearing — the
+        // writer never trusts its caller.
+        guard !data.isEmpty else {
+            return .failure(FullBackupManifestError(message: "The file is empty — choose a file with content first, then tap Add File. Nothing was added."))
+        }
+        if relativePath.lowercased().hasSuffix(".plist") {
+            // A whitespace-only file is not a plist on any
+            // platform. (Linux's parser leniently accepts it
+            // — the harness caught this — so refuse it
+            // explicitly instead of trusting the parser
+            // alone.)
+            let whitespaceOnly = data.allSatisfy { $0 == 0x20 || $0 == 0x09 || $0 == 0x0A || $0 == 0x0D }
+            guard !whitespaceOnly else {
+                return .failure(FullBackupManifestError(message: "The file is empty — choose a file with content first, then tap Add File. Nothing was added."))
+            }
+            do {
+                _ = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
+            } catch {
+                return .failure(FullBackupManifestError(message: "The file is not a valid property list (\(error.localizedDescription)) — nothing was added."))
+            }
+        }
         let template: FullBackupTemplate
         switch resolveTemplateValues(backupDir: backupDir) {
         case .success(let resolved): template = resolved
@@ -947,6 +977,230 @@ enum FullBackupManifestWriter {
         }
         return .success("Added \(domain)/\(relativePath) (\(data.count) bytes) to the edited backup.")
     }
+
+    /// Delete ONE file from the EDITED duplicate: remove its
+    /// Files row, delete its blob file, rebuild Manifest.mbdx.
+    /// The pristine backup is never touched — the `-edited`
+    /// guard refuses any other dir, and the blob removed is
+    /// the one inside this dir.
+    ///
+    /// Only file rows (flags 1) can be deleted. A directory
+    /// row (flags 2) is refused honestly: deleting it would
+    /// orphan its children rows. A missing blob file is
+    /// tolerated (the row is the record — an empty Add File
+    /// wrote a row whose blob never landed on disk) and the
+    /// row is still deleted. After a delete, Add File accepts
+    /// the same path again, so a bad add can be fixed without
+    /// deleting the whole backup.
+    static func deleteFile(backupDir: URL, domain: String, relativePath: String) -> Result<String, FullBackupManifestError> {
+        guard backupDir.lastPathComponent.hasSuffix("-edited") else {
+            return .failure(FullBackupManifestError(message: "Refusing to delete a file from a pristine backup — files are deleted only from the edited duplicate."))
+        }
+        let fileID = FullBackupHash.fileID(domain: domain, relativePath: relativePath)
+        let entries: [FullBackupFileEntry]
+        do {
+            entries = try FullBackupManifestReader.listFiles(backupDir: backupDir)
+        } catch let error as FullBackupManifestError {
+            return .failure(error)
+        } catch {
+            return .failure(FullBackupManifestError(message: "Manifest.db could not be listed, so the file could not be found — nothing was deleted."))
+        }
+        guard let entry = entries.first(where: { $0.fileID == fileID }) else {
+            return .failure(FullBackupManifestError(message: "No file at \(domain)/\(relativePath) in this backup — nothing was deleted."))
+        }
+        guard entry.flags == 1 else {
+            return .failure(FullBackupManifestError(message: "\(domain)/\(relativePath) is a folder, not a file — folders cannot be deleted. Nothing was deleted."))
+        }
+        let mbdxURL = backupDir.appendingPathComponent("Manifest.mbdx")
+        let mbdxExists = FileManager.default.fileExists(atPath: mbdxURL.path)
+
+        let dbPath = backupDir.appendingPathComponent("Manifest.db").path
+        var handle: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX
+        guard dbPath.withCString({ sqlite3_open_v2($0, &handle, flags, nil) }) == SQLITE_OK,
+              let handle else {
+            if let handle { FullBackupManifestDirectReader.closeSQLite(handle) }
+            return .failure(FullBackupManifestError(message: "Manifest.db in the edited copy could not be opened for writing — nothing was deleted."))
+        }
+        defer { FullBackupManifestDirectReader.closeSQLite(handle) }
+        sqlite3_busy_timeout(handle, 5000)
+
+        var delete: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, "DELETE FROM Files WHERE fileID = ?", -1, &delete, nil) == SQLITE_OK,
+              let delete else {
+            return .failure(FullBackupManifestError(message: "The Manifest.db delete could not be prepared (\(sqliteMessage(handle))) — nothing was deleted."))
+        }
+        defer { sqlite3_finalize(delete) }
+        sqlite3_bind_text(delete, 1, fileID, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        guard sqlite3_step(delete) == SQLITE_DONE, sqlite3_changes(handle) == 1 else {
+            return .failure(FullBackupManifestError(message: "The Manifest.db delete did not remove exactly one row — nothing was deleted."))
+        }
+        // The blob may already be missing (an empty Add File
+        // wrote a row whose blob never landed); the row is
+        // the record, so a missing blob does not fail the
+        // delete.
+        let blobURL = backupDir.appendingPathComponent(fileID)
+        try? FileManager.default.removeItem(at: blobURL)
+        print("[FullBackup] deleted \(domain)/\(relativePath) (\(fileID)) from the edited backup")
+        if mbdxExists {
+            guard rebuildMbdx(backupDir: backupDir) else {
+                return .failure(FullBackupManifestError(message: "The file was deleted, but Manifest.mbdx could not be rebuilt — re-duplicate from the pristine backup before editing again."))
+            }
+        }
+        return .success("Deleted \(domain)/\(relativePath) from the edited backup.")
+    }
+
+    /// Generate the verified minimal Global.plist and add it
+    /// as SystemPreferencesDomain/FeatureFlags/Global.plist in
+    /// the EDITED duplicate — the same write path as Add File
+    /// (validation, row, blob, mbdx rebuild). The content is
+    /// the minimal 15-flag file (all Solarium Enabled: False),
+    /// byte-identical to the verified file (sha256
+    /// 428b223a015d336801975f99dba502384a917cefdc282f31a6347881a9e86025).
+    /// Refuses honestly when the file already exists — delete
+    /// it first (file detail -> Delete File), then generate
+    /// again. Never overwrites silently.
+    static func generateGlobalPlist(backupDir: URL) -> Result<String, FullBackupManifestError> {
+        guard backupDir.lastPathComponent.hasSuffix("-edited") else {
+            return .failure(FullBackupManifestError(message: "Refusing to generate Global.plist into a pristine backup — files are added only to the edited duplicate."))
+        }
+        let domain = "SystemPreferencesDomain"
+        let relativePath = "FeatureFlags/Global.plist"
+        let fileID = FullBackupHash.fileID(domain: domain, relativePath: relativePath)
+        // The specific refusal (not addFile's generic one):
+        // the tester must delete the existing file first.
+        if FullBackupManifestReader.fileBlob(backupDir: backupDir, fileID: fileID) != nil
+            || FileManager.default.fileExists(atPath: backupDir.appendingPathComponent(fileID).path) {
+            return .failure(FullBackupManifestError(message: "FeatureFlags/Global.plist already exists in this backup — delete it first (open the file and tap Delete File), then generate again. Nothing was changed."))
+        }
+        return addFile(backupDir: backupDir, domain: domain, relativePath: relativePath, data: generatedGlobalPlistData)
+    }
+
+    /// The verified minimal Global.plist, embedded verbatim
+    /// (1,844 bytes, 15 flags, 10 domains — from the friend's
+    /// iOS 26.6 file, True entries removed). The literal lines
+    /// below sit at column 0 on purpose: a multi-line string
+    /// literal keeps its lines exactly, so any indentation
+    /// added here would change the bytes. The harness proves
+    /// byte-identity against the file on disk (sha256).
+    static let generatedGlobalPlistXML = """
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AppleMediaServices</key>
+	<dict>
+		<key>Solarium</key>
+		<dict>
+			<key>Enabled</key>
+			<false/>
+		</dict>
+	</dict>
+	<key>Contacts</key>
+	<dict>
+		<key>avatar_editor_swiftui</key>
+		<dict>
+			<key>Enabled</key>
+			<false/>
+		</dict>
+		<key>avatar_swiftui</key>
+		<dict>
+			<key>Enabled</key>
+			<false/>
+		</dict>
+		<key>contact_card_swiftui</key>
+		<dict>
+			<key>Enabled</key>
+			<false/>
+		</dict>
+	</dict>
+	<key>DocumentCamera</key>
+	<dict>
+		<key>CaptureLiquidGlass</key>
+		<dict>
+			<key>Enabled</key>
+			<false/>
+		</dict>
+	</dict>
+	<key>IconServices</key>
+	<dict>
+		<key>EnhancedGlass</key>
+		<dict>
+			<key>Enabled</key>
+			<false/>
+		</dict>
+		<key>SolariumCornerRadius</key>
+		<dict>
+			<key>Enabled</key>
+			<false/>
+		</dict>
+	</dict>
+	<key>Mail</key>
+	<dict>
+		<key>SolariumSearch</key>
+		<dict>
+			<key>Enabled</key>
+			<false/>
+		</dict>
+	</dict>
+	<key>Photos</key>
+	<dict>
+		<key>Lemonade</key>
+		<dict>
+			<key>Enabled</key>
+			<false/>
+		</dict>
+		<key>SolariumGridMagicPocket</key>
+		<dict>
+			<key>Enabled</key>
+			<false/>
+		</dict>
+	</dict>
+	<key>PreferencesFramework</key>
+	<dict>
+		<key>ForcedRetailKioskMode</key>
+		<dict>
+			<key>Enabled</key>
+			<false/>
+		</dict>
+	</dict>
+	<key>Sharing</key>
+	<dict>
+		<key>ShareSheetSolarium</key>
+		<dict>
+			<key>Enabled</key>
+			<false/>
+		</dict>
+	</dict>
+	<key>SpringBoard</key>
+	<dict>
+		<key>SolariumElasticHUD</key>
+		<dict>
+			<key>Enabled</key>
+			<false/>
+		</dict>
+		<key>SwiftUITimeAnimation</key>
+		<dict>
+			<key>Enabled</key>
+			<false/>
+		</dict>
+	</dict>
+	<key>SwiftUI</key>
+	<dict>
+		<key>Solarium</key>
+		<dict>
+			<key>Enabled</key>
+			<false/>
+		</dict>
+	</dict>
+</dict>
+</plist>
+"""
+
+    /// The embedded Global.plist as bytes, byte-identical to
+    /// the verified minimal file (the literal drops the file's
+    /// trailing newline, so it is appended back here).
+    static let generatedGlobalPlistData: Data = Data((generatedGlobalPlistXML + "\n").utf8)
 
     /// Add a new DIRECTORY to the EDITED duplicate: insert
     /// a Files row whose MBFile archive is built from
