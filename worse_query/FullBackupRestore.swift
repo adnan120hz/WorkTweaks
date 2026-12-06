@@ -242,7 +242,7 @@ enum FullBackupRestore {
         for entry in entries { flagsByID[entry.fileID] = entry.flags }
         for file in modified {
             guard flagsByID[file.fileID] == 1 else { continue }
-            let blobURL = backupDir.appendingPathComponent(file.fileID)
+            let blobURL = FullBackupManifestReader.blobURL(backupDir: backupDir, fileID: file.fileID)
             guard FileManager.default.fileExists(atPath: blobURL.path) else {
                 return .failure(.preCheckFailed("The edited file \(file.domain)/\(file.relativePath) has no blob in the edited backup — refusing to restore."))
             }

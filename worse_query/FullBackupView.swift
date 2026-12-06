@@ -1140,7 +1140,7 @@ struct FullBackupFileDetailView: View {
     }
 
     private var editedBlobURL: URL {
-        manager.editedDir(for: backup.udid).appendingPathComponent(entry.fileID)
+        FullBackupManifestReader.blobURL(backupDir: manager.editedDir(for: backup.udid), fileID: entry.fileID)
     }
 
     var body: some View {
@@ -1412,7 +1412,7 @@ struct FullBackupFileDetailView: View {
                 self.isPreparingCopy = false
                 switch result {
                 case .success(let dir):
-                    self.editedBlobPath = dir.appendingPathComponent(entry.fileID).path
+                    self.editedBlobPath = FullBackupManifestReader.blobURL(backupDir: dir, fileID: entry.fileID).path
                     self.showPlistEditor = true
                 case .failure(let message):
                     self.prepareError = message.message

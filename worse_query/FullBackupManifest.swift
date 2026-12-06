@@ -151,9 +151,17 @@ enum FullBackupManifestReader {
     }
 
     /// The blob file on disk, by fileID. Unencrypted backups
-    /// store the raw file bytes under this name.
+    /// store the raw file bytes under the first 2 fileID
+    /// chars (<dir>/<xx>/<fileID>) — that is the layout the
+    /// device itself writes, and the path it requests at
+    /// restore. A flat <dir>/<fileID> path is never found by
+    /// the device (DL_CODE_ERROR_LOCAL -> "Multi status" ->
+    /// restore fails), so every blob path in this feature
+    /// goes through this helper.
     static func blobURL(backupDir: URL, fileID: String) -> URL {
-        backupDir.appendingPathComponent(fileID)
+        backupDir
+            .appendingPathComponent(String(fileID.prefix(2)))
+            .appendingPathComponent(fileID)
     }
 
     /// Decode an MBFile `file` blob into its flat key/value
@@ -825,7 +833,7 @@ enum FullBackupManifestWriter {
         guard backupDir.lastPathComponent.hasSuffix("-edited") else {
             return .failure(FullBackupManifestError(message: "Refusing to write the manifest of a pristine backup — edits commit only into the edited duplicate."))
         }
-        let blobURL = backupDir.appendingPathComponent(fileID)
+        let blobURL = FullBackupManifestReader.blobURL(backupDir: backupDir, fileID: fileID)
         guard let blobData = try? Data(contentsOf: blobURL) else {
             return .failure(FullBackupManifestError(message: "The edited blob file is missing from the edited copy — nothing was committed."))
         }
@@ -959,7 +967,7 @@ enum FullBackupManifestWriter {
         case .failure(let error): return .failure(error)
         }
         let fileID = FullBackupHash.fileID(domain: domain, relativePath: relativePath)
-        let blobURL = backupDir.appendingPathComponent(fileID)
+        let blobURL = FullBackupManifestReader.blobURL(backupDir: backupDir, fileID: fileID)
         guard !FileManager.default.fileExists(atPath: blobURL.path) else {
             return .failure(FullBackupManifestError(message: "A file already exists at \(domain)/\(relativePath) in this backup."))
         }
@@ -1017,6 +1025,14 @@ enum FullBackupManifestWriter {
         ]
         guard let archive = archiveMBFile(record) else {
             return .failure(FullBackupManifestError(message: "The new file's manifest record could not be built — nothing was added."))
+        }
+        // The blob lives in its <xx/> subfolder; create it
+        // first — the .atomic write below fails when the
+        // parent dir does not exist.
+        do {
+            try FileManager.default.createDirectory(at: blobURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        } catch {
+            return .failure(FullBackupManifestError(message: "The new file's folder could not be created — nothing was added."))
         }
         do {
             try data.write(to: blobURL, options: .atomic)
@@ -1110,7 +1126,7 @@ enum FullBackupManifestWriter {
         // wrote a row whose blob never landed); the row is
         // the record, so a missing blob does not fail the
         // delete.
-        let blobURL = backupDir.appendingPathComponent(fileID)
+        let blobURL = FullBackupManifestReader.blobURL(backupDir: backupDir, fileID: fileID)
         try? FileManager.default.removeItem(at: blobURL)
         print("[FullBackup] deleted \(domain)/\(relativePath) (\(fileID)) from the edited backup")
         if mbdxExists {
@@ -1255,7 +1271,7 @@ enum FullBackupManifestWriter {
         // The specific refusal (not addFile's generic one):
         // the tester must delete the existing file first.
         if FullBackupManifestReader.fileBlob(backupDir: backupDir, fileID: fileID) != nil
-            || FileManager.default.fileExists(atPath: backupDir.appendingPathComponent(fileID).path) {
+            || FileManager.default.fileExists(atPath: FullBackupManifestReader.blobURL(backupDir: backupDir, fileID: fileID).path) {
             return .failure(FullBackupManifestError(message: "FeatureFlags/Global.plist already exists in this backup — delete it first (open the file and tap Delete File), then generate again. Nothing was changed."))
         }
         return addFile(backupDir: backupDir, domain: domain, relativePath: relativePath, data: generatedGlobalPlistData)
@@ -2017,7 +2033,7 @@ enum FullBackupModifiedFiles {
            let size = (decoded["Size"] as? NSNumber)?.int64Value {
             return size
         }
-        let blobURL = editedDir.appendingPathComponent(fileID)
+        let blobURL = FullBackupManifestReader.blobURL(backupDir: editedDir, fileID: fileID)
         if let size = (try? FileManager.default.attributesOfItem(atPath: blobURL.path))?[.size] as? NSNumber {
             return size.int64Value
         }

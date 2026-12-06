@@ -825,8 +825,8 @@ final class FullBackupManager: ObservableObject {
     /// Whether the blob in the edited copy differs from the
     /// pristine blob — i.e. this file has a staged edit.
     func isFileStaged(udid: String, fileID: String) -> Bool {
-        let pristine = pristineDir(for: udid).appendingPathComponent(fileID)
-        let edited = editedDir(for: udid).appendingPathComponent(fileID)
+        let pristine = FullBackupManifestReader.blobURL(backupDir: pristineDir(for: udid), fileID: fileID)
+        let edited = FullBackupManifestReader.blobURL(backupDir: editedDir(for: udid), fileID: fileID)
         guard let a = try? Data(contentsOf: pristine),
               let b = try? Data(contentsOf: edited) else { return false }
         return a != b
