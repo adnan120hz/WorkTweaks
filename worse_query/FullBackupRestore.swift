@@ -13,10 +13,10 @@ import WorkTweaksBackupFFI
 // 2026-12-02).
 //
 // Why restore is high risk: it is whole-backup-or-nothing,
-// reboots the device, and the worst case is a failed boot
-// needing a recovery-mode firmware restore (data loss
-// without a valid backup elsewhere). The UI must show the
-// plain-language High Risk confirmation before restore
+// and the worst case is a failed boot (after the manual
+// restart) needing a recovery-mode firmware restore (data
+// loss without a valid backup elsewhere). The UI must show
+// the plain-language High Risk confirmation before restore
 // starts, and restore has never run on any device yet —
 // the first restore on the test phone is the real test.
 
@@ -32,8 +32,10 @@ enum FullBackupRestore {
     /// preRestoreChecks refuses a raw or unmodified backup
     /// before any FFI call runs.
     ///
-    /// Blocks; call off the main thread. The device reboots
-    /// at the end (RestoreShouldReboot).
+    /// Blocks; call off the main thread. The device does NOT
+    /// reboot at the end (RestoreShouldReboot is false) — the
+    /// user restarts the iPhone manually after the restore
+    /// finishes, so the VPN tunnel stays alive throughout.
     static func restore(
         backupDir: URL,
         udid: String,
@@ -266,7 +268,13 @@ enum FullBackupRestore {
     static func restoreOptionsJSON() -> String {
         let options: [String: Any] = [
             "RestoreSystemFiles": true,
-            "RestoreShouldReboot": true,
+            // TEST BUILD (Dima): no auto-reboot. The restore
+            // finishes while the iPhone is still on, so the
+            // VPN tunnel survives it; the user restarts the
+            // iPhone manually afterwards. System files stay
+            // true (see above) — without them the device
+            // skips SystemPreferencesDomain.
+            "RestoreShouldReboot": false,
             "RestoreDontCopyBackup": true,
             "RestorePreserveSettings": true,
             "RemoveItemsNotRestored": false,

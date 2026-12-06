@@ -89,7 +89,7 @@ struct FullBackupView: View {
                             Text(wtLang.tr("High Risk"))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.orange)
-                            Text(wtLang.tr("Restoring a backup replaces everything on this iPhone with the backup and reboots the device. In the worst case, the iPhone will not boot and needs a recovery-mode firmware restore, which erases everything."))
+                            Text(wtLang.tr("Restoring a backup replaces everything on this iPhone with the backup. The iPhone does NOT reboot by itself — restart it manually after the restore finishes. In the worst case, the iPhone will not boot and needs a recovery-mode firmware restore, which erases everything."))
                                 .font(.caption)
                                 .foregroundStyle(.orange)
                                 .fixedSize(horizontal: false, vertical: true)

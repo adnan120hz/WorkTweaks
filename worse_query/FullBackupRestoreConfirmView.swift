@@ -18,9 +18,10 @@ import SwiftUI
 // isRestoring, the success message when restoreStatusMessage
 // is set, the error when restoreError is set.
 //
-// Restore is whole-backup-or-nothing and reboots the device;
-// the High Risk warning on this screen states the worst
-// case in plain language. Restore has never run on any
+// Restore is whole-backup-or-nothing and does NOT reboot the
+// device — the user restarts it manually after the restore
+// finishes; the High Risk warning on this screen states the
+// worst case in plain language. Restore has never run on any
 // device — the first restore on the test phone is the real
 // test, and whether the device accepts the updated Size is
 // answered only by that test.
@@ -114,7 +115,7 @@ struct FullBackupRestoreConfirmView: View {
                         Text(wtLang.tr("High Risk"))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.orange)
-                        Text(wtLang.tr("Restoring a backup replaces everything on this iPhone with the backup and reboots the device. In the worst case, the iPhone will not boot and needs a recovery-mode firmware restore, which erases everything."))
+                        Text(wtLang.tr("Restoring a backup replaces everything on this iPhone with the backup. The iPhone does NOT reboot by itself — restart it manually after the restore finishes. In the worst case, the iPhone will not boot and needs a recovery-mode firmware restore, which erases everything."))
                             .font(.caption)
                             .foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)

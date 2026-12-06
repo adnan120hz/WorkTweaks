@@ -691,7 +691,7 @@ final class FullBackupManager: ObservableObject {
                 self.isRestoring = false
                 switch result {
                 case .success(let message):
-                    self.restoreStatusMessage = L("Restore finished. The iPhone is rebooting.")
+                    self.restoreStatusMessage = L("Restore finished. Restart the iPhone manually now.")
                     print("[FullBackup] restore finished: \(message)")
                 case .failure(let error):
                     let detail: String
