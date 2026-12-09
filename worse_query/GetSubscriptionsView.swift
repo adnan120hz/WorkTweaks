@@ -28,6 +28,11 @@ struct GetSubscriptionsView: View {
     /// True when opened from the Airlift paywall.
     var paywall: Bool = false
 
+    /// Optional paywall message key, set by callers that open this
+    /// sheet for a spent Thermal / Dynamic Island free use. When set,
+    /// the banner shows it instead of the Airlift line.
+    var paywallMessageKey: String? = nil
+
     @State private var code = ""
     @State private var showInvalid = false
 
@@ -48,7 +53,7 @@ struct GetSubscriptionsView: View {
             WTGlassPage {
                 if paywall && !isPremium {
                     WTSectionCard {
-                        Text(wtLang.tr("You've used your 2 free Deploy via Airlift uses — get Premium to keep deploying."))
+                        Text(wtLang.tr(paywallMessageKey ?? "You've used your 2 free Deploy via Airlift uses — get Premium to keep deploying."))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
@@ -62,9 +67,24 @@ struct GetSubscriptionsView: View {
                         Text(wtLang.tr("Premium unlocks unlimited Deploy Package via Airlift — deploy as many times as you want."))
                             .font(.subheadline)
                             .fixedSize(horizontal: false, vertical: true)
+                        Text(wtLang.tr(ThermalDIFreeUse.Action.disableThermal.limitMessageKey))
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(wtLang.tr(ThermalDIFreeUse.Action.enableThermal.limitMessageKey))
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(wtLang.tr(ThermalDIFreeUse.Action.disableDynamicIsland.limitMessageKey))
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(wtLang.tr("The iOS 18 icon pack is Premium only — there is no free use."))
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
                         // The price stays exactly "Rp 5,000
                         // (≈ $0.27)" in every language — a
                         // number, not a translated sentence.
+                        Text(wtLang.tr("Deploy Package File Subscriptions are Premium-only — subscribers get every new game and camera package."))
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
                         Text("Rp 5,000 (≈ $0.27)")
                             .font(.title2.weight(.bold))
                         Text(wtLang.tr("The US dollar price is approximate — 1 USD ≈ Rp 18,360 (December 2026)."))

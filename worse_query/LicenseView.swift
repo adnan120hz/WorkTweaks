@@ -84,7 +84,7 @@ struct LicenseView: View {
                         .padding(.leading, 14)
                     creditRow(
                         title: "Nugget — by leminlimez",
-                        detail: wtLang.tr("The file-based CacheData pattern method used by Enable iPadOS Mode (MobileGestaltCacheDataTweak)."),
+                        detail: wtLang.tr("The file-based CacheData pattern method used by Enable iPadOS Mode (MobileGestaltCacheDataTweak), and the partial-restore mechanisms for Disable Thermal, Disable Dynamic Island and Show Supervision Mode."),
                         url: "https://github.com/leminlimez/Nugget"
                     )
                 }
@@ -154,6 +154,16 @@ struct LicenseView: View {
                     .padding(.vertical, 7)
                     Divider()
                         .padding(.leading, 14)
+                    creditRow(
+                        title: "iOS 18 icon pack — by catwithabaloon",
+                        detail: wtLang.tr("35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0."),
+                        url: "https://github.com/catwithabaloon/iOS-18-icon-pack"
+                    )
+                    creditRow(
+                        title: "Cowabunga Lite — by leminlimez",
+                        detail: wtLang.tr("The WebClip icon-theming mechanism used by the iOS 18 icon pack (HomeDomain Library/WebClips/*.webclip, Info.plist + icon.png)."),
+                        url: "https://github.com/leminlimez/CowabungaLite"
+                    )
                 }
                 .padding(.vertical, 4)
             }
@@ -242,6 +252,16 @@ struct LicenseView: View {
                     Divider()
                         .padding(.leading, 14)
                     LabeledContent("3105 — YangJiii", value: "GPL-3.0")
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                    Divider()
+                        .padding(.leading, 14)
+                    LabeledContent("iOS 18 icon pack — catwithabaloon", value: "GPL-3.0")
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                    Divider()
+                        .padding(.leading, 14)
+                    LabeledContent("Cowabunga Lite — leminlimez", value: "GPL-3.0")
                         .padding(.horizontal, 14)
                         .padding(.vertical, 9)
                 }

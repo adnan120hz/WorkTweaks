@@ -1,16 +1,31 @@
 import SwiftUI
 import Combine
 
-// MARK: - Language system (v7.0)
+// MARK: - Language system (v7.0, 20 languages + System)
 //
-// Nine languages, in the user's order: English (US, the
+// Twenty languages, in the user's order: English (US, the
 // default and main language), Indonesian, Vietnamese,
 // Russian, Chinese (Simplified), Arabic, Brazilian
-// Portuguese, Spanish, French. ("Eu" was left out — the
-// user was asked what it means; it is not guessed.)
+// Portuguese, Spanish, French, Basque ("Eu" — see note
+// below), Malaysian, Brunei Malay, Singapore English,
+// Persian (Iran), Romanian, Urdu (Pakistan), Chinese
+// Traditional (Hong Kong), Papua New Guinea English,
+// Nigeria English, Korean (North Korea).
+// Plus a "System" choice, first in the picker: the app
+// follows the iOS system language (Locale.preferredLanguages)
+// and falls back to English when the system language has
+// no table (see WTSystemLanguage.swift).
 // The choice lives in UserDefaults under "wt.language"
-// ("en-US" / "id" / "vi" / "ru" / "zh-Hans" / "ar" /
-// "pt-BR" / "es" / "fr").
+// ("system" / "en-US" / "id" / "vi" / "ru" / "zh-Hans" /
+// "ar" / "pt-BR" / "es" / "fr" / "eu" / "ms" / "ms-BN" /
+// "en-SG" / "fa" / "ro" / "ur" / "zh-HK" / "en-PG" /
+// "en-NG" / "ko-KP").
+//
+// NOTE — "Eu" is Basque (ISO 639-1 "eu", Euskara). That is
+// the only standard meaning of "eu"; confirmed by the user
+// 2026-12-10 as a European language. The 10 new language
+// codes are likewise assumptions (see
+// thermal-di-build/BUILD-NOTES-B.md).
 //
 // The English source string IS the lookup key: a missing
 // translation falls back to English, so a string that was
@@ -27,6 +42,12 @@ import Combine
 // never translated.
 
 enum WTLanguage: String, CaseIterable, Identifiable {
+    // First in the picker (allCases order): follow the iOS
+    // system language. Not a language — selection only;
+    // `language` (WTLangStore) always resolves it to a
+    // concrete language, so .system never reaches a theme,
+    // icon, table or versionLabel at runtime.
+    case system = "system"
     case enUS = "en-US"
     case id = "id"
     case vi = "vi"
@@ -36,12 +57,28 @@ enum WTLanguage: String, CaseIterable, Identifiable {
     case ptBR = "pt-BR"
     case es = "es"
     case fr = "fr"
+    case eu = "eu"
+    case ms = "ms"
+    case msBN = "ms-BN"
+    case enSG = "en-SG"
+    case fa = "fa"
+    case ro = "ro"
+    case ur = "ur"
+    case zhHK = "zh-HK"
+    case enPG = "en-PG"
+    case enNG = "en-NG"
+    case koKP = "ko-KP"
 
     var id: String { rawValue }
 
     /// Name shown in the language picker, in its own language.
     var displayName: String {
         switch self {
+        // The picker renders the System row itself (tr("System")
+        // + the resolved language's name), so this is a fallback
+        // for any other caller: the name of the language System
+        // currently resolves to.
+        case .system: return WTSystemLanguage.resolve().displayName
         case .enUS: return "English (US)"
         case .id: return "Indonesia"
         case .vi: return "Tiếng Việt"
@@ -51,12 +88,27 @@ enum WTLanguage: String, CaseIterable, Identifiable {
         case .ptBR: return "Português (Brasil)"
         case .es: return "Español"
         case .fr: return "Français"
+        case .eu: return "Euskara"
+        case .ms: return "Bahasa Melayu"
+        case .msBN: return "Bahasa Melayu (Brunei)"
+        case .enSG: return "English (Singapore)"
+        case .fa: return "فارسی"
+        case .ro: return "Română"
+        case .ur: return "اردو"
+        case .zhHK: return "繁體中文 (香港)"
+        case .enPG: return "English (Papua New Guinea)"
+        case .enNG: return "English (Nigeria)"
+        case .koKP: return "조선말"
         }
     }
 
     /// The "{Language} Version" line of the Sandbox header card.
     var versionLabel: String {
         switch self {
+        // As displayName: the resolved language's label. The
+        // Sandbox header reads lang.language (effective), so
+        // this is a fallback only.
+        case .system: return WTSystemLanguage.resolve().versionLabel
         case .enUS: return "English Version"
         case .id: return "Indonesia Version"
         case .vi: return "Phiên bản Tiếng Việt"
@@ -66,6 +118,17 @@ enum WTLanguage: String, CaseIterable, Identifiable {
         case .ptBR: return "Versão em Português (Brasil)"
         case .es: return "Versión en español"
         case .fr: return "Version française"
+        case .eu: return "Euskarazko bertsioa"
+        case .ms: return "Versi Bahasa Melayu"
+        case .msBN: return "Versi Bahasa Melayu (Brunei)"
+        case .enSG: return "English (Singapore) Version"
+        case .fa: return "نسخه فارسی"
+        case .ro: return "Versiunea română"
+        case .ur: return "اردو ورژن"
+        case .zhHK: return "香港繁體中文版本"
+        case .enPG: return "English (Papua New Guinea) Version"
+        case .enNG: return "English (Nigeria) Version"
+        case .koKP: return "조선말 버전"
         }
     }
 }
@@ -80,19 +143,67 @@ final class WTLangStore: ObservableObject {
         }
     }
 
-    var language: WTLanguage { WTLanguage(rawValue: code) ?? .enUS }
+    /// The resolved system language, as a raw code, when the
+    /// user picked System. @Published so the whole app
+    /// re-renders when the system language changes; ignored
+    /// for any other selection.
+    @Published private(set) var systemResolvedCode: String = "en-US"
+
+    /// The language the user picked, "system" included.
+    var selection: WTLanguage { WTLanguage(rawValue: code) ?? .enUS }
+
+    /// The language actually in effect. When the user picked
+    /// System this is the resolved system language; otherwise
+    /// it is the selection itself. Never .system — theme,
+    /// icon, header and tr() all read this, never selection.
+    /// Reads systemResolvedCode so views re-render when the
+    /// system language changes.
+    var language: WTLanguage {
+        if selection == .system {
+            return WTLanguage(rawValue: systemResolvedCode) ?? .enUS
+        }
+        return selection
+    }
     var theme: WTTheme { WTTheme.forLanguage(language) }
+
+    /// Re-resolves the system language (System choice only).
+    /// Called at launch, on picking System, and whenever iOS
+    /// posts NSLocale.currentLocaleDidChangeNotification.
+    func refreshSystemLanguage() {
+        guard selection == .system else { return }
+        let resolved = WTSystemLanguage.resolve()
+        guard resolved.rawValue != systemResolvedCode else { return }
+        systemResolvedCode = resolved.rawValue
+        WTAppIcon.apply(for: resolved)
+    }
+
+    private var localeChangeCancellable: AnyCancellable?
 
     private init() {
         self.code = UserDefaults.standard.string(forKey: Self.defaultsKey) ?? "en-US"
+        // Resolve now when the stored choice is System, so
+        // the first render already uses the system language.
+        refreshSystemLanguage()
         // Re-apply the stored language's icon (no-op when it
         // is already active, so no alert on launch).
         WTAppIcon.apply(for: language)
+        // Re-resolve when the user changes the system
+        // language in iOS Settings while the app is alive.
+        // (If iOS restarts the app instead, the init above
+        // re-resolves at launch.)
+        localeChangeCancellable = NotificationCenter.default
+            .publisher(for: NSLocale.currentLocaleDidChangeNotification)
+            .sink { [weak self] _ in self?.refreshSystemLanguage() }
     }
 
     func setLanguage(_ code: String) {
         guard WTLanguage(rawValue: code) != nil else { return }
         self.code = code
+        if selection == .system {
+            // Resolve now so the UI, theme and icon follow
+            // the system language immediately.
+            refreshSystemLanguage()
+        }
         // The icon color follows the language (iOS shows its
         // small system alert on the change).
         WTAppIcon.apply(for: language)
@@ -102,7 +213,7 @@ final class WTLangStore: ObservableObject {
     /// back to the English source itself.
     func tr(_ key: String) -> String {
         if language == .enUS { return key }
-        return WTStrings.table[code]?[key] ?? key
+        return WTStrings.table[language.rawValue]?[key] ?? key
     }
 
     /// Translate a format string, keeping the %@ / %d
@@ -126,14 +237,25 @@ func L(_ key: String) -> String {
 
 enum WTStrings {
     static let table: [String: [String: String]] = [
-        "id": id,
-        "zh-Hans": zhHans,
-        "vi": vi,
-        "ru": ru,
-        "ar": ar,
-        "pt-BR": ptBR,
-        "es": es,
-        "fr": fr,
+        "id": id.merging(newStringsID) { _, new in new }.merging(newStrings2ID) { _, new in new },
+        "zh-Hans": zhHans.merging(newStringsZhHans) { _, new in new }.merging(newStrings2ZhHans) { _, new in new },
+        "vi": vi.merging(newStringsVi) { _, new in new }.merging(newStrings2Vi) { _, new in new },
+        "ru": ru.merging(newStringsRu) { _, new in new }.merging(newStrings2Ru) { _, new in new },
+        "ar": ar.merging(newStringsAr) { _, new in new }.merging(newStrings2Ar) { _, new in new },
+        "pt-BR": ptBR.merging(newStringsPtBR) { _, new in new }.merging(newStrings2PtBR) { _, new in new },
+        "es": es.merging(newStringsEs) { _, new in new }.merging(newStrings2Es) { _, new in new },
+        "fr": fr.merging(newStringsFr) { _, new in new }.merging(newStrings2Fr) { _, new in new },
+        "eu": eu,
+        "ms": ms.merging(newStrings2Ms) { _, new in new },
+        "ms-BN": msBN.merging(newStrings2MsBN) { _, new in new },
+        "en-SG": enSG.merging(enSG2) { _, new in new },
+        "fa": fa.merging(newStrings2Fa) { _, new in new },
+        "ro": ro.merging(newStrings2Ro) { _, new in new },
+        "ur": ur.merging(newStrings2Ur) { _, new in new },
+        "zh-HK": zhHK.merging(newStrings2ZhHK) { _, new in new },
+        "en-PG": enPG.merging(enPG2) { _, new in new },
+        "en-NG": enNG.merging(enNG2) { _, new in new },
+        "ko-KP": koKP.merging(newStrings2KoKP) { _, new in new },
     ]
 
     // Indonesian

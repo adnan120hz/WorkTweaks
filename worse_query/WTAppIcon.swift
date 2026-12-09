@@ -3,7 +3,7 @@ import UIKit
 // MARK: - Alternate app icons (v7.0)
 //
 // The app icon color follows the language. The recolored
-// variants (worse_query/AppIcon-{ID,CN,VN,RU,AR,BR,ES,FR}.png
+// variants (worse_query/AppIcon-{ID,CN,VN,RU,AR,BR,ES,FR,MY,BN,SG,IR,RO,PK,HK,PG,NG,KP}.png
 // — 1024x1024, recolored from the existing artwork with
 // Python PIL, WT design intact) are declared under
 // CFBundleIcons > CFBundleAlternateIcons by the CI
@@ -11,8 +11,10 @@ import UIKit
 // iOS scales the 1024 image as needed.
 //
 // The current blue icon IS the English (US) look, so en-US
-// uses the primary icon (nil) and the other eight languages
-// use alternates:
+// uses the primary icon (nil) and the other eighteen languages
+// use alternates. "Eu" (Basque) has no alternate icon — user
+// rule: icons only for the 10 new languages — so it also
+// uses the primary icon (nil).
 //   en-US   -> nil (primary, blue)
 //   id      -> AppIcon-ID (red #E7000B, white WT)
 //   vi      -> AppIcon-VN (bright red #DA251D, yellow WT)
@@ -24,6 +26,17 @@ import UIKit
 //   fr      -> AppIcon-FR (blue #0055A4 field, white W + red T;
 //             lighter blue than RU, so the two never read
 //             as the same)
+//   eu      -> nil (primary, blue — no EU alternate icon)
+//   ms      -> AppIcon-MY (navy #010066 field, yellow WT #FFCC00)
+//   ms-BN   -> AppIcon-BN (yellow #F7E017 field, red WT #CE1126)
+//   en-SG   -> AppIcon-SG (red/white horizontal bands; WT white on red, red on white)
+//   fa      -> AppIcon-IR (green/white/red horizontal bands; WT white, green, white)
+//   ro      -> AppIcon-RO (blue/yellow/red vertical bands; WT white, blue, white)
+//   ur      -> AppIcon-PK (white stripe + dark green #01411C; WT green on white, white on green)
+//   zh-HK   -> AppIcon-HK (red #DE2910 field, white WT — same red as CN, differs by WT colour: white vs CN gold)
+//   en-PG   -> AppIcon-PG (black/red diagonal split; WT white)
+//   en-NG   -> AppIcon-NG (green/white/green vertical bands; WT white, green, white)
+//   ko-KP   -> AppIcon-KP (blue/white/red/white/blue horizontal stripes; WT white, blue on the thin white stripes)
 //
 // iOS shows a small system alert when the icon changes —
 // that is stock iOS behavior, not something the app
@@ -42,6 +55,18 @@ enum WTAppIcon {
         case .ptBR: return "AppIcon-BR"
         case .es: return "AppIcon-ES"
         case .fr: return "AppIcon-FR"
+        case .eu: return nil
+        case .ms: return "AppIcon-MY"
+        case .msBN: return "AppIcon-BN"
+        case .enSG: return "AppIcon-SG"
+        case .fa: return "AppIcon-IR"
+        case .ro: return "AppIcon-RO"
+        case .ur: return "AppIcon-PK"
+        case .zhHK: return "AppIcon-HK"
+        case .enPG: return "AppIcon-PG"
+        case .enNG: return "AppIcon-NG"
+        case .koKP: return "AppIcon-KP"
+        case .system: return alternateName(for: WTSystemLanguage.resolve())
         }
     }
 
@@ -92,7 +117,7 @@ enum WTAppIcon {
 //
 // The icon box inside the app (Sandbox header card, Welcome
 // screen) shows the same artwork as the home-screen icon for
-// the current language: the eight 1024x1024 PNGs shipped at
+// the current language: the eighteen 1024x1024 PNGs shipped at
 // the bundle root. The header reads lang.language, so it
 // updates live the moment the language changes, in sync
 // with the home-screen icon switch.
@@ -109,6 +134,18 @@ enum WTHeaderIcon {
         case .ptBR: return "AppIcon-BR"
         case .es: return "AppIcon-ES"
         case .fr: return "AppIcon-FR"
+        case .eu: return "AppIcon-US"
+        case .ms: return "AppIcon-MY"
+        case .msBN: return "AppIcon-BN"
+        case .enSG: return "AppIcon-SG"
+        case .fa: return "AppIcon-IR"
+        case .ro: return "AppIcon-RO"
+        case .ur: return "AppIcon-PK"
+        case .zhHK: return "AppIcon-HK"
+        case .enPG: return "AppIcon-PG"
+        case .enNG: return "AppIcon-NG"
+        case .koKP: return "AppIcon-KP"
+        case .system: return imageName(for: WTSystemLanguage.resolve())
         }
     }
 

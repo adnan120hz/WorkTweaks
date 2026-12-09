@@ -236,6 +236,7 @@ struct SandboxView: View {
                             deviceInfoRow(lang.tr("iOS Version"), SupportInfo.deviceVersion)
                             deviceInfoRow(lang.tr("Build"), SupportInfo.deviceBuild)
                             deviceInfoRow(lang.tr("Support"), supportValue)
+                            DeviceFrontPhotoView()
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
@@ -365,9 +366,21 @@ struct SandboxView: View {
 
                 WTSectionCard(header: lang.tr("Media"), headerIcon: "photo") {
                     VStack(alignment: .leading, spacing: 0) {
-                        utilityRow(lang.tr("Disable Full Liquid Glass"), systemImage: "externaldrive.fill") {
-                            FullBackupView()
+                        HStack(spacing: 10) {
+                            RowIcon(systemImage: "externaldrive.fill")
+                            Text(lang.tr("Disable Full Liquid Glass"))
+                                .font(.subheadline)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(lang.tr("(PC only)"))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 0)
+                            Image(systemName: "lock.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
                         }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 13)
                         Divider().padding(.leading, 14)
                         utilityRow("PosterBoard", systemImage: "photo") {
                             PosterBoardView()
@@ -379,6 +392,30 @@ struct SandboxView: View {
                         Divider().padding(.leading, 14)
                         utilityRow("Splash Ad Cache Lock", systemImage: "megaphone.slash") {
                             AdCacheBlockerView()
+                        }
+                    }
+                }
+
+                WTSectionCard(header: lang.tr("Partial Restore"), headerIcon: "arrow.triangle.2.circlepath") {
+                    VStack(alignment: .leading, spacing: 0) {
+                        utilityRow(lang.tr("Disable Thermal"), systemImage: "thermometer") {
+                            DisableThermalView()
+                        }
+                        Divider().padding(.leading, 14)
+                        utilityRow(lang.tr("Enable Thermal"), systemImage: "arrow.uturn.backward") {
+                            EnableThermalView()
+                        }
+                        Divider().padding(.leading, 14)
+                        utilityRow(lang.tr("Disable Dynamic Island"), systemImage: "iphone") {
+                            DisableDynamicIslandView()
+                        }
+                        Divider().padding(.leading, 14)
+                        utilityRow(lang.tr("Show Supervision Mode"), systemImage: "eye") {
+                            ShowSupervisionModeView()
+                        }
+                        Divider().padding(.leading, 14)
+                        utilityRow(lang.tr("iOS 18 Icon Pack"), systemImage: "square.grid.2x2") {
+                            IconPackView()
                         }
                     }
                 }
@@ -407,6 +444,10 @@ struct SandboxView: View {
                         Divider().padding(.leading, 14)
                         utilityRow("Adnan.120hz Repository", systemImage: "shippingbox") {
                             RepositoryView()
+                        }
+                        Divider().padding(.leading, 14)
+                        utilityRow(lang.tr("Deploy Package File Subscriptions"), systemImage: "shippingbox.fill") {
+                            DeployPackageFileSubscriptionsView()
                         }
                         Divider().padding(.leading, 14)
                         utilityRow("Save Vault", systemImage: "archivebox") {
@@ -706,10 +747,12 @@ struct AppGroupPage: View {
 
 // MARK: - Language picker sheet (v7.0)
 //
-// The nine languages, shown by name text only (no flag
-// graphics). Tapping one switches the language
-// immediately — the whole app re-translates and
-// re-themes with no restart.
+// The twenty languages plus a System choice, shown by
+// name text only (no flag graphics). Tapping one switches
+// the language immediately — the whole app re-translates
+// and re-themes with no restart. The System row carries
+// the iOS Settings globe (a real SF Symbol, no PNG) and
+// shows the resolved language underneath.
 
 struct LanguagePickerSheet: View {
     @EnvironmentObject private var lang: WTLangStore
@@ -718,22 +761,59 @@ struct LanguagePickerSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(WTLanguage.allCases) { language in
-                    Button {
-                        lang.setLanguage(language.rawValue)
-                        SoundEffects.playTap()
-                        dismiss()
-                    } label: {
-                        HStack(spacing: 12) {
-                            Text(language.displayName)
-                                .foregroundStyle(.primary)
-                            Spacer()
-                            if lang.language == language {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(lang.theme.accent)
+                Section {
+                    ForEach(WTLanguage.allCases) { language in
+                        Button {
+                            lang.setLanguage(language.rawValue)
+                            SoundEffects.playTap()
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 12) {
+                                if language == .system {
+                                    // The iOS Settings Language &
+                                    // Region row uses a globe: the
+                                    // real SF Symbol, not drawn
+                                    // artwork. No PNG for this row.
+                                    // Picker rows are otherwise
+                                    // text-only (no flag graphics),
+                                    // so the globe sits at the
+                                    // leading edge in the same
+                                    // HStack, at row-text size.
+                                    Image(systemName: "globe")
+                                        .font(.body)
+                                        .foregroundStyle(.secondary)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(lang.tr("System"))
+                                            .foregroundStyle(.primary)
+                                        // What System resolves to
+                                        // RIGHT NOW, even when the
+                                        // current selection is a
+                                        // concrete language — so
+                                        // this must resolve live,
+                                        // not read lang.language.
+                                        Text(WTSystemLanguage.resolve().displayName)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                } else {
+                                    Text(language.displayName)
+                                        .foregroundStyle(.primary)
+                                }
+                                Spacer()
+                                // Compare the SELECTION, not the
+                                // effective language: with System
+                                // selected, lang.language is the
+                                // resolved language, and comparing
+                                // that would checkmark two rows.
+                                if lang.selection == language {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(lang.theme.accent)
+                                }
                             }
                         }
                     }
+                } footer: {
+                    Text(lang.tr("Follow the language set in iOS Settings. Falls back to English when your system language is not supported."))
                 }
             }
             .navigationTitle(lang.tr("Language"))
