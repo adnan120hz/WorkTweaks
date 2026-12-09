@@ -247,7 +247,10 @@ struct ThermalDILockBoxesView: View {
 struct PartialRestoreApplySection: View {
     @EnvironmentObject private var wtLang: WTLangStore
     let feature: ThermalDIFreeUse.Action?
-    let alertTitleKey: String = "HIGH RISK"
+    // No default here: a `let` WITH a default value cannot
+    // be assigned in init (it is already initialized), so
+    // the HIGH RISK default lives on the init parameter.
+    let alertTitleKey: String
     let makeTarget: () -> PartialRestoreTarget
 
     /// Explicit init: the synthesized memberwise init does

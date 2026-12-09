@@ -510,20 +510,29 @@ enum WebClipRestoreRunner {
         }
         var outJSON: UnsafeMutablePointer<CChar>? = nil
         var outError: UnsafeMutablePointer<CChar>? = nil
+        // al_restore_start callbacks are C function pointers:
+        // they cannot capture the log/progress closures, so
+        // the closures travel in a box via the ctx slots.
+        // (The established FullBackupRestore pattern can only
+        // call static methods, which is not enough here.)
+        let callbacks = PartialRestoreCallbacks(log: log, progress: progress)
+        let callbacksPtr = Unmanaged.passRetained(callbacks).toOpaque()
+        defer { Unmanaged<PartialRestoreCallbacks>.fromOpaque(callbacksPtr).release() }
         let rc = pairingPath.withCString { pairC in
             root.withCString { rootC in
                 options.withCString { optsC in
                     al_restore_start(
                         pairC, rootC, optsC,
-                        { _, msg in
-                            guard let msg else { return }
-                            log(String(cString: msg))
+                        { ctx, msg in
+                            guard let msg, let ctx else { return }
+                            Unmanaged<PartialRestoreCallbacks>.fromOpaque(ctx).takeUnretainedValue().log(String(cString: msg))
                         },
-                        nil,
-                        { _, bytesDone, bytesTotal, filesDone, stage in
-                            progress(bytesDone, bytesTotal, filesDone, stage.flatMap { String(validatingUTF8: $0) } ?? "")
+                        callbacksPtr,
+                        { ctx, bytesDone, bytesTotal, filesDone, stage in
+                            guard let ctx else { return }
+                            Unmanaged<PartialRestoreCallbacks>.fromOpaque(ctx).takeUnretainedValue().progress(bytesDone, bytesTotal, filesDone, stage.flatMap { String(validatingUTF8: $0) } ?? "")
                         },
-                        nil,
+                        callbacksPtr,
                         &outJSON, &outError
                     )
                 }
