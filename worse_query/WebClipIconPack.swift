@@ -484,15 +484,26 @@ enum WebClipRestoreRunner {
         "10.7.0.1".withCString { _ = wtb_set_target_host($0) }
         let options = PartialRestoreOptions.json()
         let root = MinimalBackupBuilder.rootURL.path
-        let keepAlive = KeepAlive()
-        keepAlive.startAudio()
+        // KeepAlive is @MainActor but this runner blocks on a
+        // background thread: create + start it on the main
+        // queue. The call site runs this off the main thread
+        // (DispatchQueue.global), so main.sync cannot deadlock.
+        let keepAlive: KeepAlive = DispatchQueue.main.sync {
+            MainActor.assumeIsolated {
+                let keepAlive = KeepAlive()
+                keepAlive.startAudio()
+                return keepAlive
+            }
+        }
         var backgroundTask: UIBackgroundTaskIdentifier = .invalid
         backgroundTask = UIApplication.shared.beginBackgroundTask {
             UIApplication.shared.endBackgroundTask(backgroundTask)
             backgroundTask = .invalid
         }
         defer {
-            keepAlive.stopAudio()
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated { keepAlive.stopAudio() }
+            }
             if backgroundTask != .invalid {
                 UIApplication.shared.endBackgroundTask(backgroundTask)
             }

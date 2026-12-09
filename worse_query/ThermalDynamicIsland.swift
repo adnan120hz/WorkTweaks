@@ -529,7 +529,7 @@ enum MinimalBackupBuilder {
 //      gather_device_info (backup.rs).
 enum PartialRestoreUDID {
     @MainActor
-    static func resolve() -> Result<String, String> {
+    static func resolve() -> Result<String, MessageError> {
         // refreshBackups loads async; the list read below
         // is the last-known one, which is enough — a UDID
         // only changes when a different iPhone is backed up.
@@ -547,13 +547,22 @@ enum PartialRestoreUDID {
                 }
             }
         }
-        return .failure("Could not find this iPhone's UDID: no full backup exists yet and the pairing file has no device ID. Make a full backup first, or wait for the device-ID lookup (see build notes).")
+        return .failure(MessageError(message: "Could not find this iPhone's UDID: no full backup exists yet and the pairing file has no device ID. Make a full backup first, or wait for the device-ID lookup (see build notes)."))
     }
 
     /// A UDID is 40 lowercase hex characters.
     static func isUDIDShape(_ value: String) -> Bool {
         value.count == 40 && value.allSatisfy { $0.isHexDigit }
     }
+}
+
+/// A plain-text error: the failure value is just a
+/// human-readable message. Swift's `Result` requires
+/// `Failure: Error`, and `String` is not one — so the
+/// partial-restore helpers that fail with a message use
+/// this instead of `Result<_, String>`.
+struct MessageError: Error {
+    let message: String
 }
 
 // MARK: - Partial restore runner
@@ -613,15 +622,26 @@ enum PartialRestoreRunner {
         "10.7.0.1".withCString { _ = wtb_set_target_host($0) }
         let options = PartialRestoreOptions.json()
         let root = MinimalBackupBuilder.rootURL.path
-        let keepAlive = KeepAlive()
-        keepAlive.startAudio()
+        // KeepAlive is @MainActor but this runner blocks on a
+        // background thread: create + start it on the main
+        // queue. Both call sites run this off the main thread
+        // (DispatchQueue.global), so main.sync cannot deadlock.
+        let keepAlive: KeepAlive = DispatchQueue.main.sync {
+            MainActor.assumeIsolated {
+                let keepAlive = KeepAlive()
+                keepAlive.startAudio()
+                return keepAlive
+            }
+        }
         var backgroundTask: UIBackgroundTaskIdentifier = .invalid
         backgroundTask = UIApplication.shared.beginBackgroundTask {
             UIApplication.shared.endBackgroundTask(backgroundTask)
             backgroundTask = .invalid
         }
         defer {
-            keepAlive.stopAudio()
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated { keepAlive.stopAudio() }
+            }
             if backgroundTask != .invalid {
                 UIApplication.shared.endBackgroundTask(backgroundTask)
             }

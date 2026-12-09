@@ -223,8 +223,8 @@ struct ThermalDILockBoxesView: View {
             case .success:
                 thermalMessage = wtLang.tr("Thermal backup complete")
                 lockStore.refresh()
-            case .failure(let message):
-                thermalMessage = message
+            case .failure(let error):
+                thermalMessage = error.message
             }
         }
     }
@@ -249,6 +249,17 @@ struct PartialRestoreApplySection: View {
     let feature: ThermalDIFreeUse.Action?
     let alertTitleKey: String = "HIGH RISK"
     let makeTarget: () -> PartialRestoreTarget
+
+    /// Explicit init: the synthesized memberwise init does
+    /// not accept `alertTitleKey` at the supervision call
+    /// site (Swift 6 / Xcode 26 reports it as an extra
+    /// argument), so the three arguments are spelled out
+    /// here with the HIGH RISK default preserved.
+    init(feature: ThermalDIFreeUse.Action?, alertTitleKey: String = "HIGH RISK", makeTarget: @escaping () -> PartialRestoreTarget) {
+        self.feature = feature
+        self.alertTitleKey = alertTitleKey
+        self.makeTarget = makeTarget
+    }
     @State private var transport = TransportGate.check()
     @State private var showConfirm = false
     @State private var isRunning = false
@@ -316,9 +327,9 @@ struct PartialRestoreApplySection: View {
         let udid: String
         switch PartialRestoreUDID.resolve() {
         case .success(let value): udid = value
-        case .failure(let message):
+        case .failure(let error):
             resultIsError = true
-            resultMessage = message
+            resultMessage = error.message
             return
         }
         isRunning = true

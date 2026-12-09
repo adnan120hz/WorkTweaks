@@ -233,9 +233,9 @@ struct IconPackApplySection: View {
         let udid: String
         switch PartialRestoreUDID.resolve() {
         case .success(let value): udid = value
-        case .failure(let message):
+        case .failure(let error):
             resultIsError = true
-            resultMessage = message
+            resultMessage = error.message
             return
         }
         isRunning = true

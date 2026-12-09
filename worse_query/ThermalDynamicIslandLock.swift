@@ -193,7 +193,7 @@ enum ThermalBackupStore {
     /// The backups list is snapshotted on the CALLER's
     /// thread: FullBackupManager is @MainActor, so the
     /// background queue below must not read it.
-    static func capture(completion: @escaping (Result<Metadata, String>) -> Void) {
+    static func capture(completion: @escaping (Result<Metadata, MessageError>) -> Void) {
         let backups = FullBackupManager.shared.backups
         DispatchQueue.global(qos: .userInitiated).async {
             let result = captureSync(backups: backups)
@@ -201,12 +201,12 @@ enum ThermalBackupStore {
         }
     }
 
-    private static func captureSync(backups: [FullBackupSummary]) -> Result<Metadata, String> {
+    private static func captureSync(backups: [FullBackupSummary]) -> Result<Metadata, MessageError> {
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: folderURL, withIntermediateDirectories: true)
         } catch {
-            return .failure("Could not create the ThermalBackup folder (\(error.localizedDescription)).")
+            return .failure(MessageError(message: "Could not create the ThermalBackup folder (\(error.localizedDescription))."))
         }
         // 1. Live file via the sandbox escape.
         if let live = readLiveDisabledPlist() {
@@ -227,12 +227,12 @@ enum ThermalBackupStore {
             try data.write(to: metadataURL, options: .atomic)
             try? fm.removeItem(at: plistURL)
         } catch {
-            return .failure("Could not record the thermal backup (\(error.localizedDescription)).")
+            return .failure(MessageError(message: "Could not record the thermal backup (\(error.localizedDescription))."))
         }
         return .success(meta)
     }
 
-    private static func save(plist: Data, source: Source) -> Result<Metadata, String> {
+    private static func save(plist: Data, source: Source) -> Result<Metadata, MessageError> {
         let keyPresent: Bool? = {
             guard let dict = try? PropertyListSerialization.propertyList(from: plist, options: [], format: nil) as? [String: Any] else { return nil }
             return dict["com.apple.thermalmonitord"] != nil
@@ -247,7 +247,7 @@ enum ThermalBackupStore {
             let data = try JSONEncoder().encode(meta)
             try data.write(to: metadataURL, options: .atomic)
         } catch {
-            return .failure("Could not save the thermal backup (\(error.localizedDescription)).")
+            return .failure(MessageError(message: "Could not save the thermal backup (\(error.localizedDescription))."))
         }
         return .success(meta)
     }

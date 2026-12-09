@@ -108,7 +108,7 @@ enum SupervisionBackupStore {
     /// The backups list is snapshotted on the CALLER's
     /// thread: FullBackupManager is @MainActor, so the
     /// background queue below must not read it.
-    static func capture(completion: @escaping (Result<Metadata, String>) -> Void) {
+    static func capture(completion: @escaping (Result<Metadata, MessageError>) -> Void) {
         let backups = FullBackupManager.shared.backups
         DispatchQueue.global(qos: .userInitiated).async {
             let result = captureSync(backups: backups)
@@ -116,12 +116,12 @@ enum SupervisionBackupStore {
         }
     }
 
-    private static func captureSync(backups: [FullBackupSummary]) -> Result<Metadata, String> {
+    private static func captureSync(backups: [FullBackupSummary]) -> Result<Metadata, MessageError> {
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: folderURL, withIntermediateDirectories: true)
         } catch {
-            return .failure("Could not create the SupervisionBackup folder (\(error.localizedDescription)).")
+            return .failure(MessageError(message: "Could not create the SupervisionBackup folder (\(error.localizedDescription))."))
         }
         if let live = readLiveSpringboardPlist() {
             return save(plist: live, source: .escape)
@@ -139,12 +139,12 @@ enum SupervisionBackupStore {
             try data.write(to: metadataURL, options: .atomic)
             try? fm.removeItem(at: plistURL)
         } catch {
-            return .failure("Could not record the supervision backup (\(error.localizedDescription)).")
+            return .failure(MessageError(message: "Could not record the supervision backup (\(error.localizedDescription))."))
         }
         return .success(meta)
     }
 
-    private static func save(plist: Data, source: Source) -> Result<Metadata, String> {
+    private static func save(plist: Data, source: Source) -> Result<Metadata, MessageError> {
         let keyPresent: Bool? = {
             guard let dict = try? PropertyListSerialization.propertyList(from: plist, options: [], format: nil) as? [String: Any] else { return nil }
             return dict["SBShowSupervisionTextOnLockScreen"] != nil
@@ -159,7 +159,7 @@ enum SupervisionBackupStore {
             let data = try JSONEncoder().encode(meta)
             try data.write(to: metadataURL, options: .atomic)
         } catch {
-            return .failure("Could not save the supervision backup (\(error.localizedDescription)).")
+            return .failure(MessageError(message: "Could not save the supervision backup (\(error.localizedDescription))."))
         }
         return .success(meta)
     }
@@ -354,8 +354,8 @@ struct SupervisionLockBoxesView: View {
             case .success:
                 stateMessage = wtLang.tr("Supervision backup complete")
                 lockStore.refresh()
-            case .failure(let message):
-                stateMessage = message
+            case .failure(let error):
+                stateMessage = error.message
             }
         }
     }
