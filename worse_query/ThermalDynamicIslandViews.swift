@@ -35,6 +35,16 @@ struct ThermalDIWarningCard: View {
     /// shared Find My / restore ones below).
     var extraCaveats: [String] = []
 
+    /// Fix round 3, item 25 — SCOPED opt-in, default off.
+    /// The card is shared by Disable Thermal, Enable
+    /// Thermal, AND Disable Dynamic Island, but item 25
+    /// covers ONLY the two thermal menus. Disable Dynamic
+    /// Island is explicitly OUT of scope, so it keeps the
+    /// original photo: only call sites that pass `true`
+    /// show the restore screen inside a Dynamic Island
+    /// phone frame. Do not flip the default to `true`.
+    var showDynamicIslandFrame: Bool = false
+
     private var isIOS27: Bool { ThermalDILock.iosMajor == 27 }
 
     var body: some View {
@@ -74,13 +84,39 @@ struct ThermalDIWarningCard: View {
                     Text(wtLang.tr("ON IOS 27 YOUR IPHONE WILL ENTER A GREY LOCK SCREEN. SWIPE UP, ENTER YOUR PASSCODE, AND YOUR IPHONE WILL ENTER RESTORE MODE AS SHOWN IN THE PICTURE."))
                         .font(.subheadline.weight(.bold))
                         .fixedSize(horizontal: false, vertical: true)
-                    // The user's restore-mode photo: an iPhone
-                    // on the white Apple-logo restore screen
-                    // (asset "RestoreMode", 638x1280).
-                    Image("RestoreMode")
-                        .resizable()
-                        .scaledToFit()
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    if showDynamicIslandFrame {
+                        // Fix round 3, item 25: the restore
+                        // screen inside a Dynamic Island
+                        // phone frame — the RestoreMode photo
+                        // itself is a notch iPhone, so its
+                        // screen is cropped out of the photo
+                        // and shown under a Dynamic Island
+                        // pill (see DynamicIslandPhoneFrame.
+                        // swift). Only the two thermal menus
+                        // pass `true` for this.
+                        // Displayed small (180pt wide, aspect
+                        // kept) so the warning card stays
+                        // compact — fix round 3 item 23.
+                        RestoreModeInDynamicIslandFrame()
+                            .frame(maxWidth: 180)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    } else {
+                        // The user's restore-mode photo: an
+                        // iPhone on the white Apple-logo
+                        // restore screen (asset "RestoreMode",
+                        // 640x1318). Kept as-is for Disable
+                        // Dynamic Island, which is OUT of
+                        // scope for item 25.
+                        // Displayed small (180pt wide, aspect
+                        // kept) so the warning card stays
+                        // compact — fix round 3 item 23.
+                        Image("RestoreMode")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: 180)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
                 } else {
                     Divider()
                     Text(wtLang.tr("On iOS 17, iOS 18 and iOS 26 you do not need to back up your photos and videos."))
@@ -384,7 +420,7 @@ struct DisableThermalView: View {
                 wtLang.tr("Overheating is bad for the IC (the chip) and can damage it permanently."),
                 wtLang.tr("On A15 and newer iPhones, thermal throttling may only be partially disabled."),
                 wtLang.tr("After disabling thermal protection, battery may show as an unknown part in Settings."),
-            ])
+            ], showDynamicIslandFrame: true)
 
             if ThermalDILock.requiresPhotoBackup || ThermalDILock.requiresThermalBackup {
                 WTSectionCard {
@@ -438,7 +474,7 @@ struct EnableThermalView: View {
         WTGlassPage {
             ThermalDIWarningCard(extraCaveats: [
                 wtLang.tr("Thermal backup saves your current thermal state so Enable Thermal can restore it later."),
-            ])
+            ], showDynamicIslandFrame: true)
 
             WTSectionCard {
                 VStack(alignment: .leading, spacing: 6) {

@@ -17,12 +17,14 @@ import UIKit
 // re-implemented:
 //   1. Gestalt — the Backup tab's "Back Up Now": the same
 //      `GestaltManager.createManualSnapshot()` that
-//      BackupView calls. `GestaltManager.load()` is also
-//      called here first (it is idempotent, and RootView
-//      calls it again when the tabs appear): a first
-//      successful load seeds the Original snapshot itself,
-//      so step 1 is often already done when this screen
-//      appears.
+//      BackupView calls, behind a big "+" button in the row
+//      (v8.0 fix round 3, item 20). The "+" tap is the ONLY
+//      thing that creates the backup: this screen's load
+//      runs with `seedOriginalSnapshot: false`, so entering
+//      the step never writes a snapshot and never completes
+//      the step by itself — load() is only used to CHECK
+//      whether a backup already exists. A backup made in an
+//      earlier session still counts (no forced duplicate).
 //   2. Thermal — the Disable Thermal lock flow's capture:
 //      the same `ThermalBackupStore.capture` that
 //      ThermalDILockBoxesView calls, with the same
@@ -180,68 +182,96 @@ struct IntroGatingView: View {
         .onAppear {
             withAnimation(.introLiquid) { appeared = true }
             // The intro is the first thing that needs the
-            // Gestalt state, so load it now. load() is
-            // idempotent — RootView calls it again when the
-            // tabs appear, and then it just reloads from
-            // disk. A first successful load also seeds the
-            // Original snapshot, which is exactly step 1
-            // completing itself; refreshSnapshots makes it
-            // visible to this view right away.
-            manager.load()
+            // Gestalt state, so load it now — but WITHOUT
+            // seeding the Original snapshot (item 20): load()
+            // here only CHECKS whether a backup already exists
+            // (refreshSnapshots reads the snapshots on disk).
+            // The backup itself is created only when the user
+            // taps the "+" button in step 1. RootView calls
+            // load() again with the default once the intro
+            // completes, and that call seeds the Original if
+            // it is still missing.
+            manager.load(seedOriginalSnapshot: false)
             manager.refreshSnapshots()
         }
     }
 
     // MARK: - Step 1: back up Mobile Gestalt
     //
-    // The Backup tab's "Back Up Now", inlined as a row:
-    // the same manager.createManualSnapshot() call. The
-    // row is the button while this step is current; once a
-    // snapshot exists it becomes a done row with the backup
-    // date, and no duplicate backup is forced.
+    // The Backup tab's "Back Up Now", inlined as a row: the
+    // same manager.createManualSnapshot() call. The row
+    // itself is NOT a button — the big circular "+" button
+    // on the right is the ONLY thing that creates the backup
+    // (item 20: no auto-creation on entering the step, no
+    // auto-complete from load()). Once a snapshot exists the
+    // "+" is replaced by the done check with the backup date,
+    // and no duplicate backup is forced.
 
     private var gestaltRow: some View {
-        Button {
-            SoundEffects.playTap()
-            manager.createManualSnapshot()
-        } label: {
-            HStack(spacing: 10) {
-                RowIcon(systemImage: "externaldrive.badge.timemachine")
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(wtLang.tr("Backup Mobile Gestalt"))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
+        HStack(spacing: 10) {
+            RowIcon(systemImage: "externaldrive.badge.timemachine")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(wtLang.tr("Backup Mobile Gestalt"))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if gestaltDone, let date = gestaltBackupDate {
+                    Text("\(wtLang.tr("Backup done")) • \(date.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if manager.isLoading {
+                    Text(wtLang.tr("Loading…"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if let error = manager.lastError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
                         .fixedSize(horizontal: false, vertical: true)
-                    if gestaltDone, let date = gestaltBackupDate {
-                        Text("\(wtLang.tr("Backup done")) • \(date.formatted(date: .abbreviated, time: .shortened))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else if manager.isLoading {
-                        Text(wtLang.tr("Loading…"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else if let error = manager.lastError {
-                        Text(error)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Text(wtLang.tr("Save a snapshot of your tweaks so you can restore them later."))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                } else {
+                    Text(wtLang.tr("Save a snapshot of your tweaks so you can restore them later."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer(minLength: 0)
-                stateTrailing(for: .gestalt)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
+            Spacer(minLength: 0)
+            gestaltTrailing
         }
-        .buttonStyle(.plain)
-        .disabled(currentStep != .gestalt || manager.isLoading || gestaltDone)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
         .accessibilityLabel(wtLang.tr("Backup Mobile Gestalt"))
+    }
+
+    /// The step-1 trailing: a big circular "+" while the step
+    /// is current (the only backup trigger), a spinner while
+    /// loading, the green done check once a snapshot exists.
+    private var gestaltTrailing: some View {
+        Group {
+            if gestaltDone {
+                stateTrailing(for: .gestalt)
+            } else if manager.isLoading {
+                ProgressView()
+                    .controlSize(.small)
+            } else {
+                Button {
+                    SoundEffects.playTap()
+                    manager.createManualSnapshot()
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(wtLang.theme.accent, in: Circle())
+                        .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+                }
+                .buttonStyle(.plain)
+                .disabled(currentStep != .gestalt)
+                .opacity(currentStep == .gestalt ? 1 : 0.45)
+                .accessibilityLabel(wtLang.tr("Back Up Now"))
+            }
+        }
     }
 
     // MARK: - Step 2: back up Thermal

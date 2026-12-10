@@ -181,6 +181,14 @@ struct WTSectionCard<Content: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        // Item 19: every section card reveals with the intro
+        // spring (offset −24, opacity) the first time it
+        // scrolls into view — down or back up — then stays
+        // put. Default 0.08s behind the page hero, the
+        // intro's first stagger step, so a page reads
+        // hero-then-cards top to bottom. No blur on cards
+        // (scroll performance — see WTMotion.swift).
+        .wtScrollReveal()
     }
 }
 
@@ -233,6 +241,11 @@ struct WTPageHeader: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Item 19: the header is the page hero — it drops in
+        // with the full intro treatment (offset −28, opacity,
+        // blur 10 → 0, `.introLiquid` spring) on every
+        // appearance: tab switch, push, pop, cover dismiss.
+        .wtHeroDropIn()
     }
 }
 

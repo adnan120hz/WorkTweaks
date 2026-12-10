@@ -109,8 +109,13 @@ struct RootView: View {
             guard tabSoundArmed else { return }
             SoundEffects.playSwipe()
         }
-        // Tab switches animate (v8.0 menu motion).
-        .animation(.wtMenu, value: selectedTab)
+        // Tab switches animate with the intro's spring
+        // (item 19): the same `.introLiquid` glide as the
+        // intro entrance, replacing the short 0.25s menu
+        // ease — the crossfade now settles instead of
+        // snapping, and each tab's hero drops in again on
+        // arrival (WTPageHeader's `.wtHeroDropIn()`).
+        .animation(.introLiquid, value: selectedTab)
         .onAppear {
             console.start()
             gestalt.load()

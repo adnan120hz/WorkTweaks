@@ -36,6 +36,16 @@ struct IconPackPhoneSlot: View {
     let assetName: String
     /// Label key: "Before" / "After".
     let labelKey: String
+    /// Fix round 3 integration: whether to draw the
+    /// Dynamic Island pill over the slot. True by
+    /// default (the icon-pack screenshots are bare
+    /// captures with no island baked in). The Disable
+    /// OTA BEFORE photo already contains a REAL
+    /// Dynamic Island pill in the photo, so that slot
+    /// passes `false` — otherwise it would show two
+    /// pills. The OTA AFTER asset is a bare
+    /// screenshot, so it keeps the drawn pill.
+    var showDynamicIslandPill: Bool = true
 
     /// The bezel color: black in dark mode, white in
     /// light mode — read from the system every render.
@@ -74,6 +84,20 @@ struct IconPackPhoneSlot: View {
                         .fill(Color(.systemGroupedBackground))
                         .padding(6)
                         .aspectRatio(1170.0 / 2532.0, contentMode: .fit)
+                }
+                // Fix round 3, item 25: the Dynamic Island.
+                // The screenshots are bare captures — no
+                // notch, no island baked in — so the island
+                // is drawn as a black pill over the
+                // status-bar centre, where it sits on a
+                // real Dynamic Island iPhone (see
+                // DynamicIslandPhoneFrame.swift).
+                // Opt-out: the Disable OTA BEFORE photo
+                // already has a real pill baked in, so
+                // that slot passes showDynamicIslandPill
+                // false (see DisableOTABeforeAfterView).
+                if showDynamicIslandPill {
+                    DynamicIslandPill()
                 }
             }
         }

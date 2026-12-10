@@ -84,7 +84,7 @@ struct LicenseView: View {
                         .padding(.leading, 14)
                     creditRow(
                         title: "Nugget — by leminlimez",
-                        detail: wtLang.tr("The file-based CacheData pattern method used by Enable iPadOS Mode (MobileGestaltCacheDataTweak), and the partial-restore mechanisms for Disable Thermal, Disable Dynamic Island and Show Supervision Mode."),
+                        detail: wtLang.tr("The file-based CacheData pattern method used by Enable iPadOS Mode (MobileGestaltCacheDataTweak), and the partial-restore mechanisms for Disable Thermal, Disable Dynamic Island, Show Supervision Mode and Disable OTA."),
                         url: "https://github.com/leminlimez/Nugget"
                     )
                 }

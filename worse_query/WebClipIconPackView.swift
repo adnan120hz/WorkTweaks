@@ -87,13 +87,19 @@ struct IconPackWarningCard: View {
                     Text(wtLang.tr("ON IOS 27 YOUR IPHONE WILL ENTER A GREY LOCK SCREEN. SWIPE UP, ENTER YOUR PASSCODE, AND YOUR IPHONE WILL ENTER RESTORE MODE AS SHOWN IN THE PICTURE."))
                         .font(.subheadline.weight(.bold))
                         .fixedSize(horizontal: false, vertical: true)
-                    // The user's restore-mode photo: an iPhone
-                    // on the white Apple-logo restore screen
-                    // (asset "RestoreMode", 638x1280).
-                    Image("RestoreMode")
-                        .resizable()
-                        .scaledToFit()
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    // Fix round 3, item 25: the restore screen
+                    // inside a Dynamic Island phone frame —
+                    // the RestoreMode photo itself is a notch
+                    // iPhone, so its screen is cropped out of
+                    // the photo and shown under a Dynamic
+                    // Island pill (see
+                    // DynamicIslandPhoneFrame.swift).
+                    // Displayed small (180pt wide, aspect
+                    // kept) so the warning card stays
+                    // compact — fix round 3 item 23.
+                    RestoreModeInDynamicIslandFrame()
+                        .frame(maxWidth: 180)
+                        .frame(maxWidth: .infinity, alignment: .center)
                 } else {
                     Divider()
                     Text(wtLang.tr("No photo or video backup is needed for this feature."))

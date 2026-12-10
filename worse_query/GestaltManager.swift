@@ -1079,10 +1079,23 @@ final class GestaltManager: ObservableObject {
 
     // MARK: Load (mond: mg_load)
 
-    func load() {
+    /// - Parameter seedOriginalSnapshot: when true (the default),
+    ///   a first successful load also seeds the Backup tab's
+    ///   Original snapshot (original.plist) if none exists yet.
+    ///   The intro gating passes false: its Mobile Gestalt step
+    ///   must be created ONLY by the user's "+" tap (v8.0 fix
+    ///   round 3, item 20), so the intro's load must check the
+    ///   snapshots on disk without writing one. The Original is
+    ///   still seeded afterwards, by the first load that runs
+    ///   with the default (RootView, once the intro completes).
+    func load(seedOriginalSnapshot: Bool = true) {
         if hasLoaded {
             reloadFromDisk()
             refreshSnapshots()
+            if seedOriginalSnapshot {
+                seedOriginalSnapshotIfNeeded()
+                refreshSnapshots()
+            }
             return
         }
         guard !isLoading else { return }
@@ -1136,15 +1149,10 @@ final class GestaltManager: ObservableObject {
                 }
 
                 // WorkTweaks add-on: first successful load also seeds the
-                // Backup tab's original snapshot.
-                let snapshotsDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                    .appendingPathComponent("WorkTweaks/Backups", isDirectory: true)
-                try? FileManager.default.createDirectory(at: snapshotsDir, withIntermediateDirectories: true)
-                let ogSnapshotURL = snapshotsDir.appendingPathComponent("original.plist")
-                if !FileManager.default.fileExists(atPath: ogSnapshotURL.path),
-                   let data = try? Data(contentsOf: gestaltURL) {
-                    try? data.write(to: ogSnapshotURL, options: .atomic)
-                    print("[WorkTweaks] Original backup saved.")
+                // Backup tab's original snapshot — unless the caller
+                // asked not to (the intro gating's "+" step, item 20).
+                if seedOriginalSnapshot {
+                    seedOriginalSnapshotIfNeeded()
                 }
 
                 DispatchQueue.main.async {
@@ -1584,6 +1592,24 @@ final class GestaltManager: ObservableObject {
         let url = snapshotsDirectory.appendingPathComponent(name)
         try data.write(to: url, options: .atomic)
         return url
+    }
+
+    /// Writes the Original snapshot (original.plist) from the
+    /// live MobileGestalt file, but only if none exists yet.
+    /// Pure file work — no @Published state is touched here, so
+    /// it is nonisolated and the first-load path may call it
+    /// from its background queue; callers refresh the snapshot
+    /// list afterwards.
+    private nonisolated func seedOriginalSnapshotIfNeeded() {
+        let snapshotsDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("WorkTweaks/Backups", isDirectory: true)
+        try? FileManager.default.createDirectory(at: snapshotsDir, withIntermediateDirectories: true)
+        let ogSnapshotURL = snapshotsDir.appendingPathComponent("original.plist")
+        if !FileManager.default.fileExists(atPath: ogSnapshotURL.path),
+           let data = try? Data(contentsOf: URL(fileURLWithPath: MGPaths.gestalt)) {
+            try? data.write(to: ogSnapshotURL, options: .atomic)
+            print("[WorkTweaks] Original backup saved.")
+        }
     }
 
     func createManualSnapshot() {

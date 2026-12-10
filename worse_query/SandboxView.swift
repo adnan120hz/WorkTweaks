@@ -37,10 +37,6 @@ struct SandboxView: View {
     /// stays locked until this is turned on. Shared with the
     /// Tweaks tab gate via the same AppStorage key.
     @AppStorage("wt.tweaksFeatureEnabled") private var tweaksEnabled = false
-    /// New UI / Old UI choice for the Tweaks tab only
-    /// ("new" = the current two-column layout, "old" = the v1
-    /// list layout). Default is the current UI.
-    @AppStorage("wt.tweaksUIVersion") private var tweaksUIVersion = "new"
     /// UI sounds on/off (v5.1): soft tap on menus and
     /// features, soft swipe on tab switches. On by default.
     @AppStorage("wt.soundEffectsEnabled") private var soundEffectsEnabled = true
@@ -147,7 +143,9 @@ struct SandboxView: View {
                 // Subscriptions pill on the same line as the
                 // title. Sandbox-only; WTPageHeader in
                 // SharedUI.swift is untouched.
-                sandboxHeader
+                // Item 19: same hero drop-in as WTPageHeader
+                // (full intro treatment, replays per appearance).
+                sandboxHeader.wtHeroDropIn()
 
                 // Front door identity: app icon, name, and this
                 // device's support status — v7.0 themed header:
@@ -170,14 +168,24 @@ struct SandboxView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                             VStack(alignment: .leading, spacing: 3) {
                                 // One Text with mixed fonts, so
-                                // "v7.0" sits exactly on the
+                                // the version sits exactly on the
                                 // "WorkTweaks" baseline (an HStack
                                 // lets the smaller text float).
+                                // (v8.0 fix round 3, item 28): the
+                                // version label is the SAME size as
+                                // the big "Sandbox" page title —
+                                // 34pt bold — not a small caption.
+                                // lineLimit(1) + minimumScaleFactor
+                                // keep the row on one line (shrinking
+                                // slightly at large Dynamic Type)
+                                // instead of wrapping or truncating.
                                 Text("WorkTweaks")
                                     .font(.title3.weight(.semibold))
                                 + Text(" v\(appVersion)")
-                                    .font(.caption)
+                                    .font(.system(size: 34, weight: .bold))
                                     .foregroundStyle(lang.theme.accent)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                                 Text(lang.language.versionLabel)
                                     // Wraps to two lines at large
                                     // Dynamic Type sizes instead
@@ -292,25 +300,6 @@ struct SandboxView: View {
                         Divider()
                             .padding(.vertical, 4)
 
-                        // Tweaks UI choice — New UI is the current
-                        // two-column layout, Old UI is the v1 list
-                        // layout. Applies to the Tweaks tab only.
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(lang.tr("Tweaks UI"))
-                                .font(.subheadline.weight(.semibold))
-                            Picker(lang.tr("Tweaks UI"), selection: $tweaksUIVersion) {
-                                Text(lang.tr("New UI")).tag("new")
-                                Text(lang.tr("Old UI")).tag("old")
-                            }
-                            .pickerStyle(.segmented)
-                            Text(lang.tr("Applies to the Tweaks tab only."))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        Divider()
-                            .padding(.vertical, 4)
-
                         // UI sounds — soft tap on menus and
                         // features, soft swipe on tab switches.
                         VStack(alignment: .leading, spacing: 6) {
@@ -339,10 +328,9 @@ struct SandboxView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    // Master switch, UI picker and sounds toggle
+                    // Master switch and sounds toggle
                     // animate instead of snapping (v8.0).
                     .animation(.wtMenu, value: tweaksEnabled)
-                    .animation(.wtMenu, value: tweaksUIVersion)
                     .animation(.wtMenu, value: soundEffectsEnabled)
                     .animation(.wtMenu, value: mascotsEnabled)
                 }
@@ -412,16 +400,20 @@ struct SandboxView: View {
                             DisableDynamicIslandView()
                         }
                         Divider().padding(.leading, 14)
-                        utilityRow(lang.tr("Show Supervision Mode"), systemImage: "eye") {
+                        highRiskUtilityRow(lang.tr("Show Supervision Mode"), systemImage: "eye") {
                             ShowSupervisionModeView()
                         }
                         Divider().padding(.leading, 14)
-                        utilityRow(lang.tr("Disable Supervision Mode"), systemImage: "eye.slash") {
+                        highRiskUtilityRow(lang.tr("Disable Supervision Mode"), systemImage: "eye.slash") {
                             DisableSupervisionModeView()
                         }
                         Divider().padding(.leading, 14)
+                        utilityRow(lang.tr("Disable OTA"), systemImage: "arrow.down.circle") {
+                            DisableOTAView()
+                        }
+                        Divider().padding(.leading, 14)
                         if isPremium {
-                            utilityRow(lang.tr("iOS 18 Icon Pack"), systemImage: "square.grid.2x2") {
+                            highRiskUtilityRow(lang.tr("iOS 18 Icon Pack"), systemImage: "square.grid.2x2") {
                                 IconPackView()
                             }
                         } else {
@@ -435,6 +427,12 @@ struct SandboxView: View {
                             // Only subscribers reach IconPackView.
                             HStack(spacing: 10) {
                                 RowIcon(systemImage: "square.grid.2x2")
+                                Text(lang.tr("HIGH RISK"))
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 3)
+                                    .background(Color.red, in: Capsule())
                                 Text(lang.tr("iOS 18 Icon Pack"))
                                     .font(.subheadline)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -523,7 +521,13 @@ struct SandboxView: View {
                             }
                             .frame(height: 240)
                             .onChange(of: console.output) { _, _ in
-                                withAnimation {
+                                // Item 19: the follow-scroll uses
+                                // the short menu ease, not the
+                                // 0.65s intro spring — a new log
+                                // line arrives often, and stacking
+                                // a long spring per line would lag
+                                // behind the output.
+                                withAnimation(.wtMenu) {
                                     proxy.scrollTo("bottom", anchor: .bottom)
                                 }
                             }
@@ -583,8 +587,10 @@ struct SandboxView: View {
 
     /// Same as utilityRow, but with a red HIGH RISK badge at
     /// the FRONT of the row label (v8.0 fix round 2). Used
-    /// for Disable Thermal and Disable Dynamic Island — the
-    /// badge sits next to the feature name in the Sandbox
+    /// for Disable Thermal, Disable Dynamic Island, Show
+    /// Supervision Mode, Disable Supervision Mode, and
+    /// iOS 18 Icon Pack (v8.0 fix round 3) — the badge
+    /// sits next to the feature name in the Sandbox
     /// list, before it, so the risk is visible at a glance.
     private func highRiskUtilityRow<Destination: View>(_ title: String, systemImage: String, @ViewBuilder destination: () -> Destination) -> some View {
         NavigationLink {

@@ -109,8 +109,8 @@ enum SiriPatchState {
 
 /// The manual guide's steps (English source strings, translated
 /// through WTLang like every other user-facing string). Shared
-/// by the Siri guide card, the Old UI alert, and Tutorials >
-/// Guide C so the three never drift apart.
+/// by the Siri guide card and Tutorials >
+/// Guide C so they never drift apart.
 enum SiriManualGuide {
     static let plistSteps: [String] = [
         "First, back up MobileGestalt in the Backup tab — tap \"Back Up Now\" before changing anything.",
@@ -129,14 +129,6 @@ enum SiriManualGuide {
     /// does not fix. Kept as a separate constant so thenLine's
     /// existing translations stay valid.
     static let stuckDisclaimer = "If Siri is stuck on 'Adding support for Siri is in progress' with the model already downloaded, that is a different problem — this method does not fix it."
-
-    /// The full guide as one text (Old UI alert).
-    static func fullText(wtLang: WTLangStore) -> String {
-        let steps = plistSteps.enumerated()
-            .map { "\($0.offset + 1). \(wtLang.tr($0.element))" }
-            .joined(separator: "\n")
-        return steps + "\n\n" + wtLang.tr(thenLine) + "\n\n" + wtLang.tr(stuckDisclaimer)
-    }
 }
 
 // MARK: - Store

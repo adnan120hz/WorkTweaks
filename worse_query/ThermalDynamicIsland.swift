@@ -266,6 +266,94 @@ struct PartialRestoreTarget {
             groupID: .string("mobile")
         )
     }
+
+    /// Disable OTA — VERIFIED from Nugget (leminlimez,
+    /// AGPL-3.0, v5.2.0):
+    /// AdvancedPlistTweak(FileLocation.ota, {7 keys},
+    /// is_risky=True) — tweak_loader.py:425-437
+    /// (load_risky, called for every version by
+    /// load_all_tweaks); basic_plist_locations.py:31
+    /// ("/var/Managed Preferences/mobile/com.apple.MobileAsset.plist");
+    /// device_manager.py get_domain_for_path maps
+    /// "/var/Managed Preferences/" ->
+    /// "ManagedPreferencesDomain", relative path
+    /// "mobile/com.apple.MobileAsset.plist".
+    /// Nugget's UI label: "Disable OTA"
+    /// (gui/pages/tools/risky.py:24-25, the Risky page
+    /// checkbox; the tweak only applies when Nugget's
+    /// risky tweaks are allowed — tweak_classes.py:83-85).
+    /// The 7 keys, verbatim: the four
+    /// MobileAssetServerURL-* keys point at
+    /// "https://mesu.apple.com/assets/tvOS16DeveloperSeed",
+    /// MobileAssetSUAllowOSVersionChange and
+    /// MobileAssetSUAllowSameVersionFullReplacement are
+    /// false, and MobileAssetAssetAudience is
+    /// "65254ac3-f331-4c19-8559-cbe22f5bc1a6".
+    /// Owner/group 501 (the AdvancedPlistTweak defaults —
+    /// tweak_classes.py:69-77). Like every Nugget plist
+    /// tweak, this writes a FRESH plist with only the
+    /// tweak keys — it replaces the whole on-device
+    /// com.apple.MobileAsset.plist. That is why the
+    /// original-state backup exists.
+    /// NOT the Daemons-page OTA toggle: Daemon.OTA
+    /// (daemons_tweak.py:5-10) disables four OTA daemons
+    /// via disabled.plist — a different mechanism. The
+    /// "Disable OTA" checkbox is DisableOTAFile.
+    static func disableOTA() -> PartialRestoreTarget {
+        let plist: [String: Any] = [
+            "MobileAssetServerURL-com.apple.MobileAsset.MobileSoftwareUpdate.UpdateBrain": "https://mesu.apple.com/assets/tvOS16DeveloperSeed",
+            "MobileAssetSUAllowOSVersionChange": false,
+            "MobileAssetSUAllowSameVersionFullReplacement": false,
+            "MobileAssetServerURL-com.apple.MobileAsset.RecoveryOSUpdate": "https://mesu.apple.com/assets/tvOS16DeveloperSeed",
+            "MobileAssetServerURL-com.apple.MobileAsset.RecoveryOSUpdateBrain": "https://mesu.apple.com/assets/tvOS16DeveloperSeed",
+            "MobileAssetServerURL-com.apple.MobileAsset.SoftwareUpdate": "https://mesu.apple.com/assets/tvOS16DeveloperSeed",
+            "MobileAssetAssetAudience": "65254ac3-f331-4c19-8559-cbe22f5bc1a6",
+        ]
+        let data = (try? PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)) ?? Data()
+        return PartialRestoreTarget(
+            titleKey: "Disable OTA",
+            domain: "ManagedPreferencesDomain",
+            relativePath: "mobile/com.apple.MobileAsset.plist",
+            plistData: data,
+            userID: .number(501),
+            groupID: .string("mobile")
+        )
+    }
+
+    /// Re-enable OTA from a saved original-state backup:
+    /// the exact saved com.apple.MobileAsset.plist bytes,
+    /// so the phone goes back to its previous
+    /// software-update state byte for byte. No Enable OTA
+    /// menu ships yet — this exists so the state
+    /// OTABackupStore captures is restorable later.
+    static func disableOTAReverting(savedPlist: Data) -> PartialRestoreTarget {
+        PartialRestoreTarget(
+            titleKey: "Disable OTA",
+            domain: "ManagedPreferencesDomain",
+            relativePath: "mobile/com.apple.MobileAsset.plist",
+            plistData: savedPlist,
+            userID: .number(501),
+            groupID: .string("mobile")
+        )
+    }
+
+    /// Re-enable OTA with no saved backup: an EMPTY plist
+    /// (no override keys at all), which restores the
+    /// default update-server behaviour. Same fallback
+    /// limitation as Enable Thermal — other MobileAsset
+    /// entries the phone may have had are NOT restored.
+    static func disableOTAFallback() -> PartialRestoreTarget {
+        let plist: [String: Any] = [:]
+        let data = (try? PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)) ?? Data()
+        return PartialRestoreTarget(
+            titleKey: "Disable OTA",
+            domain: "ManagedPreferencesDomain",
+            relativePath: "mobile/com.apple.MobileAsset.plist",
+            plistData: data,
+            userID: .number(501),
+            groupID: .string("mobile")
+        )
+    }
 }
 
 // MARK: - Restore flags

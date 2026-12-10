@@ -27,6 +27,12 @@ struct LogView: View {
                             .padding(14)
                             .wtGlassCard(cornerRadius: 16)
                             .id("log-bottom")
+                            // Item 19: the log card reveals with
+                            // the intro spring like every section
+                            // card (LogView builds its own ScrollView,
+                            // not WTGlassPage, so no WTSectionCard
+                            // covers it here).
+                            .wtScrollReveal()
 
                         // Clearance so the last log lines are never
                         // hidden behind the floating tab bar.
@@ -48,7 +54,12 @@ struct LogView: View {
                     }
                 }
                 .onChange(of: console.output) { _, _ in
-                    withAnimation {
+                    // Item 19: the follow-scroll uses the short
+                    // menu ease, not the 0.65s intro spring — a
+                    // new log line arrives often, and stacking a
+                    // long spring per line would lag behind the
+                    // output.
+                    withAnimation(.wtMenu) {
                         proxy.scrollTo("log-bottom", anchor: .bottom)
                     }
                 }

@@ -132,19 +132,19 @@ struct TweaksView: View {
     @AppStorage("atomic_write") private var atomicWrite = true
     /// Master switch for this tab, flipped in the Sandbox tab.
     @AppStorage("wt.tweaksFeatureEnabled") private var tweaksEnabled = false
-    /// New UI / Old UI choice, picked in the Sandbox tab
-    /// (wt.tweaksUIVersion: "new" or "old"). Applies to this
-    /// tab only — every other tab is untouched.
-    @AppStorage("wt.tweaksUIVersion") private var uiVersionRaw = "new"
     /// Mascot master switch (fix round 10, Task F): the locked
     /// page's Tweaky greeting hides when mascots are off.
     @AppStorage("wt.mascotsEnabled") private var mascotsEnabled = false
 
-    private var useOldUI: Bool { uiVersionRaw == "old" }
-
     @State private var infoTitle: String?
     @State private var infoMessage: String = ""
     @State private var showRevertConfirm = false
+    /// Apply celebration (v8.0 fix round 3, item 21): the five
+    /// pop-up icons shown when Apply succeeds, bursting
+    /// alongside the Respring / Restart dialog. The overlay
+    /// never takes taps, so the dialog stays fully usable.
+    @State private var showApplyCelebration = false
+    @State private var celebrationBurst = false
     /// Search: the toolbar button presents a dedicated
     /// full-screen search cover with its own header and results
     /// list, so the page underneath is never remeasured or
@@ -164,37 +164,21 @@ struct TweaksView: View {
         NavigationStack {
             Group {
                 if tweaksEnabled {
-                    if useOldUI {
-                        OldTweaksView(
-                            console: console,
-                            manager: manager,
-                            onInfo: showInfo(for:),
-                            onRevert: { showRevertConfirm = true },
-                            onSpoofingInfo: {
-                                infoTitle = wtLang.tr("Device Spoofing Info")
-                                infoMessage = wtLang.tr("Only spoof your device model if you want to download Apple Intelligence. This may break Face ID. If you decide to unspoof and want to keep Apple Intelligence, do NOT re-enter the Apple Intelligence & Siri menu in Settings.")
-                            }
-                        )
-                    } else {
-                        libraryView
-                    }
+                    libraryView
                 } else {
                     lockedView
                 }
             }
-            // Locked ↔ unlocked and New/Old UI switches
-            // animate instead of snapping (v8.0 menu motion).
+            // Locked ↔ unlocked switch animates instead of
+            // snapping (v8.0 menu motion).
             .animation(.wtMenu, value: tweaksEnabled)
-            .animation(.wtMenu, value: uiVersionRaw)
             .navigationTitle("WorkTweaks")
             // Always inline: the page carries its own header
             // block (kicker + big title), so a large navigation
             // title would duplicate it.
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                // Search is a New UI feature — the Old UI (v1)
-                // never had it.
-                if tweaksEnabled && !useOldUI {
+                if tweaksEnabled {
                     ToolbarItem(placement: .navigationBarTrailing) {
                         Button {
                             SoundEffects.playTap()
@@ -254,6 +238,37 @@ struct TweaksView: View {
             } message: {
                 Text(wtLang.tr("Some tweaks — especially Apple Intelligence — only take effect after a full restart, not a respring."))
             }
+            // Apply celebration (v8.0 fix round 3, item 21):
+            // the five icons burst up the moment the dialog
+            // appears and fade away on their own after ~2.5s.
+            // The dialog itself is untouched — same title,
+            // buttons, actions and wording.
+            .onChange(of: manager.showPostApplyChoice) { _, isPresented in
+                if isPresented {
+                    celebrationBurst = false
+                    showApplyCelebration = true
+                    // Next runloop, so the icons start small
+                    // and spring out instead of appearing
+                    // already burst.
+                    DispatchQueue.main.async {
+                        celebrationBurst = true
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                        withAnimation(.easeOut(duration: 0.4)) {
+                            showApplyCelebration = false
+                            celebrationBurst = false
+                        }
+                    }
+                } else {
+                    showApplyCelebration = false
+                    celebrationBurst = false
+                }
+            }
+            .overlay(alignment: .top) {
+                if showApplyCelebration {
+                    applyCelebrationView
+                }
+            }
             .confirmationDialog(wtLang.tr("Restart Required"), isPresented: $manager.showRestartRequired, titleVisibility: .visible) {
                 Button(wtLang.tr("Restart Device")) { manager.presentManualRestartGuide() }
                 Button(wtLang.tr("Later"), role: .cancel) { }
@@ -274,6 +289,47 @@ struct TweaksView: View {
                 Text(wtLang.tr("This restores the MobileGestalt backup saved on first launch (SavedGestalt.plist)."))
             }
         }
+    }
+
+    // MARK: Apply celebration (v8.0 fix round 3, item 21)
+    //
+    // Exactly these five icons — 🥳 🤑 👋 🔥 🤩 — bursting
+    // out from one center point in a fan, each springing up
+    // with a staggered delay. The whole overlay has hit
+    // testing off, so it can never swallow a tap meant for
+    // the Respring / Restart dialog (or anything under it):
+    // the icons are purely decorative, floating above the
+    // dimmed page while the system dialog sits on top.
+    // Shown only while showApplyCelebration is true, which
+    // the onChange above drives from showPostApplyChoice.
+
+    /// (emoji, burst offset from the fan's center, tilt)
+    private static let celebrationEmojis: [(String, CGSize, Double)] = [
+        ("🥳", CGSize(width: -92, height: -24), -16),
+        ("🤑", CGSize(width: -46, height: -64), -8),
+        ("👋", CGSize(width: 0, height: -84), 0),
+        ("🔥", CGSize(width: 46, height: -64), 8),
+        ("🤩", CGSize(width: 92, height: -24), 16),
+    ]
+
+    private var applyCelebrationView: some View {
+        ZStack {
+            ForEach(Array(Self.celebrationEmojis.enumerated()), id: \.offset) { index, emoji in
+                Text(emoji.0)
+                    .font(.system(size: 44))
+                    .scaleEffect(celebrationBurst ? 1 : 0.1)
+                    .opacity(celebrationBurst ? 1 : 0)
+                    .rotationEffect(.degrees(celebrationBurst ? emoji.2 : 0))
+                    .offset(celebrationBurst ? emoji.1 : .zero)
+                    .animation(
+                        .spring(response: 0.55, dampingFraction: 0.55)
+                            .delay(Double(index) * 0.06),
+                        value: celebrationBurst
+                    )
+            }
+        }
+        .allowsHitTesting(false)
+        .padding(.top, 110)
     }
 
     // MARK: Locked state (v2.0)
@@ -315,6 +371,9 @@ struct TweaksView: View {
         .padding(.horizontal, 32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(.systemGroupedBackground))
+        // Item 19: the locked state drops in with the full
+        // intro treatment, like every other page hero.
+        .wtHeroDropIn()
     }
 
     // MARK: Library-style layout (v8.0 fix)
@@ -339,21 +398,21 @@ struct TweaksView: View {
                     friend: .tweaky
                 )
 
-                statusCard
+                statusCard.wtScrollReveal()
 
                 if manager.isEmpty || !manager.isValid {
-                    warningCard
+                    warningCard.wtScrollReveal()
                 }
 
-                searchCapsule
+                searchCapsule.wtScrollReveal()
 
-                featuredSection
+                featuredSection.wtScrollReveal()
 
-                browseSection
+                browseSection.wtScrollReveal()
 
-                actionsSection
+                actionsSection.wtScrollReveal()
 
-                footerLinks
+                footerLinks.wtScrollReveal()
 
                 // Bottom clearance so the last card is never
                 // hidden behind the floating tab bar.
@@ -546,6 +605,12 @@ struct TweaksView: View {
                 sectionCards(for: section)
             }
             .padding(16)
+            // Item 19: a pushed page with no WTPageHeader, so
+            // the list itself drops in with the hero
+            // treatment on push (one motion for the whole
+            // list — per-row reveal is deliberately not used
+            // inside this LazyVStack, see WTMotion.swift).
+            .wtHeroDropIn(delay: 0.08)
         }
         .scrollIndicators(.hidden)
         .background(Color(.systemGroupedBackground))
@@ -605,6 +670,12 @@ struct TweaksView: View {
             .padding(.horizontal, 16)
             .padding(.top, 12)
             .padding(.bottom, 8)
+            // Item 19: the search bar drops in with the hero
+            // treatment when the cover opens; the result rows
+            // below keep the plain lazy list (per-row reveal
+            // would replay on every scroll re-entry — see
+            // WTMotion.swift).
+            .wtHeroDropIn(delay: 0.08)
 
             ScrollView {
                 LazyVStack(spacing: 12) {

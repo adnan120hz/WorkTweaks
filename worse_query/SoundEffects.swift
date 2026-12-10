@@ -6,7 +6,7 @@ import Foundation
 /// AVAudioPlayer on the .ambient session — so they respect the
 /// silent switch and never stop the user's music. One master
 /// switch (wt.soundEffectsEnabled, on by default) lives in the
-/// Sandbox tab next to the Tweaks UI choice.
+/// Sandbox tab.
 enum SoundEffects {
     private static let enabledKey = "wt.soundEffectsEnabled"
 

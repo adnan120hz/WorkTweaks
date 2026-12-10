@@ -408,10 +408,17 @@ struct ShowSupervisionModeView: View {
                         Text(wtLang.tr("ON IOS 27 YOUR IPHONE WILL ENTER A GREY LOCK SCREEN. SWIPE UP, ENTER YOUR PASSCODE, AND YOUR IPHONE WILL ENTER RESTORE MODE AS SHOWN IN THE PICTURE."))
                             .font(.subheadline.weight(.bold))
                             .fixedSize(horizontal: false, vertical: true)
-                        Image("RestoreMode")
-                            .resizable()
-                            .scaledToFit()
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        // Fix round 3, item 25: the restore
+                        // screen inside a Dynamic Island
+                        // phone frame — the RestoreMode photo
+                        // itself is a notch iPhone (see
+                        // DynamicIslandPhoneFrame.swift).
+                        // Displayed small (180pt wide, aspect
+                        // kept) so the warning card stays
+                        // compact — fix round 3 item 23.
+                        RestoreModeInDynamicIslandFrame()
+                            .frame(maxWidth: 180)
+                            .frame(maxWidth: .infinity, alignment: .center)
                     } else {
                         Divider()
                         Text(wtLang.tr("On iOS 17, iOS 18 and iOS 26 you do not need to back up your photos and videos."))
@@ -517,10 +524,17 @@ struct DisableSupervisionModeView: View {
                         Text(wtLang.tr("ON IOS 27 YOUR IPHONE WILL ENTER A GREY LOCK SCREEN. SWIPE UP, ENTER YOUR PASSCODE, AND YOUR IPHONE WILL ENTER RESTORE MODE AS SHOWN IN THE PICTURE."))
                             .font(.subheadline.weight(.bold))
                             .fixedSize(horizontal: false, vertical: true)
-                        Image("RestoreMode")
-                            .resizable()
-                            .scaledToFit()
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        // Fix round 3, item 25: the restore
+                        // screen inside a Dynamic Island
+                        // phone frame — the RestoreMode photo
+                        // itself is a notch iPhone (see
+                        // DynamicIslandPhoneFrame.swift).
+                        // Displayed small (180pt wide, aspect
+                        // kept) so the warning card stays
+                        // compact — fix round 3 item 23.
+                        RestoreModeInDynamicIslandFrame()
+                            .frame(maxWidth: 180)
+                            .frame(maxWidth: .infinity, alignment: .center)
                     } else {
                         Divider()
                         Text(wtLang.tr("On iOS 17, iOS 18 and iOS 26 you do not need to back up your photos and videos."))
