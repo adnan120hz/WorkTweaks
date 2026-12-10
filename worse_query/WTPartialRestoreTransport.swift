@@ -1621,9 +1621,11 @@ enum WTTransportSync {
         let box = WTResultBox()
         Task.detached {
             do {
-                box.set(.success(try await operation()))
+                // Explicit Result type: set() takes Any, so the
+                // .success/.failure shorthand has nothing to infer from.
+                box.set(Result<T, WTTransportError>.success(try await operation()))
             } catch {
-                box.set(.failure(error as? WTTransportError ?? .message(error.localizedDescription)))
+                box.set(Result<T, WTTransportError>.failure(error as? WTTransportError ?? .message(error.localizedDescription)))
             }
             semaphoreBox.semaphore.signal()
         }
