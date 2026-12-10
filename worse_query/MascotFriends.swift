@@ -35,10 +35,13 @@ import SwiftUI
 // MascotFriendView picks one by kind. WTCardCornerFriends
 // decorates a card's empty corners — a different artwork
 // in each corner, the lineup rotating with `variant` so no
-// two cards show the same arrangement. The artworks peek
-// from the corners, mostly outside the card, so they sit
-// in the gap between cards instead of covering the card's
-// content. Decoration only: they never intercept taps.
+// two cards show the same arrangement. The artworks sit
+// FULLY INSIDE the card, inset from the edges with padding
+// (fix round 4, item 17): the old layout pushed them about
+// half outside the card with negative offsets, so the card
+// edge — or the neighbouring view — clipped them and the
+// small iPhone photos were unreadable. Decoration only:
+// they never intercept taps.
 //
 // Cards only — never on menu-row icons or tab-bar icons
 // (that is exactly what the v8.0 fix removed).
@@ -145,8 +148,13 @@ private struct IPhoneSymbol: View {
 /// - variant 4: rocket, star, tweaky, cloud
 ///
 /// (corners in top-leading / top-trailing / bottom-leading /
-/// bottom-trailing order). The artworks peek from the corners,
-/// about half outside the card, and never intercept taps.
+/// bottom-trailing order). The artworks sit FULLY INSIDE
+/// the card, inset from each edge by the corner padding, so
+/// nothing is cut off at the card edge and no mascot floats
+/// half outside the card (fix round 4, item 17 — the old
+/// negative offsets pushed them half outside, where the
+/// card edge clipped them). Small (24pt by default) and
+/// never intercepting taps.
 struct WTCardCornerFriends: ViewModifier {
     var variant: Int = 0
     var size: CGFloat = 24
@@ -169,25 +177,38 @@ struct WTCardCornerFriends: ViewModifier {
         Group {
             if mascotsEnabled {
                 let kinds = Self.kinds(for: variant)
+                // Each mascot is inset from the card edges by
+                // cornerPadding on both axes: the overlay
+                // child's padded frame aligns to the card
+                // corner, so the artwork itself renders fully
+                // inside the card — never half outside the
+                // edge, never clipped by the card or its
+                // neighbours. (Fix round 4, item 17: the old
+                // .offset(x: ±10, y: ±12) pushed every mascot
+                // half outside the card, where it was cut off
+                // — see the Cache Extra screenshot, where the
+                // Apple logo and the small iPhone photos are
+                // sliced at the Add Key card's edges.)
+                let cornerPadding: CGFloat = 8
                 content
                     .overlay(alignment: .topLeading) {
                         MascotFriendView(kind: kinds[0], size: size)
-                            .offset(x: -10, y: -12)
+                            .padding(cornerPadding)
                             .allowsHitTesting(false)
                     }
                     .overlay(alignment: .topTrailing) {
                         MascotFriendView(kind: kinds[1], size: size)
-                            .offset(x: 10, y: -12)
+                            .padding(cornerPadding)
                             .allowsHitTesting(false)
                     }
                     .overlay(alignment: .bottomLeading) {
                         MascotFriendView(kind: kinds[2], size: size)
-                            .offset(x: -10, y: 12)
+                            .padding(cornerPadding)
                             .allowsHitTesting(false)
                     }
                     .overlay(alignment: .bottomTrailing) {
                         MascotFriendView(kind: kinds[3], size: size)
-                            .offset(x: 10, y: 12)
+                            .padding(cornerPadding)
                             .allowsHitTesting(false)
                     }
             } else {

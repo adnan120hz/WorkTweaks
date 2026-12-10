@@ -100,6 +100,34 @@ struct LicenseView: View {
                     )
                     Divider()
                         .padding(.leading, 14)
+                    creditRow(
+                        title: "CHABA Repository — CHABA",
+                        detail: wtLang.tr("RoV patch files (Deploy Package File Subscriptions)"),
+                        url: "https://github.com/Seedzzzz01/chaba-3105-repo"
+                    )
+                    Divider()
+                        .padding(.leading, 14)
+                    creditRow(
+                        title: "ThreeOneOSSix — ms6719987-spec",
+                        detail: wtLang.tr("Free Fire / Free Fire MAX patch files (Deploy Package File Subscriptions)"),
+                        url: "https://github.com/ms6719987-spec/3105-ios"
+                    )
+                    Divider()
+                        .padding(.leading, 14)
+                    creditRow(
+                        title: "Hakai — ShinnCheatCode",
+                        detail: wtLang.tr("Free Fire MAX Aim Lock patch file (Deploy Package File Subscriptions)"),
+                        url: "https://github.com/ShinnCheatCode/Hakai"
+                    )
+                    Divider()
+                        .padding(.leading, 14)
+                    creditRow(
+                        title: "3105-repo — nkhanhlnt08",
+                        detail: wtLang.tr("Locket patch files (Deploy Package File Subscriptions)"),
+                        url: "https://github.com/nkhanhlnt08/3105-repo"
+                    )
+                    Divider()
+                        .padding(.leading, 14)
                     // Xo File is credited without a link: the
                     // user named the app only, no URL was given.
                     VStack(alignment: .leading, spacing: 3) {
@@ -257,6 +285,26 @@ struct LicenseView: View {
                     Divider()
                         .padding(.leading, 14)
                     LabeledContent("3105 — YangJiii", value: "GPL-3.0")
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                    Divider()
+                        .padding(.leading, 14)
+                    LabeledContent("ThreeOneOSSix — ms6719987-spec", value: "GPL-3.0")
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                    Divider()
+                        .padding(.leading, 14)
+                    LabeledContent("CHABA Repository — CHABA", value: "No license declared")
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                    Divider()
+                        .padding(.leading, 14)
+                    LabeledContent("Hakai — ShinnCheatCode", value: "No license declared")
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                    Divider()
+                        .padding(.leading, 14)
+                    LabeledContent("3105-repo — nkhanhlnt08", value: "No license declared")
                         .padding(.horizontal, 14)
                         .padding(.vertical, 9)
                     Divider()

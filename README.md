@@ -111,7 +111,7 @@ Developed and tested on **iOS 27.0.1 (24A446)**.
 
 ## Known limitations
 
-- **Battery & Thermal and Jetsam & Crash are blocked on iOS 27.0.1** — the powerlog and DiagnosticReports paths do not exist on that version (fallback chain exhausted, -255 ENOENT).
+- **Battery & Thermal and Jetsam & Crash — root cause fixed, device test pending** — the old paths were wrong on every iOS version, not just 27.0.1: the powerlog lives in a UUID-named SystemGroup directory (now discovered by enumerating the SystemGroup parent), and the iOS 17+ crash store is `systemgroup.com.apple.osanalytics/DiagnosticsReports` (the DataVault, bug_type 309). Jetsam events stay in DiagnosticLogs, which the escape cannot open, so they may not appear in the list. Cache Data Cleaner now truncates cache files in place before unlinking, using the same in-place write the rest of the app relies on.
 - **Internal Features are blocked** — CacheData returns 0 on iOS 27.0.1, and no file-based method exists.
 - **Disable Thermal is not shipped** — no MobileGestalt key exists for it.
 - **The Siri method only makes the waitlist appear** — it does not fix Siri stuck on "Adding support…" with models already downloaded.

@@ -57,6 +57,11 @@ struct BackupView: View {
                 }
                 .wtCardCornerFriends(variant: 0)
 
+                // Fix round 4, item 5: website first + TikTok
+                // below the Mobile Gestalt backup section —
+                // links, not a lock.
+                WTWebsiteTikTokCard()
+
                 if let original = manager.originalSnapshot {
                     WTSectionCard(header: wtLang.tr("Original"), headerIcon: "lock.shield") {
                         snapshotRow(original)

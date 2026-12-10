@@ -125,6 +125,12 @@ struct TweaksView: View {
     let console: Console
     @ObservedObject var manager: GestaltManager
     @EnvironmentObject private var wtLang: WTLangStore
+    /// Landscape detection (v8.0 fix round 4, item 18): the
+    /// tab-bar clearance and the locked-state scroll safety
+    /// below read the vertical size class — compact means
+    /// landscape on iPhone. Portrait never reads them.
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// Switches the TabView to the Sandbox tab (RootView owns the
     /// selection); used by the locked state's button.
     var onOpenSandbox: () -> Void
@@ -139,12 +145,14 @@ struct TweaksView: View {
     @State private var infoTitle: String?
     @State private var infoMessage: String = ""
     @State private var showRevertConfirm = false
-    /// Apply celebration (v8.0 fix round 3, item 21): the five
-    /// pop-up icons shown when Apply succeeds, bursting
-    /// alongside the Respring / Restart dialog. The overlay
-    /// never takes taps, so the dialog stays fully usable.
-    @State private var showApplyCelebration = false
-    @State private var celebrationBurst = false
+    /// Apply celebration (v8.0 fix round 3, item 21; window
+    /// fix round 4, item 1): the pop-up icons shown when
+    /// Apply succeeds, bursting alongside the Respring /
+    /// Restart dialog. The icons live in their own window one
+    /// level above the system dialog (see
+    /// ApplyCelebrationOverlay below), and that window never
+    /// takes taps, so the dialog stays fully usable.
+    @State private var applyCelebration = ApplyCelebrationOverlay()
     /// Search: the toolbar button presents a dedicated
     /// full-screen search cover with its own header and results
     /// list, so the page underneath is never remeasured or
@@ -238,35 +246,16 @@ struct TweaksView: View {
             } message: {
                 Text(wtLang.tr("Some tweaks — especially Apple Intelligence — only take effect after a full restart, not a respring."))
             }
-            // Apply celebration (v8.0 fix round 3, item 21):
-            // the five icons burst up the moment the dialog
-            // appears and fade away on their own after ~2.5s.
-            // The dialog itself is untouched — same title,
-            // buttons, actions and wording.
+            // Apply celebration (v8.0 fix round 3, item 21;
+            // window fix round 4, item 1): the icons burst the
+            // moment the dialog appears and fade away on their
+            // own after ~2.5s. The dialog itself is untouched
+            // — same title, buttons, actions and wording.
             .onChange(of: manager.showPostApplyChoice) { _, isPresented in
                 if isPresented {
-                    celebrationBurst = false
-                    showApplyCelebration = true
-                    // Next runloop, so the icons start small
-                    // and spring out instead of appearing
-                    // already burst.
-                    DispatchQueue.main.async {
-                        celebrationBurst = true
-                    }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-                        withAnimation(.easeOut(duration: 0.4)) {
-                            showApplyCelebration = false
-                            celebrationBurst = false
-                        }
-                    }
+                    applyCelebration.show()
                 } else {
-                    showApplyCelebration = false
-                    celebrationBurst = false
-                }
-            }
-            .overlay(alignment: .top) {
-                if showApplyCelebration {
-                    applyCelebrationView
+                    applyCelebration.hide()
                 }
             }
             .confirmationDialog(wtLang.tr("Restart Required"), isPresented: $manager.showRestartRequired, titleVisibility: .visible) {
@@ -291,52 +280,160 @@ struct TweaksView: View {
         }
     }
 
-    // MARK: Apply celebration (v8.0 fix round 3, item 21)
+    // MARK: Apply celebration (v8.0 fix round 3, item 21;
+    // window fix round 4, item 1; multiplied round 4, item 2)
     //
-    // Exactly these five icons — 🥳 🤑 👋 🔥 🤩 — bursting
-    // out from one center point in a fan, each springing up
-    // with a staggered delay. The whole overlay has hit
-    // testing off, so it can never swallow a tap meant for
-    // the Respring / Restart dialog (or anything under it):
-    // the icons are purely decorative, floating above the
-    // dimmed page while the system dialog sits on top.
-    // Shown only while showApplyCelebration is true, which
-    // the onChange above drives from showPostApplyChoice.
+    // Why a separate window: .confirmationDialog is a
+    // UIAlertController in its own window at .alert level, so
+    // no .overlay / .zIndex inside the app window can ever
+    // draw above it — round 3's five icons ended up blurred
+    // behind the dialog's frosted glass (2026-12-10
+    // screenshot). The celebration therefore lives in its own
+    // UIWindow one level above .alert, where the icons render
+    // crisp on top of the dialog. The window is
+    // non-interactive (and the SwiftUI view has hit testing
+    // off), so it can never swallow a tap meant for the
+    // Respring / Restart dialog: the dialog stays fully
+    // usable, same title, buttons, actions and wording.
+    // The icons are the same five emoji — 🥳 🤑 👋 🔥 🤩 —
+    // now 36 of them, scattered across the whole screen in
+    // varied sizes, each springing in with a staggered delay.
+    // The window hides itself after ~2.5s, or the moment the
+    // dialog closes.
 
-    /// (emoji, burst offset from the fan's center, tilt)
-    private static let celebrationEmojis: [(String, CGSize, Double)] = [
-        ("🥳", CGSize(width: -92, height: -24), -16),
-        ("🤑", CGSize(width: -46, height: -64), -8),
-        ("👋", CGSize(width: 0, height: -84), 0),
-        ("🔥", CGSize(width: 46, height: -64), 8),
-        ("🤩", CGSize(width: 92, height: -24), 16),
-    ]
+    /// Owns the celebration window; one instance lives in
+    /// @State so it survives view re-renders.
+    private final class ApplyCelebrationOverlay {
+        private var window: UIWindow?
+        private var hideWorkItem: DispatchWorkItem?
 
-    private var applyCelebrationView: some View {
-        ZStack {
-            ForEach(Array(Self.celebrationEmojis.enumerated()), id: \.offset) { index, emoji in
-                Text(emoji.0)
-                    .font(.system(size: 44))
-                    .scaleEffect(celebrationBurst ? 1 : 0.1)
-                    .opacity(celebrationBurst ? 1 : 0)
-                    .rotationEffect(.degrees(celebrationBurst ? emoji.2 : 0))
-                    .offset(celebrationBurst ? emoji.1 : .zero)
-                    .animation(
-                        .spring(response: 0.55, dampingFraction: 0.55)
-                            .delay(Double(index) * 0.06),
-                        value: celebrationBurst
-                    )
+        /// Shows the celebration for ~2.5s, then fades it out
+        /// on its own. A fresh window is built on every show,
+        /// so the burst animation always replays from the
+        /// start on every Apply.
+        func show() {
+            hideWorkItem?.cancel()
+            hide()
+            guard let scene = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive })
+                ?? UIApplication.shared.connectedScenes
+                    .compactMap({ $0 as? UIWindowScene }).first
+            else { return }
+            let window = UIWindow(windowScene: scene)
+            // One level above .alert, where the system
+            // confirmationDialog (UIAlertController) lives.
+            window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.alert.rawValue + 1)
+            window.backgroundColor = .clear
+            // The window never takes a tap: the dialog
+            // underneath stays fully tappable, and so does
+            // everything else on screen.
+            window.isUserInteractionEnabled = false
+            let host = UIHostingController(rootView: ApplyCelebrationOverlayView())
+            host.view.backgroundColor = .clear
+            host.view.isUserInteractionEnabled = false
+            window.rootViewController = host
+            self.window = window
+            // isHidden = false is enough to show it —
+            // deliberately NOT makeKeyAndVisible, so the app
+            // window keeps key status and the dialog keeps
+            // working exactly as before.
+            window.isHidden = false
+            let workItem = DispatchWorkItem { [weak self] in
+                guard let self, let window = self.window else { return }
+                UIView.animate(withDuration: 0.35, animations: { window.alpha = 0 }) { [weak self] _ in
+                    // Only hide if this is still the current
+                    // window — a newer show() may have replaced
+                    // it while the fade was in flight.
+                    guard let self, self.window === window else { return }
+                    self.hide()
+                }
+            }
+            hideWorkItem = workItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: workItem)
+        }
+
+        func hide() {
+            hideWorkItem?.cancel()
+            hideWorkItem = nil
+            window?.isHidden = true
+            window = nil
+        }
+    }
+
+    /// The full-screen icon field hosted in the overlay
+    /// window. Each icon pops in from its own spot with a
+    /// staggered spring; positions and sizes are fixed screen
+    /// fractions, so the layout is the same on every device
+    /// and fills the whole screen, dialog area included.
+    private struct ApplyCelebrationOverlayView: View {
+        /// (emoji, x fraction of screen width, y fraction of
+        /// screen height, font size)
+        private static let celebrationIcons: [(String, CGFloat, CGFloat, CGFloat)] = [
+            ("🥳", 0.10, 0.07, 56), ("🔥", 0.30, 0.05, 40), ("🤩", 0.52, 0.08, 48),
+            ("🤑", 0.72, 0.06, 56), ("👋", 0.90, 0.09, 44), ("🔥", 0.06, 0.20, 40),
+            ("🤩", 0.22, 0.16, 34), ("🥳", 0.42, 0.18, 60), ("👋", 0.62, 0.15, 36),
+            ("🤑", 0.82, 0.19, 48), ("🤩", 0.94, 0.24, 32), ("👋", 0.08, 0.34, 48),
+            ("🤑", 0.26, 0.30, 36), ("🔥", 0.48, 0.32, 52), ("🥳", 0.68, 0.28, 40),
+            ("🤩", 0.88, 0.33, 56), ("🥳", 0.05, 0.48, 36), ("🔥", 0.20, 0.44, 60),
+            ("👋", 0.40, 0.47, 40), ("🤩", 0.60, 0.43, 48), ("🤑", 0.80, 0.47, 36),
+            ("🔥", 0.93, 0.50, 44), ("🤩", 0.10, 0.62, 48), ("🤑", 0.28, 0.60, 56),
+            ("🥳", 0.50, 0.63, 36), ("👋", 0.70, 0.59, 60), ("🔥", 0.88, 0.64, 40),
+            ("👋", 0.06, 0.78, 40), ("🥳", 0.24, 0.76, 48), ("🤩", 0.44, 0.80, 56),
+            ("🤑", 0.64, 0.77, 40), ("🔥", 0.84, 0.80, 52), ("🥳", 0.14, 0.92, 44),
+            ("👋", 0.36, 0.90, 36), ("🔥", 0.58, 0.93, 48), ("🤩", 0.78, 0.91, 56),
+        ]
+
+        /// Deterministic tilt per icon, -16°…+16°.
+        private static func tilt(for index: Int) -> Double {
+            Double((index * 37) % 33) - 16
+        }
+
+        /// Small deterministic pop offset per icon.
+        private static func popOffset(for index: Int) -> CGSize {
+            CGSize(width: index.isMultiple(of: 2) ? 12 : -12, height: -14)
+        }
+
+        @State private var burst = false
+
+        var body: some View {
+            GeometryReader { proxy in
+                ZStack {
+                    ForEach(Array(Self.celebrationIcons.enumerated()), id: \.offset) { index, icon in
+                        Text(icon.0)
+                            .font(.system(size: icon.3))
+                            .scaleEffect(burst ? 1 : 0.1)
+                            .opacity(burst ? 1 : 0)
+                            .rotationEffect(.degrees(burst ? Self.tilt(for: index) : 0))
+                            .offset(burst ? Self.popOffset(for: index) : .zero)
+                            .position(x: proxy.size.width * icon.1, y: proxy.size.height * icon.2)
+                            .animation(
+                                .spring(response: 0.55, dampingFraction: 0.55)
+                                    .delay(Double(index % 12) * 0.05),
+                                value: burst
+                            )
+                    }
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height)
+            }
+            .allowsHitTesting(false)
+            .ignoresSafeArea()
+            .onAppear {
+                // Next runloop, so the icons start small and
+                // spring out instead of appearing already burst.
+                DispatchQueue.main.async { burst = true }
             }
         }
-        .allowsHitTesting(false)
-        .padding(.top, 110)
     }
 
     // MARK: Locked state (v2.0)
 
-    private var lockedView: some View {
-        VStack(spacing: 18) {
-            Spacer()
+    /// The locked screen's content (mascot greeting, lock,
+    /// explanation, go-to-Sandbox button) without the
+    /// centering Spacers — shared by the portrait and
+    /// landscape branches below, so the two can never drift.
+    private var lockedContent: some View {
+        Group {
             // Tweaky greets the user on the locked page
             // (v8.0 revamp) — the lock itself stays below.
             // Hidden when mascots are off (fix round 10, Task F).
@@ -366,11 +463,47 @@ struct TweaksView: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
-            Spacer()
         }
-        .padding(.horizontal, 32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(.systemGroupedBackground))
+    }
+
+    private var lockedView: some View {
+        Group {
+            if verticalSizeClass == .compact {
+                // Landscape (v8.0 fix round 4, item 18): the
+                // short viewport can clip this screen — mascots
+                // on, Large Text, or a small phone — and the
+                // plain VStack has no ScrollView to fall back
+                // on. Scroll instead of clipping: the content
+                // stays centered while it fits (minHeight +
+                // Spacers) and scrolls when it doesn't, with
+                // tab-bar clearance at the bottom so the
+                // button can scroll clear of the pill.
+                GeometryReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            VStack(spacing: 18) {
+                                Spacer()
+                                lockedContent
+                                Spacer()
+                            }
+                            .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                            .padding(.horizontal, 32)
+                            Color.clear.frame(height: WTTabBarClearance.height(verticalSizeClass: verticalSizeClass, dynamicTypeSize: dynamicTypeSize, portrait: 0))
+                        }
+                    }
+                    .background(Color(.systemGroupedBackground))
+                }
+            } else {
+                VStack(spacing: 18) {
+                    Spacer()
+                    lockedContent
+                    Spacer()
+                }
+                .padding(.horizontal, 32)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(.systemGroupedBackground))
+            }
+        }
         // Item 19: the locked state drops in with the full
         // intro treatment, like every other page hero.
         .wtHeroDropIn()
@@ -415,8 +548,12 @@ struct TweaksView: View {
                 footerLinks.wtScrollReveal()
 
                 // Bottom clearance so the last card is never
-                // hidden behind the floating tab bar.
-                Color.clear.frame(height: 32)
+                // hidden behind the floating tab bar — taller
+                // in landscape, where the short viewport
+                // leaves the pill covering more of the page
+                // (see WTTabBarClearance); portrait keeps
+                // its 32pt.
+                Color.clear.frame(height: WTTabBarClearance.height(verticalSizeClass: verticalSizeClass, dynamicTypeSize: dynamicTypeSize, portrait: 32))
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 16)
@@ -603,6 +740,15 @@ struct TweaksView: View {
         ScrollView {
             LazyVStack(spacing: 12) {
                 sectionCards(for: section)
+
+                // Bottom clearance so the last card can scroll
+                // clear of the floating tab bar — pushed pages
+                // keep the tab bar visible, and this list had
+                // no clearance at all. Landscape only;
+                // portrait keeps today's edge-to-edge list.
+                if verticalSizeClass == .compact {
+                    Color.clear.frame(height: WTTabBarClearance.height(verticalSizeClass: verticalSizeClass, dynamicTypeSize: dynamicTypeSize, portrait: 0))
+                }
             }
             .padding(16)
             // Item 19: a pushed page with no WTPageHeader, so

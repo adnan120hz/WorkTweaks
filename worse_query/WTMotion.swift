@@ -25,13 +25,59 @@ import SwiftUI
 //     of glass cards. Offset −24, opacity, the intro
 //     spring, one fixed 0.08s step behind the hero (the
 //     intro's first stagger step, so a page still reads
-//     hero-then-cards, top to bottom). A card reveals the
-//     first time its top edge enters the viewport —
-//     scrolling down AND scrolling back up use the same
-//     drop, because the trigger is the viewport, not the
-//     scroll direction. Once revealed a card stays
-//     revealed: it never snaps back, and scrolling past it
-//     again costs no animation at all.
+//     hero-then-cards, top to bottom). The reveal is a
+//     LIVE visibility state, not a latch (fix round 4 —
+//     see below): a card drops in whenever any part of it
+//     enters the viewport — scrolling down AND scrolling
+//     back up use the same drop, because the trigger is
+//     the viewport, not the scroll direction — and hides
+//     again when it scrolls fully out, so scrolling back
+//     replays the drop instead of showing a card that
+//     revealed once on fresh install and never moved
+//     again. Leaving the page (tab switch, push) hides
+//     the cards too, so coming back replays them.
+//
+//   * `.wtScrollScaleEffect(enabled:)` — the Sandbox
+//     scroll scale (fix round 4, item 2): content shrinks
+//     subtly while scrolling down and grows back while
+//     scrolling up, as a pure function of the scroll
+//     offset (see WTScrollScaleEffect).
+//
+// FIX ROUND 4 (v8.0, item 1) — the latch is gone, and the
+// blur is dropped from scrolling content:
+//   * Round 3 latched the card reveal (`revealed` never
+//     reset), so cards animated exactly once per install.
+//     The latch is removed: `revealed` now tracks whether
+//     the card is in the viewport (with 32pt of hysteresis
+//     past the edge so a card sitting on the boundary does
+//     not flicker), and `.onDisappear` resets it when the
+//     page is left. Animations therefore replay on every
+//     menu entry/switch AND while staying in a menu
+//     (scroll a card out, scroll back, it drops in again).
+//   * The hero's blur filter is dropped once the entrance
+//     spring has settled (WTHeroDropIn): a `.blur(radius:)`
+//     modifier stays attached to the layer even at radius
+//     0, so the hero carried a blur filter for every scroll
+//     frame after its entrance. The filter now leaves the
+//     layer ~1.15s after appearance (spring settled +
+//     margin), when its radius is already ~0, so the
+//     removal is invisible — and the hero scrolls as a
+//     plain layer from then on. The entrance look is
+//     unchanged: blur 10 → 0 still animates on every
+//     appearance.
+//   * Lag audit (fix round 4): no per-row reveals exist
+//     anywhere — reveals are section-card/block level
+//     only (WTSectionCard, TweaksView sections, LogView
+//     log card) — so there is no per-row flicker to
+//     remove. Console output was already capped (60k
+//     chars, flushed ≤10×/s) in an earlier fix, so the
+//     Log card's Text no longer re-lays out an unbounded
+//     transcript on the main thread. The tab-switch
+//     crossfade keeps the round-3 `.introLiquid` spring
+//     (approved motion language); its cost is cut by the
+//     blur drop and by the reveal staying offset+opacity
+//     only (no blur, no re-layout — offset never moves
+//     the layout frame).
 //
 // SYMMETRY (both directions, "dari atas ke bawah, dari
 // bawah ke atas"): the hero animates BOTH ways with the
@@ -39,10 +85,10 @@ import SwiftUI
 // lifts back up — exactly like WelcomeView's IntroDropIn
 // (`.animation(..., value: isActive)` on both edges), so
 // there is no one-way-only offset that snaps back. The
-// card reveal is one-way by design (revealed cards stay
-// put), but its trigger is direction-free: a card that
-// has never been seen reveals with the same drop whether
-// it scrolls in from the bottom (scrolling down) or from
+// card reveal is two-way as well (fix round 4): it drops
+// in when it enters the viewport and lifts back out when
+// it leaves, with the same spring both ways, whether it
+// scrolls in from the bottom (scrolling down) or from
 // the top (scrolling back up).
 //
 // DELIBERATE DIFFERENCES from the intro, both for scroll
@@ -78,32 +124,87 @@ import SwiftUI
 /// spring — no snap) when the view disappears, so a tab
 /// switch, a pop back, or a cover dismiss drops the hero
 /// in again, exactly like the first time.
+///
+/// Blur settle (fix round 4, lag): the blur filter is
+/// dropped from the layer once the entrance spring has
+/// settled, so the hero does not carry a blur filter
+/// through every scroll frame after its entrance. At that
+/// point the radius is already ~0, so removing the
+/// modifier is invisible; the entrance itself still
+/// animates blur 10 → 0 on every appearance.
 struct WTHeroDropIn: ViewModifier {
     var delay: Double = 0
 
     @State private var active = false
+    /// True once the entrance spring has settled — the
+    /// blur filter can then leave the layer entirely.
+    @State private var blurSettled = false
+    /// Guards the settle timer against a quick disappear
+    /// + re-appear: a stale timer must not strip the blur
+    /// mid-entrance. (@State storage is shared across
+    /// struct copies, so reading it in the delayed
+    /// closure sees the current generation, not the
+    /// capture-time one.)
+    @State private var appearGeneration = 0
 
     func body(content: Content) -> some View {
-        content
-            .offset(y: active ? 0 : -28)
-            .opacity(active ? 1 : 0)
-            .blur(radius: active ? 0 : 10)
-            .animation(.introLiquid.delay(delay), value: active)
-            .onAppear { active = true }
-            .onDisappear { active = false }
+        Group {
+            if blurSettled {
+                // Entrance finished: same offset/opacity, no
+                // blur filter at all — the hero scrolls as a
+                // plain layer from here on.
+                content
+                    .offset(y: active ? 0 : -28)
+                    .opacity(active ? 1 : 0)
+                    .animation(.introLiquid.delay(delay), value: active)
+            } else {
+                content
+                    .offset(y: active ? 0 : -28)
+                    .opacity(active ? 1 : 0)
+                    .blur(radius: active ? 0 : 10)
+                    .animation(.introLiquid.delay(delay), value: active)
+            }
+        }
+        .onAppear {
+            appearGeneration += 1
+            let generation = appearGeneration
+            blurSettled = false
+            active = true
+            // The spring's response is 0.65s; +0.5s margin
+            // covers its settle tail (damping 0.85 overshoots
+            // slightly). At that point the radius is ~0, so
+            // dropping the filter is invisible.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.65 + delay + 0.5) {
+                if generation == appearGeneration && active {
+                    blurSettled = true
+                }
+            }
+        }
+        .onDisappear {
+            active = false
+            blurSettled = false
+        }
     }
 }
 
-// MARK: - Scroll reveal (card treatment, latched)
+// MARK: - Scroll reveal (card treatment, live visibility)
 
-/// A glass card (or any section block) gliding in the
-/// first time it scrolls into view — offset −24, opacity,
-/// the intro spring, 0.08s behind the page hero by default
-/// (the intro's first stagger step). The trigger is the
-/// card's top edge entering the viewport, so scrolling
-/// down and scrolling back up reveal unseen cards with
-/// the identical drop. Latched: once revealed the card
-/// stays put, so scrolling past it again is free.
+/// A glass card (or any section block) gliding in whenever
+/// it scrolls into view — offset −24, opacity, the intro
+/// spring, 0.08s behind the page hero by default (the
+/// intro's first stagger step). The trigger is the card's
+/// top edge entering the viewport, so scrolling down and
+/// scrolling back up reveal unseen cards with the
+/// identical drop.
+///
+/// Live visibility, NOT latched (fix round 4): `revealed`
+/// tracks whether the card is in the viewport right now.
+/// A card that scrolls fully out hides again (same spring,
+/// back up), so scrolling back replays the drop — and
+/// leaving the page (tab switch, push) hides the cards
+/// too, so coming back replays them like the first time.
+/// The round-3 latch (`revealed` never reset) animated
+/// each card exactly once per install; that is gone.
 struct WTScrollReveal: ViewModifier {
     var delay: Double = 0.08
 
@@ -123,18 +224,36 @@ struct WTScrollReveal: ViewModifier {
                         }
                 }
             )
+            // Replay on menu entry/switch: leaving the page
+            // hides the cards again, so returning drops them
+            // in like the first time. (Scrolling off-screen
+            // does NOT fire this — a non-lazy VStack keeps
+            // its cards mounted — so the scroll-out hide
+            // below is what replays the drop while staying
+            // in a menu.)
+            .onDisappear { revealed = false }
     }
 
     /// Reveals when any part of the card is inside the
     /// viewport (top edge below the screen bottom, bottom
-    /// edge below the screen top). The offset/opacity
+    /// edge below the screen top); hides only once it is
+    /// fully out AND 32pt past the edge. The 32pt
+    /// hysteresis band stops a card sitting exactly on the
+    /// viewport edge from flickering between revealed and
+    /// hidden on scroll jitter. The offset/opacity
     /// modifiers never move the layout frame, so reading
-    /// the frame cannot feed back into itself.
+    /// the frame cannot feed back into itself, and the
+    /// state only flips at a boundary — scrolling itself
+    /// costs a few float compares per card per frame.
     private func check(_ frame: CGRect) {
-        guard !revealed else { return }
         let viewportHeight = UIScreen.main.bounds.height
-        if frame.maxY > 0 && frame.minY < viewportHeight {
-            revealed = true
+        let hideMargin: CGFloat = 32
+        let inView = frame.maxY > 0 && frame.minY < viewportHeight
+        let wellOutOfView = frame.maxY < -hideMargin || frame.minY > viewportHeight + hideMargin
+        if inView {
+            if !revealed { revealed = true }
+        } else if wellOutOfView {
+            if revealed { revealed = false }
         }
     }
 }
@@ -149,12 +268,74 @@ extension View {
     }
 
     /// Scroll reveal for a section card or block: drops in
-    /// (offset −24, opacity, `.introLiquid` spring) the
-    /// first time it enters the viewport, scrolling down or
-    /// back up, then stays put. Default delay 0.08s — the
-    /// intro's first stagger step behind the page hero. No
-    /// blur — see WTMotion's header for why cards skip it.
+    /// (offset −24, opacity, `.introLiquid` spring) whenever
+    /// it enters the viewport, scrolling down or back up,
+    /// and hides again when it scrolls fully out — so the
+    /// drop replays on scroll-back, on menu entry and on
+    /// tab switch, not just once on fresh install.
+    /// Default delay 0.08s — the intro's first stagger step
+    /// behind the page hero. No blur — see WTMotion's
+    /// header for why cards skip it.
     func wtScrollReveal(delay: Double = 0.08) -> some View {
         modifier(WTScrollReveal(delay: delay))
+    }
+
+    /// Sandbox scroll scale (fix round 4, item 2): when
+    /// enabled, the page content shrinks subtly as the
+    /// user scrolls down and grows back as they scroll up.
+    /// Sandbox only — pass `false` (the default) anywhere
+    /// else and the view is untouched.
+    func wtScrollScaleEffect(enabled: Bool = false) -> some View {
+        modifier(WTScrollScaleEffect(enabled: enabled))
+    }
+}
+
+// MARK: - Sandbox scroll scale (v8.0 fix round 4, item 2)
+//
+// In the Sandbox menu the content shrinks smoothly while
+// scrolling DOWN and grows smoothly back while scrolling
+// UP — smooth in BOTH directions, because the scale is a
+// pure function of the scroll offset, evaluated every
+// frame in the render pass:
+//
+//   * The content stack's minY in the page's named scroll
+//     space (`wtGlassPageScroll`, declared on WTGlassPage's
+//     ScrollView) is 0 at rest, negative while scrolled
+//     down, positive on the top overscroll bounce.
+//   * progress = clamped scroll-down distance / 300pt —
+//     full shrink after 300pt of scrolling.
+//   * smoothstep easing (3t² − 2t³) gives the spring-like
+//     ease in/out without any time-based animation: a
+//     time-based spring on a scroll-driven value would
+//     chase the finger, lag behind it and overshoot on
+//     reversal. This tracks the scroll exactly and
+//     reverses instantly when the scroll does.
+//   * scale = 1.0 → 0.97, anchored at the top: the header
+//     stays pinned, the cards below compress slightly
+//     toward it. Subtle by design — nothing becomes
+//     unreadable.
+//
+// Cheap by construction: `.visualEffect` runs in the
+// render pass (no @State, no re-layout, no view-body
+// re-evaluation per scroll frame), and `.scaleEffect` is
+// render-only, so the layout and the scroll bounds never
+// move. Motion only: no layout, content, or wording
+// change. iOS 17+ (deployment target is 17.0).
+
+struct WTScrollScaleEffect: ViewModifier {
+    var enabled: Bool = false
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.visualEffect { content, proxy in
+                let offset = proxy.frame(in: .named("wtGlassPageScroll")).minY
+                let progress = min(max(-offset / 300, 0), 1)
+                let eased = progress * progress * (3 - 2 * progress)
+                let scale = 1.0 - 0.03 * eased
+                return content.scaleEffect(scale, anchor: .top)
+            }
+        } else {
+            content
+        }
     }
 }

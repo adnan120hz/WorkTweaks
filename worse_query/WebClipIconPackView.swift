@@ -78,6 +78,10 @@ struct IconPackWarningCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                Text(wtLang.tr("After applying, restart your iPhone manually — a respring is not enough."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 if isIOS27 {
                     Divider()

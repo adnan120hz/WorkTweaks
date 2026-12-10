@@ -130,7 +130,12 @@ struct SandboxView: View {
 
     var body: some View {
         NavigationStack {
-            WTGlassPage {
+            // Fix round 4, item 2: the Sandbox menu's content
+            // shrinks subtly while scrolling down and grows
+            // back while scrolling up (scroll-driven scale,
+            // WTScrollScaleEffect). Motion only — no layout,
+            // content, or wording change.
+            WTGlassPage(scrollScaleEffect: true) {
                 // Header block (v8.0 fix): kicker + big title +
                 // subtitle, replacing the large navigation title.
                 // The subtitle reuses the support line, so the
@@ -171,10 +176,13 @@ struct SandboxView: View {
                                 // the version sits exactly on the
                                 // "WorkTweaks" baseline (an HStack
                                 // lets the smaller text float).
-                                // (v8.0 fix round 3, item 28): the
-                                // version label is the SAME size as
-                                // the big "Sandbox" page title —
-                                // 34pt bold — not a small caption.
+                                // (v8.0 fix round 4, item 1): the
+                                // version label is a small caption
+                                // again — round 3 item 28 made it
+                                // 34pt like the big "Sandbox" title
+                                // and it dominated the card, so it
+                                // is reverted to the original
+                                // caption size.
                                 // lineLimit(1) + minimumScaleFactor
                                 // keep the row on one line (shrinking
                                 // slightly at large Dynamic Type)
@@ -191,7 +199,7 @@ struct SandboxView: View {
                                 (Text("WorkTweaks")
                                     .font(.title3.weight(.semibold))
                                 + Text(" v\(appVersion)")
-                                    .font(.system(size: 34, weight: .bold))
+                                    .font(.caption)
                                     .foregroundStyle(lang.theme.accent))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
@@ -287,8 +295,8 @@ struct SandboxView: View {
                         .buttonStyle(.plain)
                         .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
                     }
-                    // Tweaky and his friends peek from the
-                    // identity card's corners — a different
+                    // Tweaky and his friends sit fully inside
+                    // the identity card's corners — a different
                     // character in each corner (v8.0 fix).
                     .wtCardCornerFriends(variant: 2)
                 }
@@ -389,7 +397,7 @@ struct SandboxView: View {
                             CacheCleanerView()
                         }
                         Divider().padding(.leading, 14)
-                        utilityRow("Splash Ad Cache Lock", systemImage: "megaphone.slash") {
+                        utilityRow("Splash Ad Cache Lock", systemImage: "shield.slash") {
                             AdCacheBlockerView()
                         }
                     }
@@ -417,7 +425,7 @@ struct SandboxView: View {
                             DisableSupervisionModeView()
                         }
                         Divider().padding(.leading, 14)
-                        utilityRow(lang.tr("Disable OTA"), systemImage: "arrow.down.circle") {
+                        highRiskUtilityRow(lang.tr("Disable OTA"), systemImage: "arrow.down.circle") {
                             DisableOTAView()
                         }
                         Divider().padding(.leading, 14)
@@ -436,15 +444,15 @@ struct SandboxView: View {
                             // Only subscribers reach IconPackView.
                             HStack(spacing: 10) {
                                 RowIcon(systemImage: "square.grid.2x2")
+                                Text(lang.tr("iOS 18 Icon Pack"))
+                                    .font(.subheadline)
+                                    .fixedSize(horizontal: false, vertical: true)
                                 Text(lang.tr("HIGH RISK"))
                                     .font(.system(size: 10, weight: .bold))
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 3)
                                     .background(Color.red, in: Capsule())
-                                Text(lang.tr("iOS 18 Icon Pack"))
-                                    .font(.subheadline)
-                                    .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 0)
                                 Image(systemName: "lock.fill")
                                     .font(.caption.weight(.semibold))
@@ -571,12 +579,20 @@ struct SandboxView: View {
 
     /// One Sandbox home utility row: the row's label on the
     /// left, a chevron on the right, the whole row tappable.
+    /// The icon is RowIcon (v8.0 fix round 4, item 4), not a
+    /// bare Label: RowIcon fixes the icon slot to min 30pt
+    /// at .body size, so this row's label starts at the
+    /// same leading edge as the Disable Full Liquid Glass
+    /// row, the locked iOS 18 Icon Pack row, and the
+    /// high-risk rows — a Label icon is only as wide as
+    /// its glyph, so labels used to start at different x.
     private func utilityRow<Destination: View>(_ title: String, systemImage: String, @ViewBuilder destination: () -> Destination) -> some View {
         NavigationLink {
             destination()
         } label: {
             HStack(spacing: 10) {
-                Label(title, systemImage: systemImage)
+                RowIcon(systemImage: systemImage)
+                Text(title)
                     .font(.subheadline)
                     // Wrap the label instead of truncating it at
                     // Large Text.
@@ -594,31 +610,33 @@ struct SandboxView: View {
         .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
     }
 
-    /// Same as utilityRow, but with a red HIGH RISK badge at
-    /// the FRONT of the row label (v8.0 fix round 2). Used
-    /// for Disable Thermal, Disable Dynamic Island, Show
-    /// Supervision Mode, Disable Supervision Mode, and
-    /// iOS 18 Icon Pack (v8.0 fix round 3) — the badge
-    /// sits next to the feature name in the Sandbox
-    /// list, before it, so the risk is visible at a glance.
+    /// Same as utilityRow, but with a red HIGH RISK badge
+    /// AFTER the row label (v8.0 fix round 4, item 2):
+    /// "Name [HIGH RISK]" — the feature name stays in
+    /// front, the badge goes at the back. Used for
+    /// Disable Thermal, Disable Dynamic Island, Show
+    /// Supervision Mode, Disable Supervision Mode,
+    /// iOS 18 Icon Pack, and Disable OTA (fix round 4,
+    /// item 3). The icon is RowIcon, like every other
+    /// Sandbox row, so the label starts at the same
+    /// leading edge (fix round 4, item 4).
     private func highRiskUtilityRow<Destination: View>(_ title: String, systemImage: String, @ViewBuilder destination: () -> Destination) -> some View {
         NavigationLink {
             destination()
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: systemImage)
+                RowIcon(systemImage: systemImage)
+                Text(title)
                     .font(.subheadline)
+                    // Wrap the label instead of truncating it at
+                    // Large Text.
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(lang.tr("HIGH RISK"))
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
                     .background(Color.red, in: Capsule())
-                Text(title)
-                    .font(.subheadline)
-                    // Wrap the label instead of truncating it at
-                    // Large Text.
-                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))

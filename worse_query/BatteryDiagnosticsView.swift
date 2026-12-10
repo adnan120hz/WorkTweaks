@@ -12,7 +12,7 @@ struct BatteryDiagnosticsView: View {
 
     var body: some View {
         WTGlassPage {
-            WTSectionCard(header: wtLang.tr("About this feature"), footer: wtLang.tr("Read-only: the powerlog is cloned into this app's temp folder and inspected there. Nothing is ever written to the system database. Some iOS 26 firmware restricts the powerlog sandbox token; iOS 27 reads fully.")) {
+            WTSectionCard(header: wtLang.tr("About this feature"), footer: wtLang.tr("Read-only: the powerlog is cloned into this app's temp folder and inspected there. Nothing is ever written to the system database.")) {
                 Text(wtLang.tr("Battery & Thermal reads the system powerlog database: battery level, true health (raw max vs design capacity), cycle count, cell temperature, and thermal history. Values come from the latest samples in the log, newest first."))
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)

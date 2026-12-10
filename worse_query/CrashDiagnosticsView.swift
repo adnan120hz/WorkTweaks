@@ -15,8 +15,8 @@ struct CrashDiagnosticsView: View {
 
     var body: some View {
         WTGlassPage {
-            WTSectionCard(header: wtLang.tr("About this feature"), footer: wtLang.tr("Only the listed .ips / .crash / .panic files under DiagnosticReports (and Retired) are ever deleted. The folders themselves are kept, and nothing else is touched.")) {
-                Text(wtLang.tr("Jetsam & Crash lists the reports iOS writes when it kills an app for memory (Jetsam, bug_type 298), when an app crashes (309), or on a watchdog / kernel panic (210). Open a report to see why it died, share the full file, or clean all reports to free space."))
+            WTSectionCard(header: wtLang.tr("About this feature"), footer: wtLang.tr("Only the listed .ips / .crash / .panic files are ever deleted. The folders themselves are kept, and nothing else is touched.")) {
+                Text(wtLang.tr("Jetsam & Crash lists the reports iOS writes when it kills an app for memory (Jetsam, bug_type 298), when an app crashes (309), or on a watchdog / kernel panic (210). Open a report to see why it died, share the full file, or clean all reports to free space. On iOS 17 and later, crash reports (bug_type 309) live in the system osanalytics store. Jetsam events are filed in DiagnosticLogs, which this escape cannot open, so this list may not include them."))
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 14)

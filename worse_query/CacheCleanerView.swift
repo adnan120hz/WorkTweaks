@@ -163,9 +163,7 @@ struct CacheCleanerDetailView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(wtLang.tr("Freed %@", wtFormatSize(result.freedBytes)))
                             .font(.subheadline.weight(.semibold))
-                        Text(result.failedCount > 0
-                            ? wtLang.tr("%d item(s) removed, %d could not be removed (in use or protected).", result.removedCount, result.failedCount)
-                            : wtLang.tr("%d item(s) removed.", result.removedCount))
+                        Text(lastCleanText(result))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -266,5 +264,20 @@ struct CacheCleanerDetailView: View {
         if !stat.exists { return wtLang.tr("Not present in this app") }
         if stat.fileCount == 0 { return wtLang.tr("Empty") }
         return wtLang.tr("%@ — %d file(s)", wtFormatSize(stat.size), stat.fileCount)
+    }
+
+    /// "Removed" = gone; "emptied" = bytes freed but a 0-byte
+    /// husk or an empty folder remains because unlink was
+    /// refused. The old single-count text is kept for the
+    /// plain all-removed case, so its existing translations
+    /// still apply.
+    private func lastCleanText(_ result: CacheCleanResult) -> String {
+        if result.failedCount > 0 {
+            return wtLang.tr("%d item(s) removed, %d emptied, %d could not be cleared (in use or protected).", result.removedCount, result.emptiedCount, result.failedCount)
+        }
+        if result.emptiedCount > 0 {
+            return wtLang.tr("%d item(s) removed, %d emptied.", result.removedCount, result.emptiedCount)
+        }
+        return wtLang.tr("%d item(s) removed.", result.removedCount)
     }
 }

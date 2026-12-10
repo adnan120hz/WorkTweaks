@@ -69,6 +69,10 @@ struct ThermalDIWarningCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                Text(wtLang.tr("After applying, restart your iPhone manually — a respring is not enough."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 ForEach(extraCaveats, id: \.self) { caveat in
                     Text(caveat)
                         .font(.caption)
@@ -120,6 +124,10 @@ struct ThermalDIWarningCard: View {
                 } else {
                     Divider()
                     Text(wtLang.tr("On iOS 17, iOS 18 and iOS 26 you do not need to back up your photos and videos."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(wtLang.tr("Photo backup is only required on iOS 27."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -418,7 +426,6 @@ struct DisableThermalView: View {
             ThermalDIWarningCard(extraCaveats: [
                 wtLang.tr("Disabling thermal protection can make your iPhone overheat. Use it at your own risk."),
                 wtLang.tr("Overheating is bad for the IC (the chip) and can damage it permanently."),
-                wtLang.tr("On A15 and newer iPhones, thermal throttling may only be partially disabled."),
                 wtLang.tr("After disabling thermal protection, battery may show as an unknown part in Settings."),
             ], showDynamicIslandFrame: true)
 
@@ -439,6 +446,9 @@ struct DisableThermalView: View {
                     .padding(.vertical, 10)
                 }
                 ThermalDILockBoxesView(lockStore: lockStore)
+                // Fix round 4, item 5: website first + TikTok
+                // below the backup boxes — links, not a lock.
+                WTWebsiteTikTokCard()
             }
 
             WTSectionCard {
@@ -553,6 +563,9 @@ struct DisableDynamicIslandView: View {
                     .padding(.vertical, 10)
                 }
                 ThermalDILockBoxesView(lockStore: lockStore)
+                // Fix round 4, item 5: website first + TikTok
+                // below the backup boxes — links, not a lock.
+                WTWebsiteTikTokCard()
             }
 
             WTSectionCard {

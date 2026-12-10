@@ -6,7 +6,7 @@
 // See thermal-di-build-2/BUILD-NOTES-TRANSLATIONS.md for coverage,
 // validation results, and the flagged items.
 //
-// WHAT THIS FILE IS (49 English keys, from 7 parts):
+// WHAT THIS FILE IS (59 English keys, from 11 parts):
 //  - Show Supervision Mode (PATCHES-A.md §7): 9 keys
 //  - WebClip icon pack (BUILD-NOTES-WEBCLIP.md §6 / PATCHES-WEBCLIP.md §6): 12 keys
 //  - Deploy Package File Subscriptions (BUILD-NOTES-DEPLOY.md §6): 6 keys
@@ -18,11 +18,35 @@
 //  - Disable OTA (fix round 3, 2026-12-10, builder D): 9 keys —
 //    added by script /tmp/add_ota_strings.py (same hand-edit
 //    situation as fix round 2).
+//  - Fix round 4, item 5 (2026-12-10, builder D): 2 keys —
+//    "Visit the WorkTweaks website first to read the
+//    tutorials." + "WorkTweaks Website" (website-first +
+//    TikTok card) — added by hand-edit, same situation as
+//    fix round 2/3. In the same 13 tables as the OTA keys;
+//    fa + ur fall back to English there, as do en-SG /
+//    en-PG / en-NG and eu (unresolved).
+//  - Fix round 4 (2026-12-10, builder E): 2 keys — manual-restart
+//    notice + photo-backup-only-on-iOS-27 note. Indonesian only;
+//    the other 17 non-English languages fall back to English
+//    (tr() returns the key when missing — WTLang.swift).
+//  - Share Log (fix round 4, 2026-12-10, builder G): 1 key —
+//    Log tab share button (added by hand-edit; same hand-edit
+//    situation as fix round 2). Translated in all 15 tables.
+//  - Fix round 4 item 20 (2026-12-10, builder L): 5 keys —
+//    Battery footer without the false "iOS 27 reads fully"
+//    sentence + Jetsam About/footer (osanalytics store,
+//    DiagnosticLogs not openable) + Cache Cleaner "emptied"
+//    result lines. 13 tables (id, vi, ru, zh-Hans, ar, pt-BR,
+//    es, fr, ms, ms-BN, ro, zh-HK, ko-KP); fa + ur + eu +
+//    en-SG/en-PG/en-NG fall back to English for these 5 keys
+//    (same precedent as the Disable OTA keys in fa/ur).
 //
 // COVERAGE:
-//  - 13 non-English languages x 47 keys each (id, vi, ru, zh-Hans, ar,
-//    pt-BR, es, fr, ms, ms-BN, ro, zh-HK, ko-KP); fa + ur stay at 38
-//    keys — the 9 Disable OTA keys fall back to English there.
+//  - 13 non-English languages x 57 keys each (id, vi, ru, zh-Hans, ar,
+//    pt-BR, es, fr, ms, ms-BN, ro, zh-HK, ko-KP); fa + ur now at 39
+//    keys — the 9 Disable OTA keys, the 2 fix-round-4 item-5 keys
+//    and the 5 item-20 keys fall back to English there; Share Log
+//    is translated in fa + ur.
 //  - 2 keys are NOT in this file because they already exist, translated,
 //    in every table (verified by parsing WTLang.swift + WTLang20.swift):
 //      "%d selected" and "System" — reusing the existing values,
@@ -78,14 +102,17 @@
 import Foundation
 
 // MARK: - Round-2 additions (38 keys per language, + 9 Disable OTA
-// keys in 13 tables — see header)
+// keys + 4 fix-round-4 keys in 13 tables, + 1 Share Log key in
+// 15 tables, + 5 item-20 keys in 13 tables — see header)
 //
 // Merge each dict into its table at registration (see PATCHES-TRANSLATIONS.md).
 
 extension WTStrings {
-    // Round-2 strings for Indonesian — 47 keys
+    // Round-2 strings for Indonesian — 57 keys
     static let newStrings2ID: [String: String] = [
+
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 ikon aplikasi iOS 18 dari paket Beta catwithabaloon/iOS-18-icon-pack. Artwork adalah milik Apple, diekstrak oleh penulis dari iPhone 13 yang sudah di-jailbreak dengan Filza dan didistribusikan ulang di bawah GPL-3.0.",
+        "After applying, restart your iPhone manually — a respring is not enough.": "Setelah menerapkan, restart iPhone Anda secara manual — respring saja tidak cukup.",
         "As App Clips": "Sebagai App Clips",
         "As App Clips marks the bookmarks as App Clips instead of WebClips.": "Sebagai App Clips menandai bookmark sebagai App Clips, bukan WebClips.",
         "Backup OTA State": "Cadangan Status OTA",
@@ -109,6 +136,7 @@ extension WTStrings {
         "OTA backup required to unlock": "Cadangan OTA diperlukan untuk membuka kunci",
         "OTA backup saves your current software-update state so it can be restored later.": "Cadangan OTA menyimpan status pembaruan perangkat lunak Anda saat ini agar dapat dipulihkan nanti.",
         "Overheating is bad for the IC (the chip) and can damage it permanently.": "Panas berlebih buruk untuk IC (chip) dan dapat merusaknya secara permanen.",
+        "Photo backup is only required on iOS 27.": "Backup foto hanya diperlukan di iOS 27.",
         "Premium-only Deploy packages — game and camera tweaks. Subscribers can install them.": "Deploy Paket khusus Premium — tweak game dan kamera. Pelanggan dapat menginstalnya.",
         "Removing the themed icons is not available yet — it needs a device test first.": "Menghapus ikon bertema belum tersedia — perlu diuji di perangkat terlebih dahulu.",
         "Replace your home-screen app icons with the iOS 18 icon set, applied as WebClip bookmarks through a partial restore.": "Ganti ikon aplikasi di layar utama Anda dengan set ikon iOS 18, diterapkan sebagai bookmark WebClip melalui partial restore.",
@@ -117,6 +145,7 @@ extension WTStrings {
         "Saving supervision backup…": "Menyimpan cadangan supervisi…",
         "Select all": "Pilih semua",
         "Select the apps to theme.": "Pilih aplikasi yang akan diberi tema.",
+        "Share Log": "Bagikan Log",
         "Show Supervision Mode": "Tampilkan Mode Supervisi",
         "Show Supervision Mode is locked": "Tampilkan Mode Supervisi terkunci",
         "Shows the supervision text on the Lock Screen.": "Menampilkan teks supervisi di Layar Kunci.",
@@ -130,12 +159,20 @@ extension WTStrings {
         "These packages are for Premium subscribers only. Get a subscription to install them.": "Paket-paket ini hanya untuk pelanggan Premium. Dapatkan langganan untuk menginstalnya.",
         "This only shows the supervision text. It does not put your iPhone into supervised mode.": "Ini hanya menampilkan teks supervisi. Ini tidak membuat iPhone Anda masuk ke mode pengawasan.",
         "This pack contains 35 iOS 18 app icons, one per app, applied as WebClip bookmarks on your Home Screen through a partial restore. Your original apps stay installed — the bookmarks open the same apps with the new icons.": "Paket ini berisi 35 ikon aplikasi iOS 18, satu per aplikasi, diterapkan sebagai bookmark WebClip di Layar Utama Anda melalui partial restore. Aplikasi asli Anda tetap terpasang — bookmark membuka aplikasi yang sama dengan ikon baru.",
+        "Visit the WorkTweaks website first to read the tutorials.": "Kunjungi situs web WorkTweaks dulu untuk membaca tutorialnya.",
+        "WorkTweaks Website": "Situs Web WorkTweaks",
         "Your original software-update state is backed up first, so it can be restored later.": "Status pembaruan perangkat lunak asli Anda dicadangkan terlebih dahulu, agar dapat dipulihkan nanti.",
         "iOS 18 Icon Pack": "Paket Ikon iOS 18",
+        "Read-only: the powerlog is cloned into this app's temp folder and inspected there. Nothing is ever written to the system database.": "Hanya-baca: powerlog di-clone ke folder temp aplikasi ini dan diperiksa di sana. Tidak ada yang pernah ditulis ke database sistem.",
+        "Jetsam & Crash lists the reports iOS writes when it kills an app for memory (Jetsam, bug_type 298), when an app crashes (309), or on a watchdog / kernel panic (210). Open a report to see why it died, share the full file, or clean all reports to free space. On iOS 17 and later, crash reports (bug_type 309) live in the system osanalytics store. Jetsam events are filed in DiagnosticLogs, which this escape cannot open, so this list may not include them.": "Jetsam & Crash menampilkan laporan yang ditulis iOS saat mematikan aplikasi karena memori (Jetsam, bug_type 298), saat aplikasi crash (309), atau saat watchdog / kernel panic (210). Buka laporan untuk melihat penyebabnya, bagikan file lengkapnya, atau bersihkan semua laporan untuk mengosongkan ruang. Di iOS 17 dan yang lebih baru, laporan crash (bug_type 309) berada di penyimpanan osanalytics sistem. Event Jetsam disimpan di DiagnosticLogs, yang tidak bisa dibuka oleh escape ini, jadi daftar ini mungkin tidak mencakup semuanya.",
+        "Only the listed .ips / .crash / .panic files are ever deleted. The folders themselves are kept, and nothing else is touched.": "Hanya file .ips / .crash / .panic yang tercantum yang akan dihapus. Foldernya sendiri tetap ada, dan tidak ada yang lain yang disentuh.",
+        "%d item(s) removed, %d emptied, %d could not be cleared (in use or protected).": "%d item dihapus, %d dikosongkan, %d tidak dapat dibersihkan (sedang digunakan atau dilindungi).",
+        "%d item(s) removed, %d emptied.": "%d item dihapus, %d dikosongkan.",
     ]
 
-    // Round-2 strings for Vietnamese — 47 keys
+    // Round-2 strings for Vietnamese — 57 keys
     static let newStrings2Vi: [String: String] = [
+
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 biểu tượng ứng dụng iOS 18 từ gói Beta của catwithabaloon/iOS-18-icon-pack. Ảnh là của Apple, được tác giả trích xuất từ iPhone 13 đã jailbreak bằng Filza và phân phối lại theo GPL-3.0.",
         "As App Clips": "Dưới dạng App Clips",
         "As App Clips marks the bookmarks as App Clips instead of WebClips.": "Dưới dạng App Clips đánh dấu các dấu trang là App Clips thay vì WebClips.",
@@ -168,6 +205,7 @@ extension WTStrings {
         "Saving supervision backup…": "Đang lưu bản sao lưu giám sát…",
         "Select all": "Chọn tất cả",
         "Select the apps to theme.": "Chọn ứng dụng để áp dụng chủ đề.",
+        "Share Log": "Chia sẻ nhật ký",
         "Show Supervision Mode": "Hiển thị Chế độ Giám sát",
         "Show Supervision Mode is locked": "Hiển thị Chế độ Giám sát đã bị khóa",
         "Shows the supervision text on the Lock Screen.": "Hiển thị văn bản giám sát trên Màn hình khóa.",
@@ -181,12 +219,20 @@ extension WTStrings {
         "These packages are for Premium subscribers only. Get a subscription to install them.": "Các gói này chỉ dành cho người đăng ký Premium. Hãy đăng ký để cài đặt chúng.",
         "This only shows the supervision text. It does not put your iPhone into supervised mode.": "Tính năng này chỉ hiển thị văn bản giám sát. Nó không đưa iPhone của bạn vào chế độ giám sát.",
         "This pack contains 35 iOS 18 app icons, one per app, applied as WebClip bookmarks on your Home Screen through a partial restore. Your original apps stay installed — the bookmarks open the same apps with the new icons.": "Gói này chứa 35 biểu tượng ứng dụng iOS 18, mỗi ứng dụng một biểu tượng, áp dụng dưới dạng dấu trang WebClip trên Màn hình chính của bạn qua khôi phục một phần. Các ứng dụng gốc vẫn được cài đặt — các dấu trang mở cùng ứng dụng đó với biểu tượng mới.",
+        "Visit the WorkTweaks website first to read the tutorials.": "Hãy truy cập trang web WorkTweaks trước để đọc các hướng dẫn.",
+        "WorkTweaks Website": "Trang web WorkTweaks",
         "Your original software-update state is backed up first, so it can be restored later.": "Trạng thái cập nhật phần mềm gốc của bạn được sao lưu trước, để có thể khôi phục sau.",
         "iOS 18 Icon Pack": "Gói Biểu tượng iOS 18",
+        "Read-only: the powerlog is cloned into this app's temp folder and inspected there. Nothing is ever written to the system database.": "Chỉ đọc: powerlog được sao chép vào thư mục tạm của ứng dụng này và kiểm tra tại đó. Không bao giờ ghi gì vào cơ sở dữ liệu hệ thống.",
+        "Jetsam & Crash lists the reports iOS writes when it kills an app for memory (Jetsam, bug_type 298), when an app crashes (309), or on a watchdog / kernel panic (210). Open a report to see why it died, share the full file, or clean all reports to free space. On iOS 17 and later, crash reports (bug_type 309) live in the system osanalytics store. Jetsam events are filed in DiagnosticLogs, which this escape cannot open, so this list may not include them.": "Jetsam & Crash liệt kê các báo cáo iOS ghi khi tắt ứng dụng do bộ nhớ (Jetsam, bug_type 298), khi ứng dụng gặp sự cố (309), hoặc khi watchdog / kernel panic (210). Mở một báo cáo để xem lý do, chia sẻ toàn bộ tệp, hoặc dọn tất cả báo cáo để giải phóng dung lượng. Trên iOS 17 trở lên, báo cáo sự cố (bug_type 309) nằm trong kho osanalytics của hệ thống. Các sự kiện Jetsam được lưu trong DiagnosticLogs, mà sandbox escape không thể mở, vì vậy danh sách này có thể không bao gồm chúng.",
+        "Only the listed .ips / .crash / .panic files are ever deleted. The folders themselves are kept, and nothing else is touched.": "Chỉ các tệp .ips / .crash / .panic được liệt kê mới bị xóa. Bản thân các thư mục được giữ lại, và không có gì khác bị chạm tới.",
+        "%d item(s) removed, %d emptied, %d could not be cleared (in use or protected).": "%d mục đã xóa, %d đã làm trống, %d không thể dọn (đang dùng hoặc được bảo vệ).",
+        "%d item(s) removed, %d emptied.": "%d mục đã xóa, %d đã làm trống.",
     ]
 
-    // Round-2 strings for Russian — 47 keys
+    // Round-2 strings for Russian — 57 keys
     static let newStrings2Ru: [String: String] = [
+
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 значков приложений iOS 18 из бета-пакета catwithabaloon/iOS-18-icon-pack. Значки принадлежат Apple, автор извлёк их из iPhone 13 с джейлбрейком с помощью Filza; распространяются по GPL-3.0.",
         "As App Clips": "Как App Clips",
         "As App Clips marks the bookmarks as App Clips instead of WebClips.": "«Как App Clips» помечает закладки как App Clips, а не WebClips.",
@@ -219,6 +265,7 @@ extension WTStrings {
         "Saving supervision backup…": "Сохранение резервной копии надзора…",
         "Select all": "Выбрать все",
         "Select the apps to theme.": "Выберите приложения для оформления.",
+        "Share Log": "Поделиться журналом",
         "Show Supervision Mode": "Показать режим надзора",
         "Show Supervision Mode is locked": "«Показать режим надзора» заблокировано",
         "Shows the supervision text on the Lock Screen.": "Показывает текст надзора на экране блокировки.",
@@ -232,12 +279,20 @@ extension WTStrings {
         "These packages are for Premium subscribers only. Get a subscription to install them.": "Эти пакеты только для подписчиков Premium. Оформите подписку, чтобы установить их.",
         "This only shows the supervision text. It does not put your iPhone into supervised mode.": "Показывается только текст надзора. iPhone не переводится в режим надзора.",
         "This pack contains 35 iOS 18 app icons, one per app, applied as WebClip bookmarks on your Home Screen through a partial restore. Your original apps stay installed — the bookmarks open the same apps with the new icons.": "Этот пакет содержит 35 значков приложений iOS 18 — по одному на приложение. Они применяются как закладки WebClip на экране «Домой» через частичное восстановление. Ваши приложения остаются установленными — закладки открывают те же приложения с новыми значками.",
+        "Visit the WorkTweaks website first to read the tutorials.": "Сначала зайдите на сайт WorkTweaks и прочитайте руководства.",
+        "WorkTweaks Website": "Сайт WorkTweaks",
         "Your original software-update state is backed up first, so it can be restored later.": "Исходное состояние обновлений ПО сначала сохраняется в резервную копию, чтобы его можно было восстановить позже.",
         "iOS 18 Icon Pack": "Пакет значков iOS 18",
+        "Read-only: the powerlog is cloned into this app's temp folder and inspected there. Nothing is ever written to the system database.": "Только для чтения: powerlog копируется во временную папку этого приложения и проверяется там. В системную базу данных ничего никогда не записывается.",
+        "Jetsam & Crash lists the reports iOS writes when it kills an app for memory (Jetsam, bug_type 298), when an app crashes (309), or on a watchdog / kernel panic (210). Open a report to see why it died, share the full file, or clean all reports to free space. On iOS 17 and later, crash reports (bug_type 309) live in the system osanalytics store. Jetsam events are filed in DiagnosticLogs, which this escape cannot open, so this list may not include them.": "«Jetsam & Crash» показывает отчёты, которые iOS записывает, когда завершает приложение из-за памяти (Jetsam, bug_type 298), когда приложение падает (309) или при watchdog / панике ядра (210). Откройте отчёт, чтобы узнать причину, поделитесь полным файлом или удалите все отчёты, чтобы освободить место. Начиная с iOS 17 отчёты о падениях (bug_type 309) хранятся в системном хранилище osanalytics. События Jetsam хранятся в DiagnosticLogs, которое sandbox escape открыть не может, поэтому их может не быть в списке.",
+        "Only the listed .ips / .crash / .panic files are ever deleted. The folders themselves are kept, and nothing else is touched.": "Удаляются только перечисленные файлы .ips / .crash / .panic. Сами папки сохраняются, и больше ничего не затрагивается.",
+        "%d item(s) removed, %d emptied, %d could not be cleared (in use or protected).": "%d эл. удалено, %d очищено, %d не удалось очистить (используется или защищено).",
+        "%d item(s) removed, %d emptied.": "%d эл. удалено, %d очищено.",
     ]
 
-    // Round-2 strings for Chinese (Simplified) — 47 keys
+    // Round-2 strings for Chinese (Simplified) — 57 keys
     static let newStrings2ZhHans: [String: String] = [
+
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 个 iOS 18 应用图标，来自 catwithabaloon/iOS-18-icon-pack 的 Beta 包。artwork 归 Apple 所有，由作者使用 Filza 从一台已越狱的 iPhone 13 中提取，并依据 GPL-3.0 重新分发。",
         "As App Clips": "作为 App Clips",
         "As App Clips marks the bookmarks as App Clips instead of WebClips.": "“作为 App Clips”会将书签标记为 App Clips，而不是 WebClips。",
@@ -270,6 +325,7 @@ extension WTStrings {
         "Saving supervision backup…": "正在保存监管备份…",
         "Select all": "全选",
         "Select the apps to theme.": "选择要更换主题的应用。",
+        "Share Log": "分享日志",
         "Show Supervision Mode": "显示监管模式",
         "Show Supervision Mode is locked": "显示监管模式已锁定",
         "Shows the supervision text on the Lock Screen.": "在锁定屏幕上显示监管文本。",
@@ -283,12 +339,20 @@ extension WTStrings {
         "These packages are for Premium subscribers only. Get a subscription to install them.": "这些套装仅供 Premium 订阅者使用。请订阅后安装。",
         "This only shows the supervision text. It does not put your iPhone into supervised mode.": "这只会显示监管文本，不会让您的 iPhone 进入受监管模式。",
         "This pack contains 35 iOS 18 app icons, one per app, applied as WebClip bookmarks on your Home Screen through a partial restore. Your original apps stay installed — the bookmarks open the same apps with the new icons.": "此包包含 35 个 iOS 18 应用图标，每个应用一个，通过部分恢复以 WebClip 书签的形式应用到您的主屏幕。您的原始应用仍会保留——书签会以新图标打开相同的应用。",
+        "Visit the WorkTweaks website first to read the tutorials.": "先访问 WorkTweaks 网站阅读教程。",
+        "WorkTweaks Website": "WorkTweaks 网站",
         "Your original software-update state is backed up first, so it can be restored later.": "系统会先备份您原始的软件更新状态，以便日后恢复。",
         "iOS 18 Icon Pack": "iOS 18 图标包",
+        "Read-only: the powerlog is cloned into this app's temp folder and inspected there. Nothing is ever written to the system database.": "只读：powerlog 会被克隆到此应用的临时文件夹中并在其中检查。绝不会向系统数据库写入任何内容。",
+        "Jetsam & Crash lists the reports iOS writes when it kills an app for memory (Jetsam, bug_type 298), when an app crashes (309), or on a watchdog / kernel panic (210). Open a report to see why it died, share the full file, or clean all reports to free space. On iOS 17 and later, crash reports (bug_type 309) live in the system osanalytics store. Jetsam events are filed in DiagnosticLogs, which this escape cannot open, so this list may not include them.": "Jetsam 与崩溃列表显示 iOS 在因内存终止应用（Jetsam，bug_type 298）、应用崩溃（309）或看门狗/内核恐慌（210）时写入的报告。打开报告查看原因，分享完整文件，或清理全部报告以释放空间。在 iOS 17 及更高版本中，崩溃报告（bug_type 309）位于系统 osanalytics 存储中。Jetsam 事件保存在 DiagnosticLogs 中，沙盒逃逸无法打开，因此本列表可能不包含它们。",
+        "Only the listed .ips / .crash / .panic files are ever deleted. The folders themselves are kept, and nothing else is touched.": "仅删除所列出的 .ips / .crash / .panic 文件。文件夹本身会保留，不会动其他任何内容。",
+        "%d item(s) removed, %d emptied, %d could not be cleared (in use or protected).": "已删除 %d 项，已清空 %d 项，%d 项无法清除（正在使用或受保护）。",
+        "%d item(s) removed, %d emptied.": "已删除 %d 项，已清空 %d 项。",
     ]
 
-    // Round-2 strings for Arabic — 47 keys
+    // Round-2 strings for Arabic — 57 keys
     static let newStrings2Ar: [String: String] = [
+
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 أيقونة لتطبيقات iOS 18 من حزمة Beta الخاصة بـ catwithabaloon/iOS-18-icon-pack. العمل الفني ملك لـ Apple، وقد استخرجه المؤلف من iPhone 13 مكسور الحماية باستخدام Filza، ويعاد توزيعه بموجب GPL-3.0.",
         "As App Clips": "كـ App Clips",
         "As App Clips marks the bookmarks as App Clips instead of WebClips.": "خيار «كـ App Clips» يميز الإشارات المرجعية كـ App Clips بدلا من WebClips.",
@@ -321,6 +385,7 @@ extension WTStrings {
         "Saving supervision backup…": "جار حفظ نسخة الإشراف الاحتياطية…",
         "Select all": "تحديد الكل",
         "Select the apps to theme.": "حدد التطبيقات التي تريد تغيير سماتها.",
+        "Share Log": "مشاركة السجل",
         "Show Supervision Mode": "إظهار وضع الإشراف",
         "Show Supervision Mode is locked": "إظهار وضع الإشراف مقفل",
         "Shows the supervision text on the Lock Screen.": "يعرض نص الإشراف على شاشة القفل.",
@@ -334,12 +399,20 @@ extension WTStrings {
         "These packages are for Premium subscribers only. Get a subscription to install them.": "هذه الحزم لمشتركي Premium فقط. احصل على اشتراك لتثبيتها.",
         "This only shows the supervision text. It does not put your iPhone into supervised mode.": "هذا يعرض نص الإشراف فقط. ولا يضع الآيفون الخاص بك في وضع خاضع للإشراف.",
         "This pack contains 35 iOS 18 app icons, one per app, applied as WebClip bookmarks on your Home Screen through a partial restore. Your original apps stay installed — the bookmarks open the same apps with the new icons.": "تحتوي هذه الحزمة على 35 أيقونة لتطبيقات iOS 18، أيقونة لكل تطبيق، وتطبق كإشارات مرجعية WebClip على الشاشة الرئيسية عبر استعادة جزئية. تبقى تطبيقاتك الأصلية مثبتة — وتفتح الإشارات المرجعية التطبيقات نفسها بالأيقونات الجديدة.",
+        "Visit the WorkTweaks website first to read the tutorials.": "تفضل بزيارة موقع WorkTweaks أولاً لقراءة الدروس.",
+        "WorkTweaks Website": "موقع WorkTweaks",
         "Your original software-update state is backed up first, so it can be restored later.": "يتم نسخ حالة تحديث البرامج الأصلية احتياطيًا أولاً، حتى يمكن استعادتها لاحقًا.",
         "iOS 18 Icon Pack": "حزمة أيقونات iOS 18",
+        "Read-only: the powerlog is cloned into this app's temp folder and inspected there. Nothing is ever written to the system database.": "للقراءة فقط: يُستنسخ powerlog إلى مجلد temp الخاص بهذا التطبيق ويُفحص هناك. ولا يُكتب أي شيء أبدا في قاعدة بيانات النظام.",
+        "Jetsam & Crash lists the reports iOS writes when it kills an app for memory (Jetsam, bug_type 298), when an app crashes (309), or on a watchdog / kernel panic (210). Open a report to see why it died, share the full file, or clean all reports to free space. On iOS 17 and later, crash reports (bug_type 309) live in the system osanalytics store. Jetsam events are filed in DiagnosticLogs, which this escape cannot open, so this list may not include them.": "تعرض «Jetsam & Crash» التقارير التي يكتبها iOS عندما يُنهي تطبيقا بسبب الذاكرة (Jetsam، bug_type 298)، أو عند تعطل تطبيق (309)، أو عند watchdog / kernel panic (210). افتح تقريرا لمعرفة السبب، أو شارك الملف الكامل، أو امسح كل التقارير لتحرير مساحة. في iOS 17 والإصدارات الأحدث، توجد تقارير التعطل (bug_type 309) في مخزن osanalytics الخاص بالنظام. أما أحداث Jetsam فتُحفظ في DiagnosticLogs، الذي لا يمكن لتجاوز الحماية فتحه، لذا قد لا تشملها هذه القائمة.",
+        "Only the listed .ips / .crash / .panic files are ever deleted. The folders themselves are kept, and nothing else is touched.": "لا تُحذف أبدا إلا ملفات .ips / .crash / .panic المدرجة. أما المجلدات نفسها فتُحفظ، ولا يُمس أي شيء آخر.",
+        "%d item(s) removed, %d emptied, %d could not be cleared (in use or protected).": "تمت إزالة %d عنصر، وتم إفراغ %d، وتعذر مسح %d (قيد الاستخدام أو محمي).",
+        "%d item(s) removed, %d emptied.": "تمت إزالة %d عنصر، وتم إفراغ %d.",
     ]
 
-    // Round-2 strings for Brazilian Portuguese — 47 keys
+    // Round-2 strings for Brazilian Portuguese — 57 keys
     static let newStrings2PtBR: [String: String] = [
+
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 ícones de apps do iOS 18 do pacote Beta de catwithabaloon/iOS-18-icon-pack. A arte é da Apple, extraída pelo autor de um iPhone 13 com jailbreak usando o Filza e redistribuída sob a GPL-3.0.",
         "As App Clips": "Como App Clips",
         "As App Clips marks the bookmarks as App Clips instead of WebClips.": "«Como App Clips» marca os favoritos como App Clips em vez de WebClips.",
@@ -372,6 +445,7 @@ extension WTStrings {
         "Saving supervision backup…": "Salvando backup de supervisão…",
         "Select all": "Selecionar tudo",
         "Select the apps to theme.": "Selecione os apps para aplicar o tema.",
+        "Share Log": "Compartilhar Log",
         "Show Supervision Mode": "Mostrar Modo de Supervisão",
         "Show Supervision Mode is locked": "Mostrar Modo de Supervisão está bloqueado",
         "Shows the supervision text on the Lock Screen.": "Mostra o texto de supervisão na Tela de Bloqueio.",
@@ -385,12 +459,20 @@ extension WTStrings {
         "These packages are for Premium subscribers only. Get a subscription to install them.": "Estes pacotes são apenas para assinantes Premium. Obtenha uma assinatura para instalá-los.",
         "This only shows the supervision text. It does not put your iPhone into supervised mode.": "Isso apenas mostra o texto de supervisão. Não coloca seu iPhone em modo supervisionado.",
         "This pack contains 35 iOS 18 app icons, one per app, applied as WebClip bookmarks on your Home Screen through a partial restore. Your original apps stay installed — the bookmarks open the same apps with the new icons.": "Este pacote contém 35 ícones de apps do iOS 18, um por app, aplicados como favoritos WebClip na sua Tela de Início por meio de uma restauração parcial. Seus apps originais continuam instalados — os favoritos abrem os mesmos apps com os novos ícones.",
+        "Visit the WorkTweaks website first to read the tutorials.": "Visite o site do WorkTweaks primeiro para ler os tutoriais.",
+        "WorkTweaks Website": "Site do WorkTweaks",
         "Your original software-update state is backed up first, so it can be restored later.": "Seu estado original de atualização de software é copiado primeiro, para poder ser restaurado depois.",
         "iOS 18 Icon Pack": "Pacote de Ícones do iOS 18",
+        "Read-only: the powerlog is cloned into this app's temp folder and inspected there. Nothing is ever written to the system database.": "Somente leitura: o powerlog é clonado para a pasta temporária deste app e inspecionado lá. Nada é escrito no banco de dados do sistema.",
+        "Jetsam & Crash lists the reports iOS writes when it kills an app for memory (Jetsam, bug_type 298), when an app crashes (309), or on a watchdog / kernel panic (210). Open a report to see why it died, share the full file, or clean all reports to free space. On iOS 17 and later, crash reports (bug_type 309) live in the system osanalytics store. Jetsam events are filed in DiagnosticLogs, which this escape cannot open, so this list may not include them.": "Jetsam & Crash lista os relatórios que o iOS escreve quando encerra um app por memória (Jetsam, bug_type 298), quando um app trava (309) ou em um watchdog / kernel panic (210). Abra um relatório para ver o motivo, compartilhe o arquivo completo ou limpe todos os relatórios para liberar espaço. No iOS 17 e posteriores, os relatórios de travamento (bug_type 309) ficam no armazenamento osanalytics do sistema. Os eventos Jetsam ficam em DiagnosticLogs, que este sandbox escape não consegue abrir, por isso esta lista pode não incluí-los.",
+        "Only the listed .ips / .crash / .panic files are ever deleted. The folders themselves are kept, and nothing else is touched.": "Somente os arquivos .ips / .crash / .panic listados são apagados. As pastas em si são mantidas, e nada mais é tocado.",
+        "%d item(s) removed, %d emptied, %d could not be cleared (in use or protected).": "%d item(ns) removido(s), %d esvaziado(s), %d não pôde(ram) ser limpo(s) (em uso ou protegido).",
+        "%d item(s) removed, %d emptied.": "%d item(ns) removido(s), %d esvaziado(s).",
     ]
 
-    // Round-2 strings for Spanish — 47 keys
+    // Round-2 strings for Spanish — 57 keys
     static let newStrings2Es: [String: String] = [
+
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 iconos de apps de iOS 18 del paquete Beta de catwithabaloon/iOS-18-icon-pack. El arte es de Apple, extraído por el autor de un iPhone 13 con jailbreak usando Filza y redistribuido bajo la GPL-3.0.",
         "As App Clips": "Como App Clips",
         "As App Clips marks the bookmarks as App Clips instead of WebClips.": "«Como App Clips» marca los marcadores como App Clips en lugar de WebClips.",
@@ -423,6 +505,7 @@ extension WTStrings {
         "Saving supervision backup…": "Guardando copia de seguridad de supervisión…",
         "Select all": "Seleccionar todo",
         "Select the apps to theme.": "Selecciona las apps a las que aplicar el tema.",
+        "Share Log": "Compartir Log",
         "Show Supervision Mode": "Mostrar el modo de supervisión",
         "Show Supervision Mode is locked": "Mostrar el modo de supervisión está bloqueado",
         "Shows the supervision text on the Lock Screen.": "Muestra el texto de supervisión en la pantalla de bloqueo.",
@@ -436,12 +519,20 @@ extension WTStrings {
         "These packages are for Premium subscribers only. Get a subscription to install them.": "Estos paquetes son solo para suscriptores Premium. Consigue una suscripción para instalarlos.",
         "This only shows the supervision text. It does not put your iPhone into supervised mode.": "Esto solo muestra el texto de supervisión. No pone tu iPhone en modo supervisado.",
         "This pack contains 35 iOS 18 app icons, one per app, applied as WebClip bookmarks on your Home Screen through a partial restore. Your original apps stay installed — the bookmarks open the same apps with the new icons.": "Este paquete contiene 35 iconos de apps de iOS 18, uno por app, aplicados como marcadores WebClip en tu pantalla de inicio mediante una restauración parcial. Tus apps originales siguen instaladas — los marcadores abren las mismas apps con los nuevos iconos.",
+        "Visit the WorkTweaks website first to read the tutorials.": "Visita primero el sitio web de WorkTweaks para leer los tutoriales.",
+        "WorkTweaks Website": "Sitio web de WorkTweaks",
         "Your original software-update state is backed up first, so it can be restored later.": "Primero se hace una copia de seguridad de tu estado original de actualización de software, para poder restaurarlo después.",
         "iOS 18 Icon Pack": "Paquete de iconos de iOS 18",
+        "Read-only: the powerlog is cloned into this app's temp folder and inspected there. Nothing is ever written to the system database.": "Solo lectura: el powerlog se clona en la carpeta temporal de esta app y se inspecciona allí. Nunca se escribe nada en la base de datos del sistema.",
+        "Jetsam & Crash lists the reports iOS writes when it kills an app for memory (Jetsam, bug_type 298), when an app crashes (309), or on a watchdog / kernel panic (210). Open a report to see why it died, share the full file, or clean all reports to free space. On iOS 17 and later, crash reports (bug_type 309) live in the system osanalytics store. Jetsam events are filed in DiagnosticLogs, which this escape cannot open, so this list may not include them.": "Jetsam y Crash muestra los informes que iOS escribe cuando cierra una app por memoria (Jetsam, bug_type 298), cuando una app falla (309) o en un watchdog / kernel panic (210). Abre un informe para ver el motivo, comparte el archivo completo o limpia todos los informes para liberar espacio. En iOS 17 y posteriores, los informes de fallos (bug_type 309) están en el almacén osanalytics del sistema. Los eventos Jetsam están en DiagnosticLogs, que este sandbox escape no puede abrir, por lo que es posible que esta lista no los incluya.",
+        "Only the listed .ips / .crash / .panic files are ever deleted. The folders themselves are kept, and nothing else is touched.": "Solo se eliminan los archivos .ips / .crash / .panic listados. Las carpetas en sí se conservan y no se toca nada más.",
+        "%d item(s) removed, %d emptied, %d could not be cleared (in use or protected).": "%d elemento(s) eliminado(s), %d vaciado(s), %d no se pudo(eron) limpiar (en uso o protegido).",
+        "%d item(s) removed, %d emptied.": "%d elemento(s) eliminado(s), %d vaciado(s).",
     ]
 
-    // Round-2 strings for French — 47 keys
+    // Round-2 strings for French — 57 keys
     static let newStrings2Fr: [String: String] = [
+
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 icônes d'apps iOS 18 du pack Bêta de catwithabaloon/iOS-18-icon-pack. Les visuels appartiennent à Apple, extraits par l'auteur d'un iPhone 13 jailbreaké avec Filza et redistribués sous GPL-3.0.",
         "As App Clips": "En tant qu'App Clips",
         "As App Clips marks the bookmarks as App Clips instead of WebClips.": "« En tant qu'App Clips » marque les signets comme App Clips au lieu de WebClips.",
@@ -474,6 +565,7 @@ extension WTStrings {
         "Saving supervision backup…": "Enregistrement de la sauvegarde de supervision…",
         "Select all": "Tout sélectionner",
         "Select the apps to theme.": "Sélectionnez les apps à personnaliser.",
+        "Share Log": "Partager le Log",
         "Show Supervision Mode": "Afficher le mode Supervision",
         "Show Supervision Mode is locked": "Afficher le mode Supervision est verrouillé",
         "Shows the supervision text on the Lock Screen.": "Affiche le texte de supervision sur l'écran de verrouillage.",
@@ -487,12 +579,20 @@ extension WTStrings {
         "These packages are for Premium subscribers only. Get a subscription to install them.": "Ces paquets sont réservés aux abonnés Premium. Obtenez un abonnement pour les installer.",
         "This only shows the supervision text. It does not put your iPhone into supervised mode.": "Cela affiche uniquement le texte de supervision. Cela ne met pas votre iPhone en mode supervisé.",
         "This pack contains 35 iOS 18 app icons, one per app, applied as WebClip bookmarks on your Home Screen through a partial restore. Your original apps stay installed — the bookmarks open the same apps with the new icons.": "Ce pack contient 35 icônes d'apps iOS 18, une par app, appliquées sous forme de signets WebClip sur votre écran d'accueil via une restauration partielle. Vos apps d'origine restent installées — les signets ouvrent les mêmes apps avec les nouvelles icônes.",
+        "Visit the WorkTweaks website first to read the tutorials.": "Visitez d'abord le site web WorkTweaks pour lire les tutoriels.",
+        "WorkTweaks Website": "Site web WorkTweaks",
         "Your original software-update state is backed up first, so it can be restored later.": "Votre état d'origine des mises à jour logicielles est d'abord sauvegardé, pour pouvoir être restauré plus tard.",
         "iOS 18 Icon Pack": "Pack d'icônes iOS 18",
+        "Read-only: the powerlog is cloned into this app's temp folder and inspected there. Nothing is ever written to the system database.": "Lecture seule : le powerlog est cloné dans le dossier temporaire de cette app et inspecté là. Rien n'est jamais écrit dans la base de données système.",
+        "Jetsam & Crash lists the reports iOS writes when it kills an app for memory (Jetsam, bug_type 298), when an app crashes (309), or on a watchdog / kernel panic (210). Open a report to see why it died, share the full file, or clean all reports to free space. On iOS 17 and later, crash reports (bug_type 309) live in the system osanalytics store. Jetsam events are filed in DiagnosticLogs, which this escape cannot open, so this list may not include them.": "Jetsam & Crash liste les rapports qu'iOS écrit lorsqu'il ferme une app pour manque de mémoire (Jetsam, bug_type 298), lorsqu'une app plante (309) ou en cas de watchdog / kernel panic (210). Ouvrez un rapport pour voir la cause, partagez le fichier complet ou nettoyez tous les rapports pour libérer de l'espace. Sous iOS 17 et versions ultérieures, les rapports de plantage (bug_type 309) se trouvent dans le stockage osanalytics du système. Les événements Jetsam sont conservés dans DiagnosticLogs, que ce sandbox escape ne peut pas ouvrir, donc cette liste peut ne pas les inclure.",
+        "Only the listed .ips / .crash / .panic files are ever deleted. The folders themselves are kept, and nothing else is touched.": "Seuls les fichiers .ips / .crash / .panic listés sont supprimés. Les dossiers eux-mêmes sont conservés, et rien d'autre n'est touché.",
+        "%d item(s) removed, %d emptied, %d could not be cleared (in use or protected).": "%d élément(s) supprimé(s), %d vidé(s), %d n'a (n'ont) pas pu être nettoyé(s) (en cours d'utilisation ou protégé).",
+        "%d item(s) removed, %d emptied.": "%d élément(s) supprimé(s), %d vidé(s).",
     ]
 
-    // Round-2 strings for Malay (Malaysia) — 47 keys
+    // Round-2 strings for Malay (Malaysia) — 57 keys
     static let newStrings2Ms: [String: String] = [
+
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 ikon aplikasi iOS 18 daripada pek Beta catwithabaloon/iOS-18-icon-pack. Karya seni adalah milik Apple, diekstrak oleh penulis daripada iPhone 13 yang telah di-jailbreak dengan Filza dan diedarkan semula di bawah GPL-3.0.",
         "As App Clips": "Sebagai App Clips",
         "As App Clips marks the bookmarks as App Clips instead of WebClips.": "Sebagai App Clips menandakan penanda buku sebagai App Clips dan bukan WebClips.",
@@ -525,6 +625,7 @@ extension WTStrings {
         "Saving supervision backup…": "Menyimpan sandaran penyeliaan…",
         "Select all": "Pilih semua",
         "Select the apps to theme.": "Pilih aplikasi untuk diberikan tema.",
+        "Share Log": "Kongsi Log",
         "Show Supervision Mode": "Tunjukkan Mod Penyeliaan",
         "Show Supervision Mode is locked": "Tunjukkan Mod Penyeliaan dikunci",
         "Shows the supervision text on the Lock Screen.": "Menunjukkan teks penyeliaan pada Skrin Kunci.",
@@ -538,12 +639,20 @@ extension WTStrings {
         "These packages are for Premium subscribers only. Get a subscription to install them.": "Pakej-pakej ini hanya untuk pelanggan Premium. Dapatkan langganan untuk memasangnya.",
         "This only shows the supervision text. It does not put your iPhone into supervised mode.": "Ini hanya menunjukkan teks penyeliaan. Ia tidak meletakkan iPhone anda dalam mod yang diselia.",
         "This pack contains 35 iOS 18 app icons, one per app, applied as WebClip bookmarks on your Home Screen through a partial restore. Your original apps stay installed — the bookmarks open the same apps with the new icons.": "Pek ini mengandungi 35 ikon aplikasi iOS 18, satu untuk setiap aplikasi, digunakan sebagai penanda buku WebClip pada Skrin Utama anda melalui pemulihan separa. Aplikasi asal anda kekal dipasang — penanda buku membuka aplikasi yang sama dengan ikon baharu.",
+        "Visit the WorkTweaks website first to read the tutorials.": "Lawati laman web WorkTweaks dahulu untuk membaca tutorial.",
+        "WorkTweaks Website": "Laman Web WorkTweaks",
         "Your original software-update state is backed up first, so it can be restored later.": "Keadaan kemas kini perisian asal anda disandarkan dahulu, supaya ia dapat dipulihkan kemudian.",
         "iOS 18 Icon Pack": "Pek Ikon iOS 18",
+        "Read-only: the powerlog is cloned into this app's temp folder and inspected there. Nothing is ever written to the system database.": "Baca sahaja: powerlog diklon ke folder temp aplikasi ini dan diperiksa di sana. Tiada apa-apa yang ditulis ke pangkalan data sistem.",
+        "Jetsam & Crash lists the reports iOS writes when it kills an app for memory (Jetsam, bug_type 298), when an app crashes (309), or on a watchdog / kernel panic (210). Open a report to see why it died, share the full file, or clean all reports to free space. On iOS 17 and later, crash reports (bug_type 309) live in the system osanalytics store. Jetsam events are filed in DiagnosticLogs, which this escape cannot open, so this list may not include them.": "Jetsam & Crash menyenaraikan laporan yang ditulis oleh iOS apabila ia menamatkan aplikasi kerana memori (Jetsam, bug_type 298), apabila aplikasi ranap (309), atau semasa watchdog / kernel panic (210). Buka laporan untuk melihat sebabnya, kongsi fail penuh, atau bersihkan semua laporan untuk mengosongkan ruang. Pada iOS 17 dan yang lebih baharu, laporan ranap (bug_type 309) berada dalam storan osanalytics sistem. Peristiwa Jetsam disimpan dalam DiagnosticLogs, yang tidak dapat dibuka oleh sandbox escape ini, jadi senarai ini mungkin tidak merangkuminya.",
+        "Only the listed .ips / .crash / .panic files are ever deleted. The folders themselves are kept, and nothing else is touched.": "Hanya fail .ips / .crash / .panic yang disenaraikan sahaja dipadamkan. Folder itu sendiri dikekalkan, dan tiada apa-apa lagi disentuh.",
+        "%d item(s) removed, %d emptied, %d could not be cleared (in use or protected).": "%d item dialih keluar, %d dikosongkan, %d tidak dapat dibersihkan (sedang digunakan atau dilindungi).",
+        "%d item(s) removed, %d emptied.": "%d item dialih keluar, %d dikosongkan.",
     ]
 
-    // Round-2 strings for Malay (Brunei) — verbatim copy of ms — 47 keys
+    // Round-2 strings for Malay (Brunei) — verbatim copy of ms — 57 keys
     static let newStrings2MsBN: [String: String] = [
+
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 ikon aplikasi iOS 18 daripada pek Beta catwithabaloon/iOS-18-icon-pack. Karya seni adalah milik Apple, diekstrak oleh penulis daripada iPhone 13 yang telah di-jailbreak dengan Filza dan diedarkan semula di bawah GPL-3.0.",
         "As App Clips": "Sebagai App Clips",
         "As App Clips marks the bookmarks as App Clips instead of WebClips.": "Sebagai App Clips menandakan penanda buku sebagai App Clips dan bukan WebClips.",
@@ -576,6 +685,7 @@ extension WTStrings {
         "Saving supervision backup…": "Menyimpan sandaran penyeliaan…",
         "Select all": "Pilih semua",
         "Select the apps to theme.": "Pilih aplikasi untuk diberikan tema.",
+        "Share Log": "Kongsi Log",
         "Show Supervision Mode": "Tunjukkan Mod Penyeliaan",
         "Show Supervision Mode is locked": "Tunjukkan Mod Penyeliaan dikunci",
         "Shows the supervision text on the Lock Screen.": "Menunjukkan teks penyeliaan pada Skrin Kunci.",
@@ -589,12 +699,20 @@ extension WTStrings {
         "These packages are for Premium subscribers only. Get a subscription to install them.": "Pakej-pakej ini hanya untuk pelanggan Premium. Dapatkan langganan untuk memasangnya.",
         "This only shows the supervision text. It does not put your iPhone into supervised mode.": "Ini hanya menunjukkan teks penyeliaan. Ia tidak meletakkan iPhone anda dalam mod yang diselia.",
         "This pack contains 35 iOS 18 app icons, one per app, applied as WebClip bookmarks on your Home Screen through a partial restore. Your original apps stay installed — the bookmarks open the same apps with the new icons.": "Pek ini mengandungi 35 ikon aplikasi iOS 18, satu untuk setiap aplikasi, digunakan sebagai penanda buku WebClip pada Skrin Utama anda melalui pemulihan separa. Aplikasi asal anda kekal dipasang — penanda buku membuka aplikasi yang sama dengan ikon baharu.",
+        "Visit the WorkTweaks website first to read the tutorials.": "Lawati laman web WorkTweaks dahulu untuk membaca tutorial.",
+        "WorkTweaks Website": "Laman Web WorkTweaks",
         "Your original software-update state is backed up first, so it can be restored later.": "Keadaan kemas kini perisian asal anda disandarkan dahulu, supaya ia dapat dipulihkan kemudian.",
         "iOS 18 Icon Pack": "Pek Ikon iOS 18",
+        "Read-only: the powerlog is cloned into this app's temp folder and inspected there. Nothing is ever written to the system database.": "Baca sahaja: powerlog diklon ke folder temp aplikasi ini dan diperiksa di sana. Tiada apa-apa yang ditulis ke pangkalan data sistem.",
+        "Jetsam & Crash lists the reports iOS writes when it kills an app for memory (Jetsam, bug_type 298), when an app crashes (309), or on a watchdog / kernel panic (210). Open a report to see why it died, share the full file, or clean all reports to free space. On iOS 17 and later, crash reports (bug_type 309) live in the system osanalytics store. Jetsam events are filed in DiagnosticLogs, which this escape cannot open, so this list may not include them.": "Jetsam & Crash menyenaraikan laporan yang ditulis oleh iOS apabila ia menamatkan aplikasi kerana memori (Jetsam, bug_type 298), apabila aplikasi ranap (309), atau semasa watchdog / kernel panic (210). Buka laporan untuk melihat sebabnya, kongsi fail penuh, atau bersihkan semua laporan untuk mengosongkan ruang. Pada iOS 17 dan yang lebih baharu, laporan ranap (bug_type 309) berada dalam storan osanalytics sistem. Peristiwa Jetsam disimpan dalam DiagnosticLogs, yang tidak dapat dibuka oleh sandbox escape ini, jadi senarai ini mungkin tidak merangkuminya.",
+        "Only the listed .ips / .crash / .panic files are ever deleted. The folders themselves are kept, and nothing else is touched.": "Hanya fail .ips / .crash / .panic yang disenaraikan sahaja dipadamkan. Folder itu sendiri dikekalkan, dan tiada apa-apa lagi disentuh.",
+        "%d item(s) removed, %d emptied, %d could not be cleared (in use or protected).": "%d item dialih keluar, %d dikosongkan, %d tidak dapat dibersihkan (sedang digunakan atau dilindungi).",
+        "%d item(s) removed, %d emptied.": "%d item dialih keluar, %d dikosongkan.",
     ]
 
-    // Round-2 strings for Persian (Iran) — 38 keys
+    // Round-2 strings for Persian (Iran) — 39 keys
     static let newStrings2Fa: [String: String] = [
+
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "۳۵ آیکون برنامه iOS 18 از بسته Beta در catwithabaloon/iOS-18-icon-pack. آثار هنری متعلق به Apple است، توسط نویسنده از یک iPhone 13 جیلبریک‌شده با Filza استخراج شده و تحت GPL-3.0 بازنشر می‌شود.",
         "As App Clips": "به‌عنوان App Clips",
         "As App Clips marks the bookmarks as App Clips instead of WebClips.": "«به‌عنوان App Clips» بوکمارک‌ها را به‌جای WebClips به‌عنوان App Clips علامت می‌زند.",
@@ -620,6 +738,7 @@ extension WTStrings {
         "Saving supervision backup…": "در حال ذخیره پشتیبان نظارت…",
         "Select all": "انتخاب همه",
         "Select the apps to theme.": "برنامه‌هایی را که می‌خواهید تم بدهید انتخاب کنید.",
+        "Share Log": "اشتراک‌گذاری گزارش",
         "Show Supervision Mode": "نمایش حالت نظارت",
         "Show Supervision Mode is locked": "نمایش حالت نظارت قفل است",
         "Shows the supervision text on the Lock Screen.": "متن نظارت را در صفحه قفل نشان می‌دهد.",
@@ -635,8 +754,9 @@ extension WTStrings {
         "iOS 18 Icon Pack": "بسته آیکون iOS 18",
     ]
 
-    // Round-2 strings for Romanian — 47 keys
+    // Round-2 strings for Romanian — 57 keys
     static let newStrings2Ro: [String: String] = [
+
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 de pictograme de aplicații iOS 18 din pachetul Beta catwithabaloon/iOS-18-icon-pack. Grafica aparține Apple, extrasă de autor dintr-un iPhone 13 cu jailbreak, folosind Filza, și redistribuită sub GPL-3.0.",
         "As App Clips": "Ca App Clips",
         "As App Clips marks the bookmarks as App Clips instead of WebClips.": "«Ca App Clips» marchează marcajele ca App Clips în loc de WebClips.",
@@ -669,6 +789,7 @@ extension WTStrings {
         "Saving supervision backup…": "Se salvează copia de rezervă de supraveghere…",
         "Select all": "Selectează tot",
         "Select the apps to theme.": "Selectează aplicațiile cărora să le aplici tema.",
+        "Share Log": "Partajează jurnalul",
         "Show Supervision Mode": "Afișează modul Supraveghere",
         "Show Supervision Mode is locked": "Afișează modul Supraveghere este blocat",
         "Shows the supervision text on the Lock Screen.": "Afișează textul de supraveghere pe ecranul de blocare.",
@@ -682,12 +803,20 @@ extension WTStrings {
         "These packages are for Premium subscribers only. Get a subscription to install them.": "Aceste pachete sunt doar pentru abonații Premium. Obține un abonament pentru a le instala.",
         "This only shows the supervision text. It does not put your iPhone into supervised mode.": "Acesta arată doar textul de supraveghere. Nu pune iPhone-ul în modul supravegheat.",
         "This pack contains 35 iOS 18 app icons, one per app, applied as WebClip bookmarks on your Home Screen through a partial restore. Your original apps stay installed — the bookmarks open the same apps with the new icons.": "Acest pachet conține 35 de pictograme de aplicații iOS 18, câte una pentru fiecare aplicație, aplicate ca marcaje WebClip pe ecranul principal printr-o restaurare parțială. Aplicațiile tale originale rămân instalate — marcajele deschid aceleași aplicații cu pictogramele noi.",
+        "Visit the WorkTweaks website first to read the tutorials.": "Vizitează mai întâi site-ul WorkTweaks pentru a citi tutorialele.",
+        "WorkTweaks Website": "Site-ul WorkTweaks",
         "Your original software-update state is backed up first, so it can be restored later.": "Starea inițială a actualizărilor software este copiată mai întâi, pentru a putea fi restaurată ulterior.",
         "iOS 18 Icon Pack": "Pachet de pictograme iOS 18",
+        "Read-only: the powerlog is cloned into this app's temp folder and inspected there. Nothing is ever written to the system database.": "Doar citire: powerlog-ul este clonat în folderul temporar al acestei aplicații și inspectat acolo. Nu se scrie niciodată nimic în baza de date a sistemului.",
+        "Jetsam & Crash lists the reports iOS writes when it kills an app for memory (Jetsam, bug_type 298), when an app crashes (309), or on a watchdog / kernel panic (210). Open a report to see why it died, share the full file, or clean all reports to free space. On iOS 17 and later, crash reports (bug_type 309) live in the system osanalytics store. Jetsam events are filed in DiagnosticLogs, which this escape cannot open, so this list may not include them.": "Jetsam & Crash listează rapoartele pe care iOS le scrie când închide o aplicație din lipsă de memorie (Jetsam, bug_type 298), când o aplicație se blochează (309) sau la un watchdog / kernel panic (210). Deschide un raport ca să vezi motivul, distribuie fișierul complet sau curăță toate rapoartele pentru a elibera spațiu. Pe iOS 17 și versiunile ulterioare, rapoartele de blocare (bug_type 309) se află în stocarea osanalytics a sistemului. Evenimentele Jetsam sunt păstrate în DiagnosticLogs, pe care acest sandbox escape nu îl poate deschide, deci este posibil ca această listă să nu le includă.",
+        "Only the listed .ips / .crash / .panic files are ever deleted. The folders themselves are kept, and nothing else is touched.": "Sunt șterse doar fișierele .ips / .crash / .panic listate. Folderele în sine sunt păstrate și nimic altceva nu este atins.",
+        "%d item(s) removed, %d emptied, %d could not be cleared (in use or protected).": "%d element(e) eliminat(e), %d golit(e), %d nu a(u) putut fi curățat(e) (în uz sau protejat).",
+        "%d item(s) removed, %d emptied.": "%d element(e) eliminat(e), %d golit(e).",
     ]
 
-    // Round-2 strings for Urdu (Pakistan) — 38 keys
+    // Round-2 strings for Urdu (Pakistan) — 39 keys
     static let newStrings2Ur: [String: String] = [
+
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "catwithabaloon/iOS-18-icon-pack کے Beta پیک سے 35 iOS 18 ایپ آئیکنز۔ آرٹ ورک Apple کا ہے، مصنف نے اسے Filza کے ساتھ جیل بریک شدہ iPhone 13 سے نکالا ہے اور GPL-3.0 کے تحت دوبارہ تقسیم کیا جاتا ہے۔",
         "As App Clips": "App Clips کے طور پر",
         "As App Clips marks the bookmarks as App Clips instead of WebClips.": "App Clips کے طور پر بک مارکس کو WebClips کے بجائے App Clips کے طور پر نشان زد کرتا ہے۔",
@@ -713,6 +842,7 @@ extension WTStrings {
         "Saving supervision backup…": "نگرانی بیک اپ محفوظ کیا جا رہا ہے…",
         "Select all": "سب منتخب کریں",
         "Select the apps to theme.": "وہ ایپس منتخب کریں جن پر تھیم لگانی ہے۔",
+        "Share Log": "لاگ شیئر کریں",
         "Show Supervision Mode": "نگرانی موڈ دکھائیں",
         "Show Supervision Mode is locked": "نگرانی موڈ دکھانا مقفل ہے",
         "Shows the supervision text on the Lock Screen.": "لاک اسکرین پر نگرانی کا متن دکھاتا ہے۔",
@@ -728,8 +858,9 @@ extension WTStrings {
         "iOS 18 Icon Pack": "iOS 18 آئیکن پیک",
     ]
 
-    // Round-2 strings for Chinese Traditional (Hong Kong) — 47 keys
+    // Round-2 strings for Chinese Traditional (Hong Kong) — 57 keys
     static let newStrings2ZhHK: [String: String] = [
+
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 個 iOS 18 App 圖示，來自 catwithabaloon/iOS-18-icon-pack 的 Beta 包。artwork 歸 Apple 所有，由作者使用 Filza 從一部已越獄的 iPhone 13 中提取，並依據 GPL-3.0 重新分發。",
         "As App Clips": "作為 App Clips",
         "As App Clips marks the bookmarks as App Clips instead of WebClips.": "「作為 App Clips」會將書籤標記為 App Clips，而不是 WebClips。",
@@ -762,6 +893,7 @@ extension WTStrings {
         "Saving supervision backup…": "正在儲存監管備份…",
         "Select all": "全選",
         "Select the apps to theme.": "選擇要更換主題的 App。",
+        "Share Log": "分享記錄",
         "Show Supervision Mode": "顯示監管模式",
         "Show Supervision Mode is locked": "顯示監管模式已鎖定",
         "Shows the supervision text on the Lock Screen.": "在鎖定畫面上顯示監管文字。",
@@ -775,12 +907,20 @@ extension WTStrings {
         "These packages are for Premium subscribers only. Get a subscription to install them.": "這些套裝僅供 Premium 訂閱者使用。請訂閱後安裝。",
         "This only shows the supervision text. It does not put your iPhone into supervised mode.": "這只會顯示監管文字，不會讓您的 iPhone 進入受監管模式。",
         "This pack contains 35 iOS 18 app icons, one per app, applied as WebClip bookmarks on your Home Screen through a partial restore. Your original apps stay installed — the bookmarks open the same apps with the new icons.": "此包包含 35 個 iOS 18 App 圖示，每個 App 一個，透過部分還原以 WebClip 書籤的形式套用到您的主畫面。您的原始 App 仍會保留——書籤會以新圖示開啟相同的 App。",
+        "Visit the WorkTweaks website first to read the tutorials.": "先去 WorkTweaks 網站睇吓教學。",
+        "WorkTweaks Website": "WorkTweaks 網站",
         "Your original software-update state is backed up first, so it can be restored later.": "系統會先備份你原本的軟件更新狀態，以便日後還原。",
         "iOS 18 Icon Pack": "iOS 18 圖示包",
+        "Read-only: the powerlog is cloned into this app's temp folder and inspected there. Nothing is ever written to the system database.": "唯讀：powerlog 會被複製到此 App 的暫存資料夾中並在其中檢查。絕不會向系統資料庫寫入任何內容。",
+        "Jetsam & Crash lists the reports iOS writes when it kills an app for memory (Jetsam, bug_type 298), when an app crashes (309), or on a watchdog / kernel panic (210). Open a report to see why it died, share the full file, or clean all reports to free space. On iOS 17 and later, crash reports (bug_type 309) live in the system osanalytics store. Jetsam events are filed in DiagnosticLogs, which this escape cannot open, so this list may not include them.": "Jetsam 與當機列表顯示 iOS 在因記憶體終止 App（Jetsam，bug_type 298）、App 當機（309）或看門狗／核心恐慌（210）時寫入的報告。開啟報告查看原因，分享完整檔案，或清理全部報告以釋放空間。在 iOS 17 及更高版本中，當機報告（bug_type 309）位於系統 osanalytics 儲存空間。Jetsam 事件保存在 DiagnosticLogs 中，沙箱逃逸無法開啟，因此本列表可能不包含它們。",
+        "Only the listed .ips / .crash / .panic files are ever deleted. The folders themselves are kept, and nothing else is touched.": "僅刪除所列出的 .ips / .crash / .panic 檔案。資料夾本身會保留，不會動其他任何內容。",
+        "%d item(s) removed, %d emptied, %d could not be cleared (in use or protected).": "已刪除 %d 項，已清空 %d 項，%d 項無法清除（正在使用或受保護）。",
+        "%d item(s) removed, %d emptied.": "已刪除 %d 項，已清空 %d 項。",
     ]
 
-    // Round-2 strings for Korean (North Korea, standard Korean) — 47 keys
+    // Round-2 strings for Korean (North Korea, standard Korean) — 57 keys
     static let newStrings2KoKP: [String: String] = [
+
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "catwithabaloon/iOS-18-icon-pack 베타 팩의 iOS 18 앱 아이콘 35개. 아트워크는 Apple의 것이며, 작성자가 Filza를 사용해 탈옥된 iPhone 13에서 추출했고 GPL-3.0에 따라 재배포됩니다.",
         "As App Clips": "App Clips로",
         "As App Clips marks the bookmarks as App Clips instead of WebClips.": "App Clips로 설정하면 책갈피가 WebClips가 아닌 App Clips로 표시됩니다.",
@@ -813,6 +953,7 @@ extension WTStrings {
         "Saving supervision backup…": "감독 백업을 저장하는 중…",
         "Select all": "모두 선택",
         "Select the apps to theme.": "테마를 적용할 앱을 선택하세요.",
+        "Share Log": "로그 공유",
         "Show Supervision Mode": "감독 모드 표시",
         "Show Supervision Mode is locked": "감독 모드 표시가 잠겨 있습니다",
         "Shows the supervision text on the Lock Screen.": "잠금 화면에 감독 문구를 표시합니다.",
@@ -826,8 +967,15 @@ extension WTStrings {
         "These packages are for Premium subscribers only. Get a subscription to install them.": "이 패키지는 Premium 구독자 전용입니다. 설치하려면 구독하세요.",
         "This only shows the supervision text. It does not put your iPhone into supervised mode.": "감독 문구만 표시합니다. iPhone이 감독 모드로 전환되지는 않습니다.",
         "This pack contains 35 iOS 18 app icons, one per app, applied as WebClip bookmarks on your Home Screen through a partial restore. Your original apps stay installed — the bookmarks open the same apps with the new icons.": "이 팩에는 35개의 iOS 18 앱 아이콘이 포함되어 있으며, 앱당 하나씩 부분 복원을 통해 홈 화면에 WebClip 책갈피로 적용됩니다. 원래 앱은 그대로 설치되어 있습니다 — 책갈피는 새 아이콘으로 같은 앱을 엽니다.",
+        "Visit the WorkTweaks website first to read the tutorials.": "먼저 WorkTweaks 웹사이트를 방문하여 튜토리얼을 읽어보세요.",
+        "WorkTweaks Website": "WorkTweaks 웹사이트",
         "Your original software-update state is backed up first, so it can be restored later.": "원래 소프트웨어 업데이트 상태를 먼저 백업하므로 나중에 복원할 수 있습니다.",
         "iOS 18 Icon Pack": "iOS 18 아이콘 팩",
+        "Read-only: the powerlog is cloned into this app's temp folder and inspected there. Nothing is ever written to the system database.": "읽기 전용: powerlog은 이 앱의 임시 폴더에 복제되어 그곳에서 검사됩니다. 시스템 데이터베이스에는 아무것도 기록되지 않습니다.",
+        "Jetsam & Crash lists the reports iOS writes when it kills an app for memory (Jetsam, bug_type 298), when an app crashes (309), or on a watchdog / kernel panic (210). Open a report to see why it died, share the full file, or clean all reports to free space. On iOS 17 and later, crash reports (bug_type 309) live in the system osanalytics store. Jetsam events are filed in DiagnosticLogs, which this escape cannot open, so this list may not include them.": "Jetsam 및 충돌은 iOS가 메모리 부족으로 앱을 종료할 때(Jetsam, bug_type 298), 앱이 충돌할 때(309), 또는 워치독/커널 패닉(210) 시 작성하는 보고서를 나열합니다. 보고서를 열어 원인을 확인하거나, 전체 파일을 공유하거나, 모든 보고서를 정리하여 공간을 확보하십시오. iOS 17 이상에서는 충돌 보고서(bug_type 309)가 시스템 osanalytics 저장소에 있습니다. Jetsam 이벤트는 DiagnosticLogs에 저장되며 이 샌드박스 탈출은 이를 열 수 없으므로 이 목록에 포함되지 않을 수 있습니다.",
+        "Only the listed .ips / .crash / .panic files are ever deleted. The folders themselves are kept, and nothing else is touched.": "나열된 .ips / .crash / .panic 파일만 삭제됩니다. 폴더 자체는 유지되며 다른 것은 건드리지 않습니다.",
+        "%d item(s) removed, %d emptied, %d could not be cleared (in use or protected).": "%d개 항목 삭제됨, %d개 비워짐, %d개를 지울 수 없음(사용 중이거나 보호됨).",
+        "%d item(s) removed, %d emptied.": "%d개 항목 삭제됨, %d개 비워짐.",
     ]
 
     // Round-2 British-spelling addition for English (en-SG) — 1 key

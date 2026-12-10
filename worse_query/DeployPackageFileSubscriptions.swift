@@ -12,20 +12,25 @@ import SwiftUI
 // same as the Repository), so resolve, backup, receipt and
 // Deploy History behave exactly like any other package.
 //
-// The registry below is EMPTY today (2026-12-09) — and that
-// is deliberate, not an oversight. The gap analysis
-// (BUILD-NOTES-DEPLOY.md) re-fetched all six 3105 sources
-// and found ZERO new game or camera packages that can be
-// created: every decodable patch is already one of the 24
-// Repository packages, and the only missing game packages
-// are password-protected .3105 files with no declared
-// password (15 Owen PUBG V12 files, 4 Denrindz game files),
-// which must never be guessed. Do NOT pad this registry
-// with duplicates of the 24, with the dialer / pass themes
-// the user deliberately removed from the Repository on
-// 2026-11-28, or with guessed payloads. A package lands
-// here only when its source publishes a decodable patch (or
-// its password) and it is verified as a new game/camera
+// The registry below was EMPTY until fix round 4 (2026-12-10):
+// the 3105 sweep found zero new game/camera packages, and the
+// only missing game files were password-protected with no
+// declared password. Fix round 4 filled it from OTHER sources
+// (not 3105) — 28 verified packages, each decoded from a
+// freely available, unprotected .3105 file and converted to
+// the .deploy format (manifest.json + payloads, stored/deflated
+// only, no encryption, no ZIP64), with no password guessed and
+// no payload invented. Every entry was checked against the 24
+// Repository packages by (bundleID, scope, file paths + SHA256)
+// — none duplicates one. The 17 dialer / pass themes the user
+// deliberately removed from the Repository on 2026-11-28 were
+// NOT re-created (the MinePass Rainbow pass theme found in the
+// nkhanhlnt08 tree was excluded on that rule), and no
+// password-protected file was used (5 nkhanhlnt08 RemoteConfig
+// variants and all 15 Owen V12 + 4 Denrindz game files stay
+// skipped). Sources + licenses are in License & Credits.
+// A package lands here only when its source publishes a
+// decodable patch and it is verified as a new game/camera
 // package in the .deploy format first.
 //
 // Gating reuses the existing Premium system exactly
@@ -43,9 +48,50 @@ enum SubscriptionPackageStore {
     /// order they are listed. The zips sit next to the
     /// sources in worse_query/ and ship in the app bundle —
     /// the same arrangement as RepositoryStore.zipFileNames.
-    /// EMPTY until a verified new game/camera package lands
-    /// (see the header note above).
+    /// 28 verified packages since fix round 4 (see the
+    /// header note above for sources and rules).
     static let premiumOnlyZipFileNames: [String] = [
+        // CHABA — RoV (Realm of Valor, com.garena.game.kgth),
+        // from Seedzzzz01/chaba-3105-repo. The two repo.json
+        // entries (Clean SessionKey, MenuStudio AuthTheme) plus
+        // three TEST variants from the same tree.
+        "chaba-clean-sessionkey-1641",
+        "chaba-clean-percent-test-1641",
+        "chaba-commands-changelog-1641",
+        "chaba-menustudio-auththeme-1641",
+        "chaba-menustudio-gesture-1641",
+        // Free Fire / Free Fire MAX headshot + persona patches,
+        // from the bundled patches of ms6719987-spec/3105-ios
+        // (ThreeOneOSSix, GPL-3.0).
+        "ff-hs-alto-ffmax",
+        "ff-hs-alto-antena-ffmax",
+        "ff-hs-alto-antena",
+        "ff-hs-alto-pescoco",
+        "ff-hs-alto",
+        "ff-hs-cabeca-antena",
+        "ff-hs-peito-ffmax",
+        "ff-hs-peito-antena",
+        "ff-hs-peito",
+        "ff-hs-pescoco-ffmax",
+        "ff-hs-pescoco-antena",
+        "ff-hs-pescoco",
+        "ff-pers-alok2",
+        "ff-pers-alok22",
+        "ff-pers-dimitri",
+        "ff-pers-santino-2",
+        // Free Fire MAX aim lock, from ShinnCheatCode/Hakai.
+        "hakai-aim-lock-v1-ffm",
+        // Locket (photo app), from nkhanhlnt08/3105-repo.
+        // The two repo.json entries (Locket panda, Locket 2305)
+        // and the Streak Editor used its declared password
+        // "3105"; the three unlisted RemoteConfig variants are
+        // unprotected.
+        "locket-streak-editor",
+        "locket-remoteconfig-panda",
+        "locket-remoteconfig-2305",
+        "locket-remoteconfig-1-1",
+        "locket-remoteconfig-1",
+        "locket-remoteconfig-2",
     ]
 
     /// Load every registered premium-only package. A zip

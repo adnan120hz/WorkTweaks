@@ -102,14 +102,50 @@ extension View {
 // rows live inside the card, and the section footer becomes a
 // caption below it.
 
+// MARK: - Landscape tab-bar clearance (v8.0 fix round 4, item 18)
+//
+// Every scrolling page ends with a clear spacer so the last
+// card can scroll above the floating tab bar. In portrait
+// the existing spacers already clear it, so portrait keeps
+// its exact values. In landscape (compact vertical size
+// class) the viewport is short, the pill covers a much
+// bigger share of it, and the home-indicator safe area
+// stacks underneath the pill — so landscape needs a taller
+// spacer: ~50pt pill + ~21pt home indicator + breathing
+// room, taller still at Large Text, where the bar itself
+// grows with the scaled labels. One helper so every page
+// agrees on the number; each call site passes its own
+// portrait value, so portrait never changes.
+
+enum WTTabBarClearance {
+    static func height(verticalSizeClass: UserInterfaceSizeClass?, dynamicTypeSize: DynamicTypeSize, portrait portraitHeight: CGFloat) -> CGFloat {
+        guard verticalSizeClass == .compact else { return portraitHeight }
+        return dynamicTypeSize.wtIsLargeText ? 112 : 96
+    }
+}
+
 /// The scrolling page shell: a stack of section cards over the
 /// system grouped background, with the Tweaks page's margins.
 /// No logos in the background: plain grouped background only.
 /// The flag theme lives in accent colors/gradients only —
 /// no flag graphics anywhere in the UI.
+
 struct WTGlassPage<Content: View>: View {
     @EnvironmentObject private var lang: WTLangStore
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// Scroll-driven scale (v8.0 fix round 4, item 2): when
+    /// true, the page content shrinks subtly as the user
+    /// scrolls down and grows back as they scroll up
+    /// (WTScrollScaleEffect in WTMotion.swift). Sandbox
+    /// only — every other page keeps the default (false)
+    /// and is untouched. Declared BEFORE `content` on
+    /// purpose: the memberwise init lists properties in
+    /// declaration order, and `content` must stay last so
+    /// trailing-closure calls (`WTGlassPage { ... }`)
+    /// keep compiling.
+    var scrollScaleEffect: Bool = false
+
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -119,14 +155,24 @@ struct WTGlassPage<Content: View>: View {
 
                 // Bottom clearance so the last card is never
                 // hidden behind the floating tab bar — taller
-                // at Large Text, where scaled type makes the
-                // tab bar overlap more content.
-                Color.clear.frame(height: dynamicTypeSize.wtIsLargeText ? 56 : 24)
+                // in landscape, where the short viewport
+                // leaves the pill covering more of the page
+                // (see WTTabBarClearance); portrait keeps its
+                // exact values (24pt, 56pt at Large Text).
+                Color.clear.frame(height: WTTabBarClearance.height(verticalSizeClass: verticalSizeClass, dynamicTypeSize: dynamicTypeSize, portrait: dynamicTypeSize.wtIsLargeText ? 56 : 24))
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
+            // Item 2: the scroll-driven scale reads this
+            // stack's frame in the scroll space below.
+            // Render-only (`.visualEffect` + `.scaleEffect`),
+            // so layout and scroll bounds never move.
+            .wtScrollScaleEffect(enabled: scrollScaleEffect)
         }
         .background(Color(.systemGroupedBackground))
+        // Named scroll space for the scale effect above;
+        // inert when the effect is off.
+        .coordinateSpace(name: "wtGlassPageScroll")
     }
 }
 

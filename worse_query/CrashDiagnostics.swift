@@ -9,6 +9,45 @@ import Darwin
 // except for the explicit Clean All action, which deletes
 // ONLY the listed report files.
 //
+// ROOT CAUSE (fixed 2026-12-10, fix round 4 item 20): the old
+// primary candidate was wrong on EVERY iOS version, not just
+// 27.0.1 — the "Apple moved it in 27" story was a misdiagnosis
+// of the -255:
+//   The old path spelled
+//   .../systemgroup.com.apple.osanalytics/Library/Logs/
+//   DiagnosticReports. That directory does not exist. On iOS 17
+//   and later Apple added a SECOND crash-report store — the
+//   "DataVault" — at
+//   .../systemgroup.com.apple.osanalytics/DiagnosticsReports
+//   (note the spelling: DiagnosticsReports, with an 's', and
+//   directly under the group root, with no Library/Logs/
+//   prefix). Per the pymobiledevice3 maintainer it holds the
+//   bug_type 309 crash reports — the ones Settings → Analytics
+//   Data shows but the old AFC CrashReporter listing does not.
+//   The old spelling therefore returned ENOENT (-255) on every
+//   version that has the store, and on older versions the store
+//   simply does not exist yet.
+//   The /var/mobile/Library/Logs/CrashReporter fallbacks are the
+//   real on-disk location of the classic store (DiagnosticLogs),
+//   but /var/mobile/Library is not a container, so the
+//   container-query escape can never grant it (-5/-6): the
+//   mechanism only ever grants container-managed paths (app
+//   containers, App Groups, SystemGroup containers — the
+//   osanalytics group is one of the few containermanagerd hands
+//   a read-write token for without an entitlement check).
+//
+// FIX: the candidate chain now leads with the real DataVault
+// path (both spellings, plus the old Library/Logs spelling as
+// a harmless legacy try), keeping DiagnosticLogs / CrashReporter
+// as logged fallbacks. Jetsam events (bug_type 298) are filed
+// in DiagnosticLogs, which this escape cannot open — so this
+// list may not include them; the About card says so. Deleting
+// from the DataVault is unproven on device (read/copy via
+// backup is the documented route; delete needs a jailbreak
+// there) — Clean All still attempts it only under a read-write
+// grant and reports the deleted count honestly, so a device
+// test will show whether the grant's write access reaches it.
+//
 // Access follows the app's fork pattern: a sandbox extension
 // is consumed on the DiagnosticReports DIRECTORY through the
 // same consumeExtension wrapper every other feature uses.
@@ -17,18 +56,9 @@ import Darwin
 // grant does not include write access the page shows
 // read-only mode and Clean All stays disabled.
 //
-// The root is tried as an ordered candidate chain (diagRoots):
-// the SystemGroup path first — it is the path Erosion-CN uses —
-// then the /var/mobile/Library/Logs/CrashReporter locations,
-// the Settings → Analytics Data store. On the user's iOS 27.0.1
-// the SystemGroup path returns ENOENT (-255), so the chain
-// moves on. The /var/mobile/Library/... candidates are NOT
-// verified as grantable here: that tree is not a container, so
-// a grant there may fail -5/-6 instead of succeeding; each
-// attempt is logged and the chain just moves on. performLoad
-// stores the root that resolved (resolvedRoot) and every
-// later operation — preview, share, Clean All — grants that
-// same root, so a listed report never points at a dead path.
+// performLoad stores the root that resolved (resolvedRoot) and
+// every later operation — preview, share, Clean All — grants
+// that same root, so a listed report never points at a dead path.
 //
 // Fail-safe, like the rest of the app: a refused grant
 // produces an honest blocked state listing the candidates
@@ -70,13 +100,23 @@ struct CrashReport: Identifiable {
 
 final class CrashDiagnostics: ObservableObject {
     /// Ordered candidate roots, tried in order until one grants.
-    /// (1) SystemGroup — Erosion-CN's path, kept first: it may
-    /// work on other iOS versions. (2) The Settings → Analytics
-    /// Data store (verified as the .ips store on iOS 27.1/27.2.1).
-    /// (3) Its parent CrashReporter directory (.ips also live
-    /// directly there). Retired under a fallback root is only
-    /// read when present, never assumed.
+    /// (1) The iOS 17+ DataVault store, directly under the
+    /// osanalytics group root: DiagnosticsReports (that exact
+    /// spelling — the pymobiledevice3 maintainer's path for the
+    /// bug_type 309 reports). (2) The same dir spelled
+    /// DiagnosticReports, in case the 's' spelling is the typo
+    /// and not the other way round — one grant attempt settles
+    /// it, and the Log shows which spelling resolved. (3) The
+    /// old Library/Logs/DiagnosticReports spelling, kept as a
+    /// legacy try. (4) The classic store, DiagnosticLogs under
+    /// /var/mobile/Library/Logs/CrashReporter — the real on-disk
+    /// location, but not a container, so the escape is expected
+    /// to refuse the grant (-5/-6); tried and logged anyway.
+    /// (5) Its parent CrashReporter directory. Retired under a
+    /// fallback root is only read when present, never assumed.
     static let diagRoots: [String] = [
+        "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.osanalytics/DiagnosticsReports",
+        "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.osanalytics/DiagnosticReports",
         "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.osanalytics/Library/Logs/DiagnosticReports",
         "/private/var/mobile/Library/Logs/CrashReporter/DiagnosticLogs",
         "/private/var/mobile/Library/Logs/CrashReporter",

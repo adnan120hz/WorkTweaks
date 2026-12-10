@@ -8,9 +8,11 @@ import UIKit
 //   1. back up Mobile Gestalt,
 //   2. back up Thermal,
 //   3. open the developer's TikTok link.
-// Only when all three are done does "Get Started" enable,
-// and only that button calls onComplete (which the parent
-// wires to the existing intro "seen" mechanism,
+// Only when all three are done does "Get Started" enable
+// — on iOS 27.x; on iOS 17/18/26 the backup steps do not
+// gate it (v8.0 fix round 4, item 11) and only the TikTok
+// tap does. Only that button calls onComplete (which the
+// parent wires to the existing intro "seen" mechanism,
 // wt.welcomeV2Seen — see IntroView).
 //
 // Every step REUSES an existing flow, nothing is
@@ -34,6 +36,19 @@ import UIKit
 //   3. TikTok — a tap-to-open button for
 //      https://www.tiktok.com/@adnan.120hz (a URL, so it
 //      needs no translation). Tapping marks it done.
+//
+// v8.0 fix round 4, item 11: the BACKUP LOCK (steps 1–2
+// gating "Get Started") is iOS 27.x ONLY —
+// `requiresBackupLock` is `ThermalDILock.iosMajor == 27`,
+// the same iOS-27 detection the Disable Thermal /
+// Disable Dynamic Island lock uses. On iOS 17/18/26
+// there is NO backup lock in the intro: the two backup
+// rows stay visible and usable (the user may still back
+// up — the subtitle still advises it), but they never
+// block "Get Started" and TikTok is the current step
+// from the start. Only the TikTok tap gates the button
+// there. On iOS 27.x the flow is unchanged: backups
+// first, in order, then TikTok.
 //
 // Smart completion: a step whose backup already exists
 // shows as done — no duplicate backup is forced. The
@@ -96,14 +111,32 @@ struct IntroGatingView: View {
     /// Same existence check the Disable Thermal lock uses.
     private var thermalDone: Bool { ThermalBackupStore.hasBackup }
 
-    private var allDone: Bool { gestaltDone && thermalDone && tiktokOpened }
+    /// v8.0 fix round 4, item 11: the intro backup lock
+    /// applies ONLY on iOS 27.x. Same detection the
+    /// Disable Thermal / Disable Dynamic Island lock uses
+    /// (`ThermalDILock.iosMajor`, from
+    /// `ProcessInfo.processInfo.operatingSystemVersion`).
+    /// On iOS 17/18/26 this is false and the backup steps
+    /// never gate "Get Started".
+    private var requiresBackupLock: Bool { ThermalDILock.iosMajor == 27 }
 
-    /// Steps run in order: the current step is the first
-    /// one not yet done; later steps stay locked until
-    /// their turn.
+    /// On iOS 27.x all three steps gate the button; on
+    /// iOS 17/18/26 only the TikTok tap does.
+    private var allDone: Bool {
+        (!requiresBackupLock || gestaltDone) &&
+        (!requiresBackupLock || thermalDone) &&
+        tiktokOpened
+    }
+
+    /// Steps run in order on iOS 27.x: the current step is
+    /// the first one not yet done; later steps stay locked
+    /// until their turn. On iOS 17/18/26 the backup steps
+    /// are skipped — TikTok is current from the start.
     private var currentStep: Step {
-        if !gestaltDone { return .gestalt }
-        if !thermalDone { return .thermal }
+        if requiresBackupLock {
+            if !gestaltDone { return .gestalt }
+            if !thermalDone { return .thermal }
+        }
         return .tiktok
     }
 
@@ -113,10 +146,12 @@ struct IntroGatingView: View {
             return gestaltDone ? .done : .current
         case .thermal:
             if thermalDone { return .done }
-            return gestaltDone ? .current : .locked
+            // On iOS 17/18/26 the thermal row is optional,
+            // not locked behind step 1 — it stays tappable.
+            return (gestaltDone || !requiresBackupLock) ? .current : .locked
         case .tiktok:
             if tiktokOpened { return .done }
-            return (gestaltDone && thermalDone) ? .current : .locked
+            return (!requiresBackupLock || (gestaltDone && thermalDone)) ? .current : .locked
         }
     }
 
@@ -267,8 +302,13 @@ struct IntroGatingView: View {
                         .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
                 }
                 .buttonStyle(.plain)
-                .disabled(currentStep != .gestalt)
-                .opacity(currentStep == .gestalt ? 1 : 0.45)
+                // v8.0 fix round 4, item 11: on iOS 17/18/26
+                // the backup is optional, so the "+" stays
+                // enabled even though TikTok is the current
+                // step; on iOS 27.x it is enabled only on
+                // its turn.
+                .disabled(requiresBackupLock && currentStep != .gestalt)
+                .opacity(!requiresBackupLock || currentStep == .gestalt ? 1 : 0.45)
                 .accessibilityLabel(wtLang.tr("Back Up Now"))
             }
         }
@@ -309,7 +349,11 @@ struct IntroGatingView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(currentStep != .thermal || isCapturingThermal || thermalDone)
+        // v8.0 fix round 4, item 11: on iOS 17/18/26 the
+        // thermal row is optional, so it stays tappable
+        // even though TikTok is the current step; on
+        // iOS 27.x it is tappable only on its turn.
+        .disabled((requiresBackupLock && currentStep != .thermal) || isCapturingThermal || thermalDone)
         .accessibilityLabel(wtLang.tr("Backup Thermal"))
     }
 

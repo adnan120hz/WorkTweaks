@@ -399,6 +399,10 @@ struct ShowSupervisionModeView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    Text(wtLang.tr("After applying, restart your iPhone manually — a respring is not enough."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     if ThermalDILock.iosMajor == 27 {
                         Divider()
@@ -425,6 +429,10 @@ struct ShowSupervisionModeView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                        Text(wtLang.tr("Photo backup is only required on iOS 27."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(.horizontal, 14)
@@ -448,6 +456,9 @@ struct ShowSupervisionModeView: View {
                     .padding(.vertical, 10)
                 }
                 SupervisionLockBoxesView(lockStore: lockStore)
+                // Fix round 4, item 5: website first + TikTok
+                // below the backup boxes — links, not a lock.
+                WTWebsiteTikTokCard()
             }
 
             WTSectionCard {
@@ -515,6 +526,10 @@ struct DisableSupervisionModeView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    Text(wtLang.tr("After applying, restart your iPhone manually — a respring is not enough."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     if ThermalDILock.iosMajor == 27 {
                         Divider()
@@ -541,6 +556,10 @@ struct DisableSupervisionModeView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                        Text(wtLang.tr("Photo backup is only required on iOS 27."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(.horizontal, 14)
@@ -564,6 +583,9 @@ struct DisableSupervisionModeView: View {
                     .padding(.vertical, 10)
                 }
                 SupervisionLockBoxesView(lockStore: lockStore)
+                // Fix round 4, item 5: website first + TikTok
+                // below the backup boxes — links, not a lock.
+                WTWebsiteTikTokCard()
             }
 
             WTSectionCard {
