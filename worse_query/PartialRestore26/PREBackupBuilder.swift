@@ -3,21 +3,47 @@
 // Builds a SPARSE MobileBackup: a backup directory that contains ONLY
 // the files a feature wants to change — never a full backup.
 //
-// Layout (public MobileBackup format):
+// This file IS the engine from the user's brief
+// (PartialRestoreEngine.swift, "Native on-device sparse-restore
+// engine (iOS 26) — built from zero"), ported into WorkTweaks for the
+// 6 v8.0 partial-restore features. It replaces the first fresh-engine
+// builder. The transport is NOT in this file: RSD / lockdown /
+// DeviceLink / MobileBackup2 live in the Rust FFI (al_pre_restore)
+// and they work — this file only builds the backup dir.
+//
+// Layout (public MobileBackup format, libimobiledevice):
 //   <backup>/
 //     Info.plist        device metadata + backup identity
 //     Manifest.plist    encryption/version flags
+//     Status.plist      IsFullBackup=false, BackupState="new",
+//                       SnapshotState="finished"
 //     Manifest.db       SQLite: Files(fileID, domain, relativePath,
-//                         flags, file) — fileID = SHA-1 of
-//                         (domain + "-" + relativePath); the `file`
-//                         column is a binary plist of file metadata.
+//                         flags, file) + Properties(key, value).
+//                         fileID = SHA-1 of (domain + "-" +
+//                         relativePath); the `file` column is an
+//                         NSKeyedArchiver MBFile blob (see MBFileRecord).
 //     xx/<fileID>       one blob per file, in a 2-hex-char subfolder.
 //   (No mbdx: modern restores read Manifest.db directly.)
 //
 // Flags: 1 = regular file, 2 = directory. Directory rows are written
-// for every ancestor directory of every file (mode 040755).
+// for every ancestor directory of every file (mode 040755) — iOS
+// validates that parent directory entries exist.
 // Only UNENCRYPTED backups are built — the engine refuses encrypted
 // backups outright.
+//
+// TWO CORRECTIONS to the brief file, both device-grounded:
+//  1. SystemDomainsVersion "24.0" (NSString) in Info.plist AND
+//     Manifest.plist, plus an empty Lockdown dict in Manifest.plist.
+//     Without it the device rejects the restore with
+//     MBErrorDomain/205 "SystemDomainsVersion not an NSString"
+//     (device test 2026-12-11, iPhone12,1 iOS 27.0.1). The brief file
+//     omits the key. Nugget uses "20.0"; the iOS-27 fork uses "24.0".
+//     If the device still rejects, try "20.0" next.
+//  2. Domains/paths stay the Nugget-verified ones from PREFeature
+//     (DatabaseDomain / com.apple.xpc.launchd/disabled.plist, ...).
+//     The brief file uses RootDomain + var/db/... for disabled.plist
+//     and flags it VERIFY itself — the verification already exists
+//     (Nugget), so the domain is NOT changed here.
 
 import Foundation
 import SQLite3
@@ -89,11 +115,13 @@ enum PREBackupBuilder {
             blobs[id] = file.data
         }
 
-        // --- Info.plist / Manifest.plist ------------------------------
+        // --- Info.plist / Manifest.plist / Status.plist --------------
         try writePlist(infoPlist(identity: identity, sourceIdentifier: sourceIdentifier),
                        to: directory.appendingPathComponent("Info.plist"))
         try writePlist(manifestPlist(identity: identity),
                        to: directory.appendingPathComponent("Manifest.plist"))
+        try writePlist(statusPlist(),
+                       to: directory.appendingPathComponent("Status.plist"))
 
         // --- Manifest.db ----------------------------------------------
         try writeManifestDB(identity: identity, files: files,
@@ -112,6 +140,7 @@ enum PREBackupBuilder {
             "Display Name": identity.backupName,
             "GUID": sourceIdentifier,
             "Is Encrypted": false,
+            "Last Backup Date": Date(),
             "Product Name": "iPhone",
             "Product Type": identity.productType,
             "Product Version": identity.productVersion,
@@ -128,14 +157,16 @@ enum PREBackupBuilder {
             "Target Identifier": identity.targetIdentifier,
             "Unique Identifier": identity.targetIdentifier,
             "Version": "10.0",
+            "Was Passcode Set": false,
         ]
     }
 
     private static func manifestPlist(identity: PREBackupIdentity) -> [String: Any] {
         [
             "Is Encrypted": false,
-            "Was Passcode Set": false,
+            "IsFullBackup": false,
             "Version": "10.0",
+            "WasPasscodeSet": false,
             "Target Identifier": identity.targetIdentifier,
             "Unique Identifier": identity.targetIdentifier,
             // Same key as Info.plist above: the daemon builds
@@ -145,6 +176,15 @@ enum PREBackupBuilder {
             // Version "10.0"). Lockdown {} is Nugget's shape.
             "SystemDomainsVersion": "24.0",
             "Lockdown": [String: Any](),
+        ]
+    }
+
+    private static func statusPlist() -> [String: Any] {
+        [
+            "IsFullBackup": false,
+            "BackupState": "new",
+            "SnapshotState": "finished",
+            "Version": "10.0",
         ]
     }
 
@@ -183,9 +223,15 @@ enum PREBackupBuilder {
                 file BLOB
             );
             """)
+        try exec(db, sql: """
+            CREATE TABLE Properties (
+                key TEXT PRIMARY KEY,
+                value BLOB
+            );
+            """)
 
         let now = Int(Date().timeIntervalSince1970)
-        var rows: [(fileID: String, domain: String, relativePath: String, flags: Int, meta: [String: Any])] = []
+        var rows: [(fileID: String, domain: String, relativePath: String, flags: Int, blob: Data)] = []
 
         // Directory rows for every ancestor directory of every file.
         var seenDirs = Set<String>()
@@ -202,9 +248,9 @@ enum PREBackupBuilder {
                     domain: file.domain,
                     relativePath: prefix,
                     flags: 2,
-                    meta: metadata(size: 0, mode: 0o40755, now: now,
-                                   userID: file.userID, groupID: file.groupID,
-                                   protectionClass: file.protectionClass)
+                    blob: try mbFileBlob(size: 0, mode: 0o40755, now: now,
+                                         userID: file.userID, groupID: file.groupID,
+                                         protectionClass: file.protectionClass)
                 ))
             }
         }
@@ -215,9 +261,9 @@ enum PREBackupBuilder {
                 domain: file.domain,
                 relativePath: file.relativePath,
                 flags: 1,
-                meta: metadata(size: file.data.count, mode: file.mode, now: now,
-                               userID: file.userID, groupID: file.groupID,
-                               protectionClass: file.protectionClass)
+                blob: try mbFileBlob(size: file.data.count, mode: file.mode, now: now,
+                                     userID: file.userID, groupID: file.groupID,
+                                     protectionClass: file.protectionClass)
             ))
         }
 
@@ -230,19 +276,12 @@ enum PREBackupBuilder {
         defer { sqlite3_finalize(insert) }
 
         for row in rows {
-            let metaData: Data
-            do {
-                metaData = try PropertyListSerialization.data(
-                    fromPropertyList: row.meta, format: .binary, options: 0)
-            } catch {
-                throw PREError.backupBuildFailed("cannot encode file metadata: \(error)")
-            }
             sqlite3_bind_text(insert, 1, row.fileID, -1, SQLITE_TRANSIENT)
             sqlite3_bind_text(insert, 2, row.domain, -1, SQLITE_TRANSIENT)
             sqlite3_bind_text(insert, 3, row.relativePath, -1, SQLITE_TRANSIENT)
             sqlite3_bind_int(insert, 4, Int32(row.flags))
-            _ = metaData.withUnsafeBytes { bytes in
-                sqlite3_bind_blob(insert, 5, bytes.baseAddress, Int32(metaData.count), SQLITE_TRANSIENT)
+            _ = row.blob.withUnsafeBytes { bytes in
+                sqlite3_bind_blob(insert, 5, bytes.baseAddress, Int32(row.blob.count), SQLITE_TRANSIENT)
             }
             guard sqlite3_step(insert) == SQLITE_DONE else {
                 throw PREError.backupBuildFailed("Manifest.db insert failed for \(row.relativePath)")
@@ -252,17 +291,35 @@ enum PREBackupBuilder {
         }
     }
 
-    private static func metadata(size: Int, mode: Int, now: Int,
-                                 userID: Int, groupID: Int, protectionClass: Int) -> [String: Any] {
-        [
-            "Size": size,
-            "Mode": mode,
-            "LastModified": now,
-            "Birth": now,
-            "ProtectionClass": protectionClass,
-            "UserID": userID,
-            "GroupID": groupID,
-        ]
+    // MARK: - MBFile blob
+
+    /// Builds an NSKeyedArchiver MBFile blob from scratch — the same
+    /// shape a real device-authored backup carries in Manifest.db.
+    /// The brief file prefers copying the blob from the device's own
+    /// backup; Apply has no real-backup dir (the merge base is the
+    /// app's saved copy, used for CONTENT), so the fresh build is the
+    /// only path here. VERIFY against a real entry (Get Backup File)
+    /// before calling this shipped: compare bytes, not just shape.
+    private static func mbFileBlob(size: Int, mode: Int, now: Int,
+                                   userID: Int, groupID: Int,
+                                   protectionClass: Int) throws -> Data {
+        NSKeyedArchiver.setClassName("MBFile", for: MBFileRecord.self)
+        let rec = MBFileRecord()
+        rec.size = size
+        rec.mode = mode
+        rec.lastModified = Date(timeIntervalSince1970: TimeInterval(now))
+        rec.birth = Date(timeIntervalSince1970: TimeInterval(now))
+        rec.flags = 0
+        rec.groupID = groupID
+        rec.userID = userID
+        rec.inodeNumber = 0
+        rec.protectionClass = protectionClass
+        do {
+            return try NSKeyedArchiver.archivedData(
+                withRootObject: rec, requiringSecureCoding: true)
+        } catch {
+            throw PREError.backupBuildFailed("cannot encode MBFile blob: \(error)")
+        }
     }
 
     private static func exec(_ db: OpaquePointer?, sql: String) throws {
@@ -271,5 +328,56 @@ enum PREBackupBuilder {
             let message = errorMessage.map { String(cString: $0) } ?? "unknown"
             throw PREError.backupBuildFailed("Manifest.db: \(message)")
         }
+    }
+}
+
+// MARK: - MBFile record (Manifest.db `file` blob)
+
+/// The MBFile record a real backup stores per file, as an
+/// NSKeyedArchiver archive. Only Size is ever updated after the fact
+/// (when copying a blob from a real backup); here the record is built
+/// fresh with the file's real size/mode/owners.
+final class MBFileRecord: NSObject, NSSecureCoding {
+    static var supportsSecureCoding: Bool { true }
+    var size = 0
+    var mode = 0o100644
+    var lastModified = Date()
+    var birth = Date()
+    var flags = 0
+    var groupID = 0
+    var userID = 0
+    var inodeNumber = 0
+    var protectionClass = 0
+    var encryptionKey: Data?
+
+    override init() { super.init() }
+
+    func encode(with coder: NSCoder) {
+        coder.encode(size, forKey: "Size")
+        coder.encode(mode, forKey: "Mode")
+        coder.encode(lastModified, forKey: "LastModified")
+        coder.encode(birth, forKey: "Birth")
+        coder.encode(flags, forKey: "Flags")
+        coder.encode(groupID, forKey: "GroupID")
+        coder.encode(userID, forKey: "UserID")
+        coder.encode(inodeNumber, forKey: "InodeNumber")
+        coder.encode(protectionClass, forKey: "ProtectionClass")
+        if let key = encryptionKey {
+            coder.encode(key, forKey: "EncryptionKey")
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        size = coder.decodeInteger(forKey: "Size")
+        mode = coder.decodeInteger(forKey: "Mode")
+        lastModified = coder.decodeObject(forKey: "LastModified") as? Date ?? Date()
+        birth = coder.decodeObject(forKey: "Birth") as? Date ?? Date()
+        flags = coder.decodeInteger(forKey: "Flags")
+        groupID = coder.decodeInteger(forKey: "GroupID")
+        userID = coder.decodeInteger(forKey: "UserID")
+        inodeNumber = coder.decodeInteger(forKey: "InodeNumber")
+        protectionClass = coder.decodeInteger(forKey: "ProtectionClass")
+        encryptionKey = coder.decodeObject(forKey: "EncryptionKey") as? Data
+        super.init()
     }
 }

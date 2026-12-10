@@ -88,6 +88,14 @@ on a half-applied phone.
 > uses "24.0") plus an empty Lockdown dict to both plists, in the fresh
 > builder and the legacy MinimalBackupBuilder. If the device still
 > rejects, the next candidate value is "20.0".
+>
+> 2026-12-11 engine swap (user order): the whole sparse-backup
+> builder was replaced with the brief's PartialRestoreEngine.swift
+> design — NSKeyedArchiver MBFile blobs, Status.plist, Properties
+> table. Domains/paths unchanged (Nugget-verified); SystemDomainsVersion
+> fix kept. The MBFile blob bytes are still unverified vs a real
+> device-authored entry — if the next restore fails while serving
+> files, compare the blob bytes against Get Backup File first.
 
 ### 1. Disable Thermal
 - [ ] Apply → phone reboots (expected on iOS 26).

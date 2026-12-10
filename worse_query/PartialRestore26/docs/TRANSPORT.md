@@ -93,6 +93,13 @@ pairing/certificates message.
   SHA-1 of `domain + "-" + relativePath`, blob layout `xx/<fileID>`,
   flags 1 = file / 2 = directory. (Public format; verified against
   real backups in the past by the author of this engine's notes.)
+  The `file` column is an NSKeyedArchiver MBFile blob
+  (PREBackupBuilder.MBFileRecord); Status.plist
+  (IsFullBackup=false, BackupState="new", SnapshotState="finished")
+  and a Properties table are written too. Info.plist and
+  Manifest.plist carry "SystemDomainsVersion": "24.0" (NSString)
+  plus an empty Lockdown dict — the device rejects the restore
+  with MBErrorDomain/205 without it (device test 2026-12-11).
 - RSD (iOS 17+): the phone's Remote Service Discovery on port 49152;
   the RemotePairing record's keys authenticate the session
   (RPPairing pair-verify); services (lockdown, mobilebackup2) are
@@ -109,6 +116,18 @@ pairing/certificates message.
   contain).
 
 ## 5. Open unknowns (to be settled by the first device test)
+
+> 2026-12-11: the sparse-backup builder was replaced wholesale with
+> the brief's engine (PartialRestoreEngine.swift): NSKeyedArchiver
+> MBFile blobs (was: plain-dict binary plist), Status.plist,
+> Properties table, "Last Backup Date" in Info.plist. Domains/paths
+> were NOT changed — they stay the Nugget-verified ones
+> (DatabaseDomain etc.); the brief's RootDomain for disabled.plist
+> is flagged VERIFY in the brief itself. SystemDomainsVersion
+> "24.0" + Lockdown {} were added to both plists (205 fix).
+> The MBFile blob bytes are still unverified against a real
+> device-authored entry (Get Backup File) — compare bytes, not
+> just shape, if the next restore fails at file serving.
 
 The old unknowns about the hand-rolled Swift client (Restore
 request nesting, DownloadFiles request shape, TLS session upgrade,
