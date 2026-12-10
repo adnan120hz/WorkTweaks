@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Intro gating (v8.0 fix round 2, item 12)
 //
@@ -52,7 +53,6 @@ import SwiftUI
 
 struct IntroGatingView: View {
     @EnvironmentObject private var wtLang: WTLangStore
-    @Environment(\.openURL) private var openURL
     @ObservedObject var manager: GestaltManager = .shared
 
     /// Called only when all three steps are done — the
@@ -309,8 +309,14 @@ struct IntroGatingView: View {
     private var tiktokRow: some View {
         Button {
             SoundEffects.playTap()
-            if openURL(Self.tiktokURL) {
-                tiktokOpened = true
+            // The SwiftUI openURL action returns Void in this
+            // SDK, so open through UIApplication directly: the
+            // step completes only when the link actually opens,
+            // and the button stays enabled to retry if not.
+            UIApplication.shared.open(Self.tiktokURL, options: [:]) { handled in
+                if handled {
+                    DispatchQueue.main.async { tiktokOpened = true }
+                }
             }
         } label: {
             HStack(spacing: 10) {

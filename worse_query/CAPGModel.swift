@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import UIKit
 
 // MARK: - CA Playground layer editor: project model
