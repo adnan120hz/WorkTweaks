@@ -14,17 +14,26 @@
 //
 //   1. Device identity via al_pre_device_info (lockdown GetValue
 //      over the RSD tunnel — read-only).
-//   2. Fetch the CURRENT contents of every file the feature will touch
-//      via al_pre_fetch_file (mobilebackup2 Backup exchange).
-//      SAFETY RULE: if a current file cannot be fetched, the engine
-//      REFUSES to apply — it will never overwrite a plist blindly and
-//      silently delete keys it has not seen. (A file that does not exist
-//      on the device is fine: the feature builds from empty.)
-//   3. Build the feature's payloads (merged into the current files).
+//   2. The merge base arrives with the call: saved copies of the
+//      files the feature touches (captured by the app's Backup
+//      step) plus the paths recorded as absent on the device.
+//      SAFETY RULE: a touched path with neither a saved copy nor
+//      an absence record REFUSES the Apply — the engine will never
+//      overwrite a plist blindly and silently delete keys it has
+//      not seen. (A file recorded absent is fine: the feature
+//      builds from empty.)
+//      The engine NEVER fetches the current file from the device:
+//      a mobilebackup2 Backup exchange has no selective-file
+//      request, so reading one small file makes the device upload
+//      its whole backup set — multi-GB, and the daemon refuses to
+//      start when free space is smaller than the data to back up
+//      (MBErrorDomain/105, seen on a device test 2026-12-10).
+//   3. Build the feature's payloads (merged into the saved files).
 //   4. Build the sparse backup; validate it matches the device.
 //   5. Restore via al_pre_restore (mobilebackup2 Restore exchange of
 //      the Swift-built sparse backup); the phone reboots (normal on
-//      iOS 26).
+//      iOS 26). The payload bytes are returned so the caller can
+//      record them as the new merge base.
 //
 // The engine never touches UI and never decides policy (which feature,
 // whether a risky feature is confirmed) — the caller does that.
@@ -87,6 +96,9 @@ struct PREApplyResult {
     var sourceIdentifier: String
     /// The backup directory (kept for inspection after the test).
     var backupDirectory: URL
+    /// The exact payload bytes the engine wrote — the caller
+    /// records them as the new merge base for the inverse feature.
+    var appliedFiles: [PREBackupFile]
 }
 
 /// The al_pre_device_info JSON, decoded (never logged in full:
@@ -137,29 +149,41 @@ final class PREEngine {
 
     /// Apply one feature. Throws on any failure; on success the phone
     /// is expected to reboot. BLOCKS — call off the main thread.
-    func apply(feature: PREFeature, options: PRERestoreOptions = PRERestoreOptions()) throws -> PREApplyResult {
+    /// - Parameters:
+    ///   - savedFiles: the merge base — saved copies of the files
+    ///     this feature touches, keyed by relative path (from the
+    ///     app's Backup step).
+    ///   - absentPaths: relative paths recorded as absent on the
+    ///     device (the feature builds from empty for those).
+    ///   A touched path in neither refuses the Apply before any
+    ///   tunnel is dialed — the engine never fetches from the device.
+    func apply(feature: PREFeature, options: PRERestoreOptions = PRERestoreOptions(),
+               savedFiles: [String: Data], absentPaths: Set<String>) throws -> PREApplyResult {
         log("applying \(feature.id) (\(feature.displayName))")
 
         // 1. Device identity (read-only, over the RSD tunnel).
         let device = try deviceInfo()
         log("device: \(device.logSummary)")
 
-        // 2. Fetch the CURRENT contents of every file the feature touches.
-        //    SAFETY RULE: if a current file cannot be fetched, the engine
-        //    REFUSES to apply — it will never overwrite a plist blindly
-        //    and silently delete keys it has not seen. (A file that does
-        //    not exist on the device is fine: the feature builds from empty.)
+        // 2. Merge base from the caller — no fetch, ever.
+        //    SAFETY RULE: a touched path with neither a saved copy
+        //    nor an absence record refuses the Apply. The engine
+        //    will never overwrite a plist blindly and silently
+        //    delete keys it has not seen.
         var currentFiles: [String: Data] = [:]
         for path in feature.touchedPaths {
-            log("fetching current \(path.domain)/\(path.relativePath)")
-            if let data = try fetchFile(domain: path.domain, relativePath: path.relativePath) {
+            if let data = savedFiles[path.relativePath] {
+                log("merge base for \(path.relativePath): saved copy (\(data.count) bytes)")
                 currentFiles[path.relativePath] = data
+            } else if absentPaths.contains(path.relativePath) {
+                log("merge base for \(path.relativePath): recorded absent — feature builds from empty")
             } else {
-                log("  not present on device — feature builds from empty")
+                throw PREError.restoreAborted(
+                    "no saved copy of \(path.relativePath) — do the backup step first, then try again")
             }
         }
 
-        // 3. Feature payloads (merged into current contents).
+        // 3. Feature payloads (merged into the saved files).
         let payloads = try feature.payloads(currentFiles: currentFiles)
         guard !payloads.isEmpty else {
             throw PREError.featureNotApplicable("\(feature.id) produced no payloads")
@@ -182,7 +206,8 @@ final class PREEngine {
 
         return PREApplyResult(featureID: feature.id, rebootExpected: true,
                               sourceIdentifier: backup.sourceIdentifier,
-                              backupDirectory: backupDir)
+                              backupDirectory: backupDir,
+                              appliedFiles: payloads)
     }
 
     // MARK: - FFI steps
@@ -209,48 +234,6 @@ final class PREEngine {
             serialNumber: info.serial_number,
             targetIdentifier: info.udid,
             deviceName: info.device_name)
-    }
-
-    /// al_pre_fetch_file: current on-device contents of one file.
-    /// Returns the bytes, or nil when the file does not exist on the
-    /// device. Throws when the fetch itself fails — the caller must
-    /// refuse to apply, never guess.
-    private func fetchFile(domain: String, relativePath: String) throws -> Data? {
-        let dest = workDirectory
-            .appendingPathComponent("fetch-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: dest) }
-        let json = try callFFI(
-            failure: { reason in
-                PREError.restoreAborted(
-                    "cannot read current \(relativePath): \(reason) — " +
-                    "refusing to overwrite it blindly")
-            }
-        ) { pairC in
-            var outJSON: UnsafeMutablePointer<CChar>? = nil
-            var outError: UnsafeMutablePointer<CChar>? = nil
-            let rc = domain.withCString { domainC in
-                relativePath.withCString { pathC in
-                    dest.path.withCString { destC in
-                        al_pre_fetch_file(pairC, domainC, pathC, destC, &outJSON, &outError)
-                    }
-                }
-            }
-            return (rc, outJSON, outError)
-        }
-        guard let data = json.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let present = obj["present"] as? Bool else {
-            throw PREError.restoreAborted(
-                "cannot read current \(relativePath): fetch returned unparseable JSON — " +
-                "refusing to overwrite it blindly")
-        }
-        guard present else { return nil }
-        guard let bytes = try? Data(contentsOf: dest) else {
-            throw PREError.restoreAborted(
-                "cannot read current \(relativePath): fetch said present but the file was not written — " +
-                "refusing to overwrite it blindly")
-        }
-        return bytes
     }
 
     /// al_pre_restore: restore the Swift-built sparse backup dir.
@@ -335,6 +318,9 @@ final class PREEngine {
         }
         if lower.contains("failed to read pairing file") {
             return "no pairing file — go to Sandbox → Utilities → Get Pairing File and import one first"
+        }
+        if lower.contains("device locked") || lower.contains("mberrordomain/208") || lower.contains("error 208") {
+            return "the iPhone is locked — unlock it with Face ID or your passcode, then try again."
         }
         return message
     }

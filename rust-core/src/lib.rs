@@ -16,8 +16,6 @@
 //!   al_device_udid         — lockdown UniqueDeviceID (read-only UDID lookup)
 //!   al_pre_device_info     — lockdown identity for the partial-restore
 //!                             engine (RSD path; RemotePairing keys only)
-//!   al_pre_fetch_file      — current on-device contents of one file
-//!                             (mobilebackup2 Backup exchange, RSD path)
 //!   al_pre_restore         — restore a Swift-built sparse backup dir
 //!                             (mobilebackup2 Restore exchange, RSD path)
 //!   al_restore_start       — restore a backup (blocks; HARD-GATED OFF
@@ -352,37 +350,6 @@ pub unsafe extern "C" fn al_pre_device_info(
         Err(e) => {
             if !out_error.is_null() {
                 *out_error = ffi_util::cstr(format!("Rust panic in al_pre_device_info: {e:?}"));
-            }
-            1
-        }
-    }
-}
-
-/// Fetch the current on-device contents of one file. BLOCKS — run off
-/// the main thread. `dest_path` receives the file bytes when present;
-/// `out_json` is `{"present": true}` then, `{"present": false}` when
-/// the backup finished without the file. Returns 0 on success, 1 on
-/// error (tunnel / DL failure — the caller must refuse to apply).
-///
-/// # Safety
-/// All pointer arguments must be null or valid for their documented use.
-#[no_mangle]
-pub unsafe extern "C" fn al_pre_fetch_file(
-    pairing_path: *const c_char,
-    domain: *const c_char,
-    relative_path: *const c_char,
-    dest_path: *const c_char,
-    out_json: *mut *mut c_char,
-    out_error: *mut *mut c_char,
-) -> i32 {
-    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        partial::fetch_file_start(pairing_path, domain, relative_path, dest_path, out_json, out_error)
-    }));
-    match res {
-        Ok(rc) => rc,
-        Err(e) => {
-            if !out_error.is_null() {
-                *out_error = ffi_util::cstr(format!("Rust panic in al_pre_fetch_file: {e:?}"));
             }
             1
         }

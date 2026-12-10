@@ -14,16 +14,17 @@
 //     is not needed on this path.
 //   - No minimal-backup building here: the engine builds its own
 //     sparse backup (PREBackupBuilder) from the feature's payloads,
-//     merged into the CURRENT on-device files it fetches first.
+//     merged into the SAVED copies of those files (captured by the
+//     Backup step — the engine never fetches from the device).
 //     The legacy whole-file replacement is gone on this path:
 //     Enable Thermal / Disable Supervision DELETE their key from
 //     the live file instead of restoring saved bytes, and Disable
 //     Thermal / Show Supervision / Disable OTA merge their keys
 //     into the live file instead of writing a fresh plist. The
 //     backup stores (ThermalBackupStore, SupervisionBackupStore,
-//     OTABackupStore) are still captured by the lock boxes — the
-//     UI/lock flow is unchanged — but Apply no longer consumes
-//     their saved bytes.
+//     OTABackupStore) are captured by the lock boxes — the UI/lock
+//     flow is unchanged — and Apply now consumes their saved bytes
+//     as the merge base (or their recorded-absent state).
 //   - The device DOES reboot at the end on this path: the engine
 //     sends ShouldReboot true (reboot after Apply on iOS 26 is
 //     normal, per the brief). The legacy path asked for no reboot
@@ -132,9 +133,18 @@ enum PartialRestoreRunner26 {
             onFilesServed: { count in servedBox.value = count }
         )
         switch result {
-        case .success:
+        case .success(let applyResult):
             guard servedBox.value > 0 else {
                 return .failure(.message("The device confirmed the restore but requested no files — the tweak was not applied."))
+            }
+            // Record the written bytes as the new merge base for
+            // the inverse feature. A write failure is logged, never
+            // fatal to the Apply.
+            switch PREWorkTweaksBridge.recordApplied(feature: feature, result: applyResult) {
+            case .success:
+                log("Saved the applied state as the new merge base.")
+            case .failure(let error):
+                log("Warning: could not save the applied state (\(error.message)) — the next Apply of the inverse feature may refuse until the backup step runs again.")
             }
             log("Partial restore finished — device confirmed, \(servedBox.value) file(s) served, reboot expected.")
             return .success("Restore finished — \(servedBox.value) file(s) served to the device.")

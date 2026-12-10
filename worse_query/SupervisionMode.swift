@@ -58,6 +58,14 @@ enum SupervisionBackupStore {
         case escape = "escape"
         case fullBackup = "fullBackup"
         case unknown = "unknown"
+        /// The file does not exist on the device — recorded by
+        /// capture when a source proves it (live read found no
+        /// file, or the newest full backup's Manifest.db has no
+        /// row for it). "unknown" stays for "could not tell".
+        case absent = "absent"
+        /// The file as the engine last wrote it (Apply succeeded) —
+        /// the merge base for the next Apply of the inverse feature.
+        case applied = "applied"
     }
 
     struct Metadata: Codable {
@@ -123,11 +131,25 @@ enum SupervisionBackupStore {
         } catch {
             return .failure(MessageError(message: "Could not create the SupervisionBackup folder (\(error.localizedDescription))."))
         }
-        if let live = readLiveSpringboardPlist() {
+        switch readLiveSpringboardPlist() {
+        case .found(let live):
             return save(plist: live, source: .escape)
+        case .absent:
+            // The grant ran and the file is not there — that is
+            // proof of absence, not a failure to read.
+            return recordAbsent()
+        case .failed:
+            break
         }
-        if let fromBackup = readFromNewestFullBackup(backups: backups) {
+        switch readFromNewestFullBackup(backups: backups) {
+        case .found(let fromBackup):
             return save(plist: fromBackup, source: .fullBackup)
+        case .absent:
+            // The backup enumerates every file; no row for this
+            // path means it does not exist on the device.
+            return recordAbsent()
+        case .failed:
+            break
         }
         let meta = Metadata(
             savedAt: ISO8601DateFormatter().string(from: Date()),
@@ -142,6 +164,33 @@ enum SupervisionBackupStore {
             return .failure(MessageError(message: "Could not record the supervision backup (\(error.localizedDescription))."))
         }
         return .success(meta)
+    }
+
+    /// Record that the file does not exist on the device. Any
+    /// stale plist is removed so a later Apply builds from empty
+    /// instead of merging into bytes from another phone/state.
+    static func recordAbsent() -> Result<Metadata, MessageError> {
+        let meta = Metadata(
+            savedAt: ISO8601DateFormatter().string(from: Date()),
+            source: Source.absent.rawValue,
+            keyPresent: false
+        )
+        do {
+            let data = try JSONEncoder().encode(meta)
+            try data.write(to: metadataURL, options: .atomic)
+            try? FileManager.default.removeItem(at: plistURL)
+        } catch {
+            return .failure(MessageError(message: "Could not record the supervision backup (\(error.localizedDescription))."))
+        }
+        return .success(meta)
+    }
+
+    /// After a successful Apply, store the exact bytes the engine
+    /// wrote as the merge base for the next Apply — the inverse
+    /// feature needs the post-Apply state, not the pre-Apply one.
+    /// Key presence is recomputed from the written bytes.
+    static func recordApplied(_ plist: Data) -> Result<Metadata, MessageError> {
+        save(plist: plist, source: .applied)
     }
 
     private static func save(plist: Data, source: Source) -> Result<Metadata, MessageError> {
@@ -165,34 +214,40 @@ enum SupervisionBackupStore {
     }
 
     /// Attempt 1: read the live springboard plist through
-    /// the sandbox-escape grant. Returns nil on any
-    /// failure. UNVERIFIED whether the grant covers
-    /// /var/Managed Preferences at all.
-    private static func readLiveSpringboardPlist() -> Data? {
+    /// the sandbox-escape grant. UNVERIFIED whether the grant
+    /// covers /var/Managed Preferences at all. Distinguishes
+    /// found / absent (grant ran, file missing) / failed
+    /// (grant or read failed — proves nothing).
+    private static func readLiveSpringboardPlist() -> CaptureRead {
         // Canonical spelling: /var is a symlink to
         // /private/var (see canonicalScanPath). The space
         // in "Managed Preferences" is part of the path.
         let path = "/private/var/Managed Preferences/mobile/com.apple.springboard.plist"
         let handle = consumeExtension(path, create: false)
-        guard handle > 0 else { return nil }
+        guard handle > 0 else { return .failed }
         defer { releaseExtension(handle) }
-        return try? Data(contentsOf: URL(fileURLWithPath: path))
+        guard FileManager.default.fileExists(atPath: path) else { return .absent }
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return .failed }
+        return .found(data)
     }
 
     /// Attempt 2: the springboard plist blob from the
     /// newest local full backup
-    /// (ManagedPreferencesDomain).
-    private static func readFromNewestFullBackup(backups: [FullBackupSummary]) -> Data? {
-        guard let newest = backups.first else { return nil }
+    /// (ManagedPreferencesDomain). "No backups" or an
+    /// unreadable Manifest is .failed; a readable Manifest
+    /// with no row for this path is .absent.
+    private static func readFromNewestFullBackup(backups: [FullBackupSummary]) -> CaptureRead {
+        guard let newest = backups.first else { return .failed }
         let dir = FullBackupManager.shared.pristineDir(for: newest.udid)
-        guard let entries = try? FullBackupManifestReader.listFiles(backupDir: dir),
-              let entry = entries.first(where: {
+        guard let entries = try? FullBackupManifestReader.listFiles(backupDir: dir) else { return .failed }
+        guard let entry = entries.first(where: {
                   $0.domain == "ManagedPreferencesDomain" &&
                   $0.relativePath == "mobile/com.apple.springboard.plist" &&
                   $0.flags == 1
-              }) else { return nil }
+              }) else { return .absent }
         let blobURL = FullBackupManifestReader.blobURL(backupDir: dir, fileID: entry.fileID)
-        return try? Data(contentsOf: blobURL)
+        guard let data = try? Data(contentsOf: blobURL) else { return .failed }
+        return .found(data)
     }
 }
 
@@ -270,7 +325,9 @@ struct SupervisionLockBoxesView: View {
                     state: SupervisionLock.stateBoxState,
                     detail: SupervisionLock.stateBackupDone
                         ? wtLang.tr("Supervision backup complete")
-                        : wtLang.tr("Supervision backup required to unlock")
+                        : SupervisionLock.requiresStateBackup
+                            ? wtLang.tr("Supervision backup required to unlock")
+                            : wtLang.tr("Back up before Apply")
                 ) {
                     SoundEffects.playTap()
                     captureState()
@@ -456,8 +513,11 @@ struct ShowSupervisionModeView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                 }
-                SupervisionLockBoxesView(lockStore: lockStore)
             }
+            // The backup boxes show on every iOS version: Apply
+            // needs the saved copy as its merge base even where the
+            // menu is not locked (iOS 17/18), or it refuses.
+            SupervisionLockBoxesView(lockStore: lockStore)
 
             WTSectionCard {
                 // Fresh engine (PartialRestore26): merges the
@@ -584,8 +644,11 @@ struct DisableSupervisionModeView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                 }
-                SupervisionLockBoxesView(lockStore: lockStore)
             }
+            // The backup boxes show on every iOS version: Apply
+            // needs the saved copy as its merge base even where the
+            // menu is not locked (iOS 17/18), or it refuses.
+            SupervisionLockBoxesView(lockStore: lockStore)
 
             WTSectionCard {
                 // Fresh engine (PartialRestore26): Disable Supervision

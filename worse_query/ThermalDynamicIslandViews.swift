@@ -157,7 +157,9 @@ struct ThermalDILockBoxesView: View {
                     state: ThermalDILock.thermalBoxState,
                     detail: ThermalDILock.thermalBackupDone
                         ? wtLang.tr("Thermal backup complete")
-                        : wtLang.tr("Thermal backup required to unlock")
+                        : ThermalDILock.requiresThermalBackup
+                            ? wtLang.tr("Thermal backup required to unlock")
+                            : wtLang.tr("Back up before Apply")
                 ) {
                     SoundEffects.playTap()
                     captureThermal()
@@ -477,8 +479,11 @@ struct DisableThermalView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                 }
-                ThermalDILockBoxesView(lockStore: lockStore)
             }
+            // The backup boxes show on every iOS version: Apply
+            // needs the saved copy as its merge base even where the
+            // menu is not locked (iOS 17/18), or it refuses.
+            ThermalDILockBoxesView(lockStore: lockStore)
 
             WTSectionCard {
                 // Fresh engine (PartialRestore26): merges the thermal

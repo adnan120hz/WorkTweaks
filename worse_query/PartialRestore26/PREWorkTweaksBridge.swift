@@ -9,10 +9,11 @@
 //     folder the legacy minimal-backup builder uses).
 //
 // The bridge does NOT reimplement the protocol: PREEngine.apply does
-// the whole flow (device identity → current-file fetch → sparse
+// the whole flow (device identity → saved merge base → sparse
 // backup → restore), all through the Rust FFI (al_pre_*). This file
-// only finds the pairing file and runs the engine's synchronous
-// Apply from the runners' synchronous call sites.
+// only finds the pairing file, computes the merge base from the
+// app's locally saved backup copies, and runs the engine's
+// synchronous Apply from the runners' synchronous call sites.
 //
 // Pairing path note: PairingController.pairingFilePath() is
 // @MainActor-isolated, so this nonisolated bridge cannot call it
@@ -79,17 +80,99 @@ enum PREWorkTweaksBridge {
     ) -> Result<PREApplyResult, Error> {
         runSync(timeoutSeconds: timeoutSeconds) {
             do {
+                // Merge base FIRST: a missing saved copy refuses the
+                // Apply here, before any tunnel is dialed — and
+                // without starting a mobilebackup2 Backup exchange
+                // (no fetch exists any more).
+                let (savedFiles, absentPaths) = try mergeBase(for: feature)
                 let pairingPath = try pairingFilePath()
                 let engine = PREEngine(pairingPath: pairingPath, workDirectory: workDirectory)
                 engine.log = log
                 engine.onProgress = onProgress
                 engine.onFilesServed = onFilesServed
-                let result = try engine.apply(feature: feature)
+                let result = try engine.apply(feature: feature, savedFiles: savedFiles, absentPaths: absentPaths)
                 return .success(result)
             } catch {
                 return .failure(error)
             }
         }
+    }
+
+    // MARK: - Merge base (locally saved copies, never a fetch)
+
+    /// The merge base for one feature: saved copies of its touched
+    /// files, keyed by relative path, plus the paths recorded as
+    /// absent on the device. The engine refuses to Apply when a
+    /// touched path has neither — the message names the backup
+    /// step that produces the copy, so the failure is actionable.
+    /// The backup step is mandatory on iOS 26/27 before Apply, so
+    /// the copy exists in the normal flow.
+    nonisolated static func mergeBase(for feature: PREFeature) throws -> (savedFiles: [String: Data], absentPaths: Set<String>) {
+        var savedFiles: [String: Data] = [:]
+        var absentPaths: Set<String> = []
+        for path in feature.touchedPaths {
+            let (saved, absent, backupStep) = savedCopy(for: feature, relativePath: path.relativePath)
+            if let saved {
+                savedFiles[path.relativePath] = saved
+            } else if absent {
+                absentPaths.insert(path.relativePath)
+            } else {
+                throw PREError.restoreAborted(
+                    "no saved copy of \(path.relativePath) — do the \(backupStep) step first, then try again")
+            }
+        }
+        return (savedFiles, absentPaths)
+    }
+
+    /// One touched path's saved state: (bytes, recorded-absent,
+    /// backup-step name). The Icon Pack touches no plist (webclips
+    /// are new files), so its list is empty and this is never called
+    /// for it.
+    private nonisolated static func savedCopy(for feature: PREFeature, relativePath: String) -> (Data?, Bool, String) {
+        switch feature.id {
+        case "disable-thermal", "enable-thermal":
+            if ThermalBackupStore.metadata()?.source == ThermalBackupStore.Source.absent.rawValue {
+                return (nil, true, "Backup Thermal")
+            }
+            return (ThermalBackupStore.savedPlist(), false, "Backup Thermal")
+        case "show-supervision", "delete-supervision":
+            if SupervisionBackupStore.metadata()?.source == SupervisionBackupStore.Source.absent.rawValue {
+                return (nil, true, "Backup Supervision State")
+            }
+            return (SupervisionBackupStore.savedPlist(), false, "Backup Supervision State")
+        case "block-ota":
+            if OTABackupStore.metadata()?.source == OTABackupStore.Source.absent.rawValue {
+                return (nil, true, "Backup OTA State")
+            }
+            return (OTABackupStore.savedPlist(), false, "Backup OTA State")
+        default:
+            return (nil, false, "Backup")
+        }
+    }
+
+    /// After a successful Apply, record the exact bytes the engine
+    /// wrote as the new merge base for the inverse feature. Called
+    /// by the runner after its served-files guard passes. A write
+    /// failure is reported back (the runner logs it) and never
+    /// fails the Apply itself.
+    nonisolated static func recordApplied(feature: PREFeature, result: PREApplyResult) -> Result<Void, MessageError> {
+        for file in result.appliedFiles {
+            let res: Result<Void, MessageError>
+            switch feature.id {
+            case "disable-thermal", "enable-thermal":
+                res = ThermalBackupStore.recordApplied(file.data).map { _ in () }
+            case "show-supervision", "delete-supervision":
+                res = SupervisionBackupStore.recordApplied(file.data).map { _ in () }
+            case "block-ota":
+                res = OTABackupStore.recordApplied(file.data).map { _ in () }
+            default:
+                continue
+            }
+            if case .failure(let error) = res {
+                return .failure(error)
+            }
+        }
+        return .success(())
     }
 
     // MARK: - Pairing file

@@ -141,12 +141,32 @@ final class ThermalDILockStore: ObservableObject {
 //      write {com.apple.thermalmonitord: false} — it cannot
 //      restore other disabled-daemon entries it never saw.
 //      The metadata says so explicitly.
+/// One capture attempt's outcome. `.failed` proves nothing (the
+/// merge base stays unknown); `.absent` proves the file does not
+/// exist on the device. Shared by the thermal / supervision / OTA
+/// backup stores — the Apply engine builds from empty for an
+/// absent file, and refuses to Apply when the state is unknown.
+enum CaptureRead {
+    case found(Data)
+    case absent
+    case failed
+}
+
 enum ThermalBackupStore {
 
     enum Source: String {
         case escape = "escape"
         case fullBackup = "fullBackup"
         case unknown = "unknown"
+        /// The file does not exist on the device (nothing to merge
+        /// into) — recorded by capture when a source proves it:
+        /// the live read found no file, or the newest full backup's
+        /// Manifest.db has no row for it. "unknown" stays for
+        /// "could not tell" (no live read AND no usable backup).
+        case absent = "absent"
+        /// The file as the engine last wrote it (Apply succeeded) —
+        /// the merge base for the next Apply of the inverse feature.
+        case applied = "applied"
     }
 
     struct Metadata: Codable {
@@ -209,14 +229,29 @@ enum ThermalBackupStore {
             return .failure(MessageError(message: "Could not create the ThermalBackup folder (\(error.localizedDescription))."))
         }
         // 1. Live file via the sandbox escape.
-        if let live = readLiveDisabledPlist() {
+        switch readLiveDisabledPlist() {
+        case .found(let live):
             return save(plist: live, source: .escape)
+        case .absent:
+            // The grant ran and the file is not there — that is
+            // proof of absence, not a failure to read.
+            return recordAbsent()
+        case .failed:
+            break
         }
         // 2. Newest local full backup.
-        if let fromBackup = readFromNewestFullBackup(backups: backups) {
+        switch readFromNewestFullBackup(backups: backups) {
+        case .found(let fromBackup):
             return save(plist: fromBackup, source: .fullBackup)
+        case .absent:
+            // The backup enumerates every file; no row for this
+            // path means it does not exist on the device.
+            return recordAbsent()
+        case .failed:
+            break
         }
-        // 3. Unknown state — record it honestly.
+        // 3. Unknown state — record it honestly. Apply must
+        // refuse without a merge base (no fetch fallback exists).
         let meta = Metadata(
             savedAt: ISO8601DateFormatter().string(from: Date()),
             source: Source.unknown.rawValue,
@@ -230,6 +265,33 @@ enum ThermalBackupStore {
             return .failure(MessageError(message: "Could not record the thermal backup (\(error.localizedDescription))."))
         }
         return .success(meta)
+    }
+
+    /// Record that the file does not exist on the device. Any
+    /// stale plist is removed so a later Apply builds from empty
+    /// instead of merging into bytes from another phone/state.
+    static func recordAbsent() -> Result<Metadata, MessageError> {
+        let meta = Metadata(
+            savedAt: ISO8601DateFormatter().string(from: Date()),
+            source: Source.absent.rawValue,
+            thermalKeyPresent: false
+        )
+        do {
+            let data = try JSONEncoder().encode(meta)
+            try data.write(to: metadataURL, options: .atomic)
+            try? FileManager.default.removeItem(at: plistURL)
+        } catch {
+            return .failure(MessageError(message: "Could not record the thermal backup (\(error.localizedDescription))."))
+        }
+        return .success(meta)
+    }
+
+    /// After a successful Apply, store the exact bytes the engine
+    /// wrote as the merge base for the next Apply — the inverse
+    /// feature needs the post-Apply state, not the pre-Apply one.
+    /// Key presence is recomputed from the written bytes.
+    static func recordApplied(_ plist: Data) -> Result<Metadata, MessageError> {
+        save(plist: plist, source: .applied)
     }
 
     private static func save(plist: Data, source: Source) -> Result<Metadata, MessageError> {
@@ -253,33 +315,40 @@ enum ThermalBackupStore {
     }
 
     /// Attempt 1: read the live disabled.plist through the
-    /// sandbox-escape grant. Returns nil on any failure.
-    /// UNVERIFIED: no code in the app has ever taken a
-    /// grant on /var/db, so the kernel may refuse it
-    /// (-6) or the file may simply be unreadable.
-    private static func readLiveDisabledPlist() -> Data? {
+    /// sandbox-escape grant. UNVERIFIED: no code in the app has
+    /// ever taken a grant on /var/db, so the kernel may refuse it
+    /// (-6) or the file may simply be unreadable. Distinguishes
+    /// the three outcomes the Apply merge base needs: found /
+    /// absent (grant ran, file missing) / failed (grant or read
+    /// failed — proves nothing).
+    private static func readLiveDisabledPlist() -> CaptureRead {
         // Canonical spelling: /var is a symlink to
         // /private/var (see canonicalScanPath).
         let path = "/private/var/db/com.apple.xpc.launchd/disabled.plist"
         let handle = consumeExtension(path, create: false)
-        guard handle > 0 else { return nil }
+        guard handle > 0 else { return .failed }
         defer { releaseExtension(handle) }
-        return try? Data(contentsOf: URL(fileURLWithPath: path))
+        guard FileManager.default.fileExists(atPath: path) else { return .absent }
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return .failed }
+        return .found(data)
     }
 
     /// Attempt 2: the disabled.plist blob from the newest
-    /// local full backup (DatabaseDomain). Returns nil
-    /// when there is no backup or the file is not in it.
-    private static func readFromNewestFullBackup(backups: [FullBackupSummary]) -> Data? {
-        guard let newest = backups.first else { return nil }
+    /// local full backup (DatabaseDomain). "No backups" or an
+    /// unreadable Manifest is .failed; a readable Manifest with
+    /// no row for this path is .absent (the backup enumerates
+    /// every file, so a missing row means the file is not there).
+    private static func readFromNewestFullBackup(backups: [FullBackupSummary]) -> CaptureRead {
+        guard let newest = backups.first else { return .failed }
         let dir = FullBackupManager.shared.pristineDir(for: newest.udid)
-        guard let entries = try? FullBackupManifestReader.listFiles(backupDir: dir),
-              let entry = entries.first(where: {
+        guard let entries = try? FullBackupManifestReader.listFiles(backupDir: dir) else { return .failed }
+        guard let entry = entries.first(where: {
                   $0.domain == "DatabaseDomain" &&
                   $0.relativePath == "com.apple.xpc.launchd/disabled.plist" &&
                   $0.flags == 1
-              }) else { return nil }
+              }) else { return .absent }
         let blobURL = FullBackupManifestReader.blobURL(backupDir: dir, fileID: entry.fileID)
-        return try? Data(contentsOf: blobURL)
+        guard let data = try? Data(contentsOf: blobURL) else { return .failed }
+        return .found(data)
     }
 }

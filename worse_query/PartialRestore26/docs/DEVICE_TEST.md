@@ -19,7 +19,7 @@ so. Until then its grade is code/CI — never present it as working.
 | Engine core (backup builder, fileIDs, Manifest.db) | `CI` | Logic validated against Python oracles locally; compiles on CI. |
 | RSD device identity (`al_pre_device_info`) | `code` | Read-only lockdown GetValue over the RSD tunnel; needs Step 2 below. |
 | MobileBackup2 restore (`al_pre_restore`) | `code` | Via the vendored `idevice` crate (same client as the full restore); needs Step 4. |
-| Current-file fetch (`al_pre_fetch_file`) | `code` | Open unknown #2 — whole-backup upload cost; engine refuses to apply until it works. |
+| Merge base (saved copy / absent record) | `code` | Fetch deleted 2026-12-11 after the 2026-12-10 device test failed it (MBErrorDomain/105); Apply refuses without a saved copy or an absence record. |
 | 1. Disable Thermal | `code` | Payload logic done; needs Apply + reboot + check. |
 | 2. Enable Thermal | `code` | Reverse of #1; needs Apply + reboot + check. |
 | 3. Show supervision text | `code` | Needs Apply + reboot + Lock Screen check. |
@@ -61,17 +61,14 @@ so. Until then its grade is code/CI — never present it as working.
 - [ ] If it fails: send the Log. Do NOT proceed to Apply until the
       identity read works.
 
-## Step 3 — Current-file fetch (read-only)
+## Step 3 — Merge base (no fetch)
 
-- [ ] (Harness step — added once Step 2 works.) Request the fetch of
-      `ManagedPreferencesDomain / mobile/com.apple.springboard.plist`.
-- [ ] Record: how long it took, and whether the file arrived. This
-      settles open unknown #2. The device uploads its whole backup
-      set for this one file (no selective-file request exists in the
-      protocol), so the fetch takes as long as a backup upload does —
-      note the time; if it is too slow for an Apply, the
-      old-manifest trick is the candidate fix.
-- [ ] If the fetch fails, Apply refuses — that is the safety rule
+- [ ] Run the Backup step for the feature (e.g. Backup Thermal).
+      Check the Log / backup metadata: it must record a saved copy
+      (`escape` / `fullBackup`) or a proven-absent state — never
+      "unknown". The engine never fetches from the device any more.
+- [ ] If the backup records "unknown", Apply refuses honestly with a
+      message naming the backup step — that is the safety rule
       working, not a bug. Send the Log.
 
 ## Step 4 — Per-feature Apply (one at a time, in order)

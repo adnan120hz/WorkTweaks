@@ -34,7 +34,7 @@ already uses — the WorkTweaks-owned Rust FFI
 
 ```
 App (PREEngine, Swift)
-  └─ al_pre_device_info / al_pre_fetch_file / al_pre_restore (Rust FFI)
+  └─ al_pre_device_info / al_pre_restore (Rust FFI)
        └─ connect_tunnel (rust-core/src/connect.rs)
             └─ RSD at port 49152 through the loopback VPN tunnel,
                authenticated with the RemotePairing record's KEYS
@@ -47,12 +47,17 @@ App (PREEngine, Swift)
 
 - **Device identity** (`al_pre_device_info`): lockdown GetValue over
   the RSD tunnel — read-only, no backup, no restore, no device write.
-- **Current-file read** (`al_pre_fetch_file`): a mobilebackup2 Backup
-  exchange; the delegate keeps only the one wanted blob (matched by
-  fileID) in memory and sinks the rest. If the fetch fails, the
-  engine REFUSES to apply (see §5). Honest cost: the protocol has
-  no selective-file request, so with no previous Manifest.db offered
-  the device uploads its whole backup set for one file.
+- **Merge base — no fetch** (deleted 2026-12-11): the engine NEVER
+  reads the current file from the device. A mobilebackup2 Backup
+  exchange has no selective-file request, so reading one small file
+  made the device upload its whole backup set — and on a device test
+  (2026-12-10) the daemon refused to start because free space
+  (41 GB) was smaller than the data to back up (MBErrorDomain/105).
+  The merge base comes from Swift instead: the app's locally saved
+  backup copy of the file (captured by the Backup step), or a
+  recorded "absent" state when the file does not exist on the device.
+  `al_pre_fetch_file` is deleted entirely (Rust + header), so the
+  fetch is unreachable by construction.
 - **Restore** (`al_pre_restore`): the vendored crate's
   `restore_from_path` of the Swift-built sparse backup dir; the
   device asks for `<SourceIdentifier>/...` paths and the delegate
@@ -116,11 +121,12 @@ has run on a device yet:
    vendored crate's RPPairing path is the same code the full backup
    flow uses, but the partial calls (`al_pre_*`) have not run on a
    device. The first `al_pre_device_info` is the read-only proof.
-2. **Current-file fetch cost.** The device uploads its whole backup
-   set for one file (no selective-file request exists). Record how
-   long the fetch takes on the test phone; if it is too slow for
-   an Apply, the old-manifest trick (offer a previous Manifest.db
-   so the device sends only the diff) is the candidate fix.
+2. **Merge-base coverage.** The Apply now depends on the Backup step
+   capturing a real copy (or a proven-absent record) for every touched
+   file. Unverified: whether the sandbox-escape grant covers /var/db
+   and /var/Managed Preferences on iOS 27 — the next device test's
+   backup-step outcome shows it. If capture records "unknown", Apply
+   refuses honestly with a message naming the backup step.
 3. **Sparse restore acceptance.** Whether the device accepts the
    crate's `restore_from_path` of a Swift-built sparse backup with
    the GUID remap, and reboots. The served-files guard (>0) is the
@@ -136,8 +142,8 @@ has run on a device yet:
 
 - Only unencrypted backups. Encrypted backups are refused.
 - `RemoveItemsNotRestored` is always `false`.
-- A plist feature never overwrites a file it has not read: a failed
-  current-file fetch aborts the Apply.
+- A plist feature never overwrites a file it has not read: a touched
+  path with neither a saved copy nor an absence record aborts the Apply.
 - UDID and serial number are never logged (only product type / iOS
   version / device name).
 - No certificates are ever minted or required on this path; the
