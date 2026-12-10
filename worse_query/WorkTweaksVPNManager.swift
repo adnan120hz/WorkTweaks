@@ -33,6 +33,7 @@
 // fails and lastError says so plainly — the UI never shows the
 // tunnel as connected when it is not.
 
+import Combine
 import Foundation
 import NetworkExtension
 
