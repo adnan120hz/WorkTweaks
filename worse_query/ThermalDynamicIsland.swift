@@ -32,6 +32,35 @@ import WorkTweaksBackupFFI
 //     "/var/Managed Preferences/" -> "ManagedPreferencesDomain",
 //     relative path "mobile/com.apple.springboard.plist".
 //
+//   Fix round 8, item 2 — WorkSlop cross-check
+//     (WorkSlop-Mobile-New, NuggetCore/TweakDomainMap.swift
+//     + GoldenNuggetPort.swift / PayloadSpec.swift, checked
+//     2026-12-10). The ENGINE changed to WorkSlop's; the
+//     LOCATIONS did not — Nugget wins wherever WorkSlop
+//     differs:
+//       Thermal: MATCH — WorkSlop `dm-thermalmonitord` /
+//         `in-disable-thermal`: DatabaseDomain,
+//         /var/db/com.apple.xpc.launchd/disabled.plist,
+//         com.apple.thermalmonitord=true.
+//       Supervision: MATCH — WorkSlop `sb-supervision-text`:
+//         ManagedPreferencesDomain,
+//         mobile/com.apple.springboard.plist,
+//         SBShowSupervisionTextOnLockScreen=true.
+//       Dynamic Island: ABSENT in WorkSlop —
+//         SBSuppressDynamicIslandCompletely appears nowhere
+//         in its NuggetCore/PayloadSpec, so Nugget's
+//         location above stands as-is.
+//       Disable OTA: MISMATCH — WorkSlop has no Nugget
+//         DisableOTAFile 7-key spec; its `dm-ota` is the
+//         DAEMON mechanism (disabled.plist
+//         com.apple.mobile.softwareupdated + springboard
+//         SBNeverBreadcrumb), a different mechanism. Nugget's
+//         DisableOTAFile (7 keys in ManagedPreferencesDomain
+//         com.apple.MobileAsset.plist) wins and is unchanged.
+//     TweakDomainMap itself agrees with Nugget
+//     ("/var/Managed Preferences/" → ManagedPreferencesDomain,
+//     "/var/db/" → DatabaseDomain).
+//
 //   Whole-file replacement
 //     Nugget builds a FRESH plist dict with only the tweak
 //     keys (BasicPlistTweak.apply_tweak /
@@ -44,19 +73,25 @@ import WorkTweaksBackupFFI
 //     on-device file so Enable Thermal can put it back.
 //
 //   Transport
-//     The existing FFI al_restore_start (rust-core
-//     src/backup.rs, header worktweaks_backup.h) over the
-//     Local Dev VPN + pairing file, target host 10.7.0.1
-//     (same as FullBackupRestore.restore()). The Rust side
+//     Fix round 8, item 1: the pure-Swift transport in
+//     WTPartialRestoreTransport.swift (ported from
+//     WorkSlop-Mobile-New's RestoreEngine) over the
+//     built-in WorkTweaks VPN + pairing file, target host
+//     10.7.0.1 (127.0.0.1 fallback). The transport
 //     REQUIRES the backup at <backup_root>/<UDID>-edited/
-//     with an Info.plist (restore_run errors otherwise), so
-//     the minimal backup is built in exactly that shape.
-//     FullBackupRestore.restore() and its pre-restore checks
-//     are NOT reused — they require a <UDID>-edited FULL
-//     backup with saved modifications; this path builds its
-//     own one-file backup instead.
+//     with an Info.plist, so the minimal backup is built
+//     in exactly that shape. FullBackupRestore.restore()
+//     and its pre-restore checks are NOT reused — they
+//     require a <UDID>-edited FULL backup with saved
+//     modifications; this path builds its own one-file
+//     backup instead. The Rust al_restore_start path is
+//     no longer used by partial restore (it stays for the
+//     full restore in FullBackupRestore).
 //
-//   Restore flags — see PartialRestoreOptions below.
+//   Restore flags — sent by WTBackup2Client.runPartialRestore
+//   (see its doc comment): SystemFiles true / ShouldReboot
+//   false / DontCopy true / PreserveSettings true /
+//   RemoveItemsNotRestored false.
 //   No auto-reboot: the user restarts manually (same as the
 //   v80 no-reboot build, commit 6c26ead5).
 //
@@ -356,55 +391,10 @@ struct PartialRestoreTarget {
     }
 }
 
-// MARK: - Restore flags
-
-/// The Restore* options sent to al_restore_start.
-/// Identical values to FullBackupRestore.restoreOptionsJSON()
-/// — deliberately: the full restore already proved this
-/// combination is the one to use, and Nugget's
-/// perform_restore (restore/__init__.py) uses the same
-/// three load-bearing choices (system=True, reboot=False,
-/// copy=False) via pymobiledevice3's mb.restore().
-///
-///   RestoreSystemFiles: true — REQUIRED. WorkSlop proved
-///     the opposite fails: with system files off the device
-///     skips system domains, and both target domains
-///     (DatabaseDomain, ManagedPreferencesDomain) are system
-///     domains. Nugget's perform_restore always passes
-///     system=True for the same reason.
-///   RestoreShouldReboot: false — no auto-reboot. The
-///     restore finishes while the iPhone is still on, so
-///     the Local Dev VPN tunnel survives it; the user
-///     restarts manually afterwards (v80 no-reboot build).
-///   RestoreDontCopyBackup: true — the device must not copy
-///     the backup aside first (the minimal backup is
-///     rebuilt on every run anyway; a copy would only burn
-///     time and disk on the phone).
-///   RestorePreserveSettings: true — same as the full
-///     restore; a one-file restore must not wipe settings.
-///   RemoveItemsNotRestored: false — a minimal backup
-///     lists ONE file; removing everything not in it would
-///     be a wipe. This flag must stay false.
-enum PartialRestoreOptions {
-    static func json() -> String {
-        let options: [String: Any] = [
-            "RestoreSystemFiles": true,
-            "RestoreShouldReboot": false,
-            "RestoreDontCopyBackup": true,
-            "RestorePreserveSettings": true,
-            "RemoveItemsNotRestored": false,
-        ]
-        guard let data = try? JSONSerialization.data(withJSONObject: options),
-              let json = String(data: data, encoding: .utf8) else {
-            return "{}"
-        }
-        return json
-    }
-}
-
 // MARK: - Minimal one-file backup builder
 
-/// Builds the minimal backup dir the Rust restore expects:
+/// Builds the minimal backup dir the partial-restore
+/// transport expects:
 ///   <root>/<UDID>-edited/
 ///     Info.plist, Manifest.plist, Manifest.db,
 ///     Status.plist, <xx>/<fileID> (the plist blob)
@@ -641,8 +631,10 @@ enum MinimalBackupBuilder {
 //   1. Newest local full backup (FullBackupManager — its
 //      UDID comes from that backup's Info.plist
 //      TargetIdentifier). Works today.
-//   2. Live lockdown query over the pairing tunnel
-//      (al_device_udid, PATCHES-A.md §6, fix round 7):
+//   2. Live lockdown query over the pairing tunnel — first via
+//      the pure-Swift transport (WTPartialRestoreTransport,
+//      fix round 8 item 1, ported from WorkSlop), then via the
+//      Rust FFI (al_device_udid, PATCHES-A.md §6, fix round 7):
 //      the UDID straight from the connected iPhone.
 //      NO full backup is needed — Apply works freely
 //      without one. This REPLACES the old pairing-file
@@ -651,6 +643,15 @@ enum MinimalBackupBuilder {
 //   3. Fail honestly — with no mention of a full backup:
 //      the UDID lookup needs only the pairing file and
 //      the VPN tunnel.
+//
+// Fix round 8 observability: every step logs its outcome
+// with a "[UDID]" prefix (the Rust steps also log via the
+// global subscriber installed by WTRustLog), and the FFI
+// error string is READ before it is freed — round 7 freed
+// outError without ever reading it, so the Rust reason was
+// thrown away and the failure was unobservable. The final
+// UI message carries the specific reason, not just the
+// generic sentence.
 enum PartialRestoreUDID {
     @MainActor
     static func resolve() -> Result<String, MessageError> {
@@ -659,33 +660,59 @@ enum PartialRestoreUDID {
         // only changes when a different iPhone is backed up.
         FullBackupManager.shared.refreshBackups()
         if let newest = FullBackupManager.shared.backups.first, !newest.udid.isEmpty {
+            print("[UDID] using UDID from newest local full backup")
             return .success(newest.udid)
         }
-        // Step 2 — live lookup. Skipped when the transport
-        // is down: the tunnel connect would only time out,
-        // so fail fast with the honest error instead of
-        // blocking the main thread on a dead tunnel. When
-        // the tunnel is up (the normal Apply path — the
-        // button is disabled otherwise), the lockdown
-        // query itself is fast.
-        if TransportGate.check().isReady {
-            let pairingPath = PairingController.pairingFilePath()
-            var outJSON: UnsafeMutablePointer<CChar>? = nil
-            var outError: UnsafeMutablePointer<CChar>? = nil
-            let rc = pairingPath.withCString { pairC in
-                al_device_udid(pairC, &outJSON, &outError)
-            }
-            let jsonStr = outJSON.flatMap { String(validatingUTF8: $0) }
-            if let p = outJSON { wtb_string_free(p) }
-            if let p = outError { wtb_string_free(p) }
-            if rc == 0, let jsonStr,
-               let data = jsonStr.data(using: .utf8),
-               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let udid = obj["udid"] as? String, isUDIDShape(udid) {
-                return .success(udid)
-            }
+        // Steps 2–3 need the transport. Fail fast when it is
+        // down, naming exactly which part is missing — a
+        // tunnel connect would only time out, and blocking
+        // the main thread on a dead tunnel helps nobody.
+        let gate = TransportGate.check()
+        guard gate.isReady else {
+            let missing = [
+                gate.hasPairing ? nil : "pairing file",
+                gate.vpnUp ? nil : "VPN tunnel",
+            ].compactMap { $0 }.joined(separator: " and ")
+            print("[UDID] transport not ready — missing: \(missing)")
+            return .failure(MessageError(message: "Could not find this iPhone's UDID — the \(missing) is missing. Install the pairing file and connect the VPN tunnel, then try again."))
         }
-        return .failure(MessageError(message: "Could not find this iPhone's UDID. Make sure the pairing file is installed and the VPN tunnel is connected, then try again."))
+        // Step 2 — Swift transport (WorkSlop port). 30s backstop;
+        // a timeout leaves the detached task running, but it only
+        // reads a UDID and writes nothing.
+        switch WTTransportSync.deviceUDID(timeoutSeconds: 30) {
+        case .success(let udid):
+            guard isUDIDShape(udid) else {
+                print("[UDID] Swift transport returned a malformed UDID (\(udid.count) chars) — falling through to the FFI")
+                break
+            }
+            print("[UDID] resolved via Swift transport")
+            return .success(udid)
+        case .failure(let error):
+            print("[UDID] Swift transport failed: \(error.localizedDescription) — falling through to the FFI")
+        }
+        // Step 3 — Rust FFI fallback. The outError string is
+        // captured BEFORE freeing, so the Rust reason survives
+        // into the Log and the UI message.
+        let pairingPath = PairingController.pairingFilePath()
+        var outJSON: UnsafeMutablePointer<CChar>? = nil
+        var outError: UnsafeMutablePointer<CChar>? = nil
+        let rc = pairingPath.withCString { pairC in
+            al_device_udid(pairC, &outJSON, &outError)
+        }
+        let jsonStr = outJSON.flatMap { String(validatingUTF8: $0) }
+        let errStr = outError.flatMap { String(validatingUTF8: $0) }
+        if let p = outJSON { wtb_string_free(p) }
+        if let p = outError { wtb_string_free(p) }
+        if rc == 0, let jsonStr,
+           let data = jsonStr.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let udid = obj["udid"] as? String, isUDIDShape(udid) {
+            print("[UDID] resolved via Rust FFI (al_device_udid)")
+            return .success(udid)
+        }
+        let reason = errStr?.isEmpty == false ? errStr! : "al_device_udid returned rc=\(rc) with no error string"
+        print("[UDID] al_device_udid failed: \(reason)")
+        return .failure(MessageError(message: "Could not find this iPhone's UDID. \(reason) Make sure the pairing file is installed and the VPN tunnel is connected, then try again."))
     }
 
     /// A UDID is 40 lowercase hex characters.
@@ -703,30 +730,15 @@ struct MessageError: Error {
     let message: String
 }
 
-/// Carries the log/progress closures across the C boundary
-/// for `al_restore_start`: its callbacks are C function
-/// pointers and cannot capture Swift context, so the
-/// closures travel in this box via the `ctx` /
-/// `progress_ctx` slots and are read back inside the
-/// (non-capturing) callbacks.
-final class PartialRestoreCallbacks {
-    let log: (String) -> Void
-    let progress: (UInt64, UInt64, UInt32, String) -> Void
-
-    init(log: @escaping (String) -> Void, progress: @escaping (UInt64, UInt64, UInt32, String) -> Void) {
-        self.log = log
-        self.progress = progress
-    }
-}
-
 // MARK: - Partial restore runner
 
 /// Runs one partial restore off the main thread: resolve
-/// the UDID, build the minimal backup, call
-/// al_restore_start with the partial-restore flags, keep
-/// the app alive (audio keep-alive + background task,
-/// same pattern as FullBackupManager). Blocks; call off
-/// the main thread. The device does NOT reboot at the end
+/// the UDID, build the minimal backup, push it over the
+/// pure-Swift transport (WTPartialRestoreTransport, fix
+/// round 8 item 1 — ported from WorkSlop), keep the app
+/// alive (audio keep-alive + background task, same
+/// pattern as FullBackupManager). Blocks; call off the
+/// main thread. The device does NOT reboot at the end
 /// — the caller tells the user to restart manually.
 enum PartialRestoreRunner {
 
@@ -743,7 +755,6 @@ enum PartialRestoreRunner {
     nonisolated static func run(
         target: PartialRestoreTarget,
         udid: String,
-        pairingPath: String,
         progress: @escaping (UInt64, UInt64, UInt32, String) -> Void,
         log: @escaping (String) -> Void
     ) -> Result<String, RunError> {
@@ -764,7 +775,7 @@ enum PartialRestoreRunner {
             }
         }
         // Sanity: the minimal backup must read back as a
-        // device-shaped manifest before any FFI call runs.
+        // device-shaped manifest before any transport call runs.
         do {
             let entries = try FullBackupManifestReader.listFiles(backupDir: backupDir)
             guard entries.contains(where: { $0.fileID == target.fileID && $0.flags == 1 }) else {
@@ -773,9 +784,6 @@ enum PartialRestoreRunner {
         } catch {
             return .failure(.message("The minimal backup's Manifest.db could not be read (\(error)) — refusing to restore."))
         }
-        "10.7.0.1".withCString { _ = wtb_set_target_host($0) }
-        let options = PartialRestoreOptions.json()
-        let root = MinimalBackupBuilder.rootURL.path
         // KeepAlive is @MainActor but this runner blocks on a
         // background thread: create + start it on the main
         // queue. Both call sites run this off the main thread
@@ -800,43 +808,57 @@ enum PartialRestoreRunner {
                 UIApplication.shared.endBackgroundTask(backgroundTask)
             }
         }
-        var outJSON: UnsafeMutablePointer<CChar>? = nil
-        var outError: UnsafeMutablePointer<CChar>? = nil
-        // al_restore_start callbacks are C function pointers:
-        // they cannot capture the log/progress closures, so
-        // the closures travel in a box via the ctx slots.
-        // (The established FullBackupRestore pattern can only
-        // call static methods, which is not enough here.)
-        let callbacks = PartialRestoreCallbacks(log: log, progress: progress)
-        let callbacksPtr = Unmanaged.passRetained(callbacks).toOpaque()
-        defer { Unmanaged<PartialRestoreCallbacks>.fromOpaque(callbacksPtr).release() }
-        let rc = pairingPath.withCString { pairC in
-            root.withCString { rootC in
-                options.withCString { optsC in
-                    al_restore_start(
-                        pairC, rootC, optsC,
-                        { ctx, msg in
-                            guard let msg, let ctx else { return }
-                            Unmanaged<PartialRestoreCallbacks>.fromOpaque(ctx).takeUnretainedValue().log(String(cString: msg))
-                        },
-                        callbacksPtr,
-                        { ctx, bytesDone, bytesTotal, filesDone, stage in
-                            guard let ctx else { return }
-                            Unmanaged<PartialRestoreCallbacks>.fromOpaque(ctx).takeUnretainedValue().progress(bytesDone, bytesTotal, filesDone, stage.flatMap { String(validatingUTF8: $0) } ?? "")
-                        },
-                        callbacksPtr,
-                        &outJSON, &outError
-                    )
-                }
+        // Fix round 8, item 1: the restore itself now runs on
+        // the pure-Swift WorkSlop-ported transport
+        // (WTPartialRestoreTransport), not the Rust
+        // al_restore_start path. The Swift transport loads
+        // the pairing file itself, dials the lockdown service
+        // over the tunnel (10.7.0.1 first, 127.0.0.1
+        // fallback), serves the minimal backup's files on
+        // demand, and requires the device to confirm
+        // (DLMessageProcessMessage ErrorCode 0) AND at least
+        // one file served — otherwise it fails honestly.
+        // The runner is synchronous, so the async transport
+        // is bridged with a semaphore (10-minute backstop).
+        let fileCount: Int = {
+            (try? FullBackupManifestReader.listFiles(backupDir: backupDir).count) ?? 1
+        }()
+        let transportProgress: @Sendable (Double, String) -> Void = { fraction, stage in
+            let clamped = min(max(fraction, 0), 1)
+            progress(
+                UInt64(clamped * 100), 100,
+                UInt32(Int(clamped * Double(max(fileCount, 1)))),
+                stage
+            )
+        }
+        let servedResult = WTTransportSync.pushPartialRestore(
+            from: backupDir, udid: udid,
+            progress: transportProgress, log: log)
+        let served: Int
+        switch servedResult {
+        case .success(let count): served = count
+        case .failure(let error):
+            return .failure(.message(error.localizedDescription))
+        }
+        guard served > 0 else {
+            return .failure(.message("The device confirmed the restore but requested no files — the tweak was not applied."))
+        }
+        // Post-restore state check: a fresh lockdown +
+        // mobilebackup2 connection asks the device whether
+        // it is still restoring. A transport error here only
+        // means the re-check could not run (the in-exchange
+        // confirmation already happened), so it is logged,
+        // not failed on. A device state of "still restoring"
+        // IS failed on — the restore is not confirmed.
+        switch WTTransportSync.verifyRestore() {
+        case .success(let confirmed):
+            guard confirmed else {
+                return .failure(.message("The device did not confirm the restore finished — it still reports restoring. Check the Log; the files may still be applying."))
             }
+        case .failure(let error):
+            log("Post-restore state check could not run (\(error.localizedDescription)) — proceeding on the in-exchange confirmation.")
         }
-        let jsonStr = outJSON.flatMap { String(validatingUTF8: $0) }
-        let errStr = outError.flatMap { String(validatingUTF8: $0) }
-        if let p = outJSON { wtb_string_free(p) }
-        if let p = outError { wtb_string_free(p) }
-        guard rc == 0 else {
-            return .failure(.message(errStr ?? "Restore failed (rc=\(rc))."))
-        }
-        return .success(jsonStr ?? "Restore finished.")
+        log("Partial restore finished — device confirmed, \(served) file(s) served.")
+        return .success("Restore finished — \(served) file(s) served to the device.")
     }
 }

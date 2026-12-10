@@ -943,10 +943,31 @@ async fn will_encrypt_run(pairing_path: String, logger: &Logger) -> Result<bool,
 /// runs exactly this query; only the UDID is returned (the
 /// WillEncrypt value it also reads is ignored here).
 async fn device_udid_run(pairing_path: String, logger: &Logger) -> Result<String, String> {
+    // Fix round 8 (UDID observability): every step logs through
+    // `logger` (tracing::info! + the per-call callback). The
+    // per-call callback here is None — these lines reach the app
+    // Log ONLY because Swift installs the global subscriber via
+    // wtb_log_init at launch (see WTRustLog.install). Before this
+    // round the lookup ran completely silent: no log callback was
+    // wired at all, so a failure inside connect_tunnel /
+    // gather_device_info left no trace. The UDID value itself is
+    // NEVER logged (it identifies the device; the Log gets exported
+    // and shared) — only that a 40-hex UDID was received.
+    logger.log("al_device_udid: starting UDID lookup");
     let pairing_bytes = fs::read(&pairing_path)
         .map_err(|e| format!("Failed to read pairing file at {pairing_path}: {e}"))?;
+    logger.log("al_device_udid: pairing file read, connecting tunnel");
     let mut tunnel = connect_tunnel(&pairing_bytes, logger).await?;
+    logger.log("al_device_udid: tunnel connected, querying lockdown UniqueDeviceID");
     let (info, _will_encrypt) = gather_device_info(&mut tunnel, logger).await?;
+    if info.udid.len() == 40 {
+        logger.log("al_device_udid: UDID received (40 hex chars)");
+    } else {
+        logger.log(format!(
+            "al_device_udid: lockdown returned a malformed UDID ({} chars, expected 40)",
+            info.udid.len()
+        ));
+    }
     serde_json::to_string(&serde_json::json!({ "udid": info.udid }))
         .map_err(|e| format!("encode result JSON: {e}"))
 }

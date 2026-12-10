@@ -16,11 +16,10 @@ import SwiftUI
 //     with iOS 18-style icons applied.
 // Each photo is displayed INSIDE A PHONE FRAME ONLY:
 // the photo clipped to a neat rounded rectangle,
-// surrounded by a phone-bezel frame. The frame color
-// follows the system appearance via
-// @Environment(\.colorScheme) — BLACK in dark mode,
-// WHITE in light mode, never hardcoded. A thin border
-// keeps a white frame visible on light backgrounds.
+// surrounded by a phone-bezel frame. The frame is
+// BLACK in both modes (fix round 8, item 5 — all phone
+// frames black, light and dark). A thin border keeps
+// the black frame defined on dark backgrounds.
 // If an asset is ever absent (e.g. stripped from a
 // build), that slot shows a CLEAR empty phone frame +
 // label — never a faked or invented image.
@@ -29,7 +28,6 @@ import SwiftUI
 /// phone-bezel frame below.
 struct IconPackPhoneSlot: View {
     @EnvironmentObject private var wtLang: WTLangStore
-    @Environment(\.colorScheme) private var colorScheme
 
     /// Asset catalog image name ("IconPackBefore" /
     /// "IconPackAfter").
@@ -47,11 +45,9 @@ struct IconPackPhoneSlot: View {
     /// screenshot, so it keeps the drawn pill.
     var showDynamicIslandPill: Bool = true
 
-    /// The bezel color: black in dark mode, white in
-    /// light mode — read from the system every render.
-    private var bezelColor: Color {
-        colorScheme == .dark ? .black : .white
-    }
+    /// The bezel color: always black, in both modes
+    /// (fix round 8, item 5).
+    private var bezelColor: Color { .black }
 
     var body: some View {
         VStack(alignment: .center, spacing: 8) {
@@ -59,8 +55,8 @@ struct IconPackPhoneSlot: View {
                 .font(.subheadline.weight(.semibold))
             ZStack {
                 // The phone bezel: a rounded rectangle in
-                // the appearance color, with a thin border
-                // so a white bezel reads on light screens.
+                // black, with a thin border so a black bezel
+                // reads on dark screens.
                 RoundedRectangle(cornerRadius: 28, style: .continuous)
                     .fill(bezelColor)
                     .overlay(

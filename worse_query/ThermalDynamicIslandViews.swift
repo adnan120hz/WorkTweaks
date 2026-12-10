@@ -51,7 +51,7 @@ struct ThermalDIWarningCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(wtLang.tr("This feature uses a partial restore. Your iPhone needs a pairing file and Local Dev VPN."))
+                Text(wtLang.tr("This feature uses a partial restore. Your iPhone needs a pairing file and WorkTweaks VPN."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -336,7 +336,7 @@ struct PartialRestoreApplySection: View {
             Button(wtLang.tr("Cancel"), role: .cancel) {}
             Button(wtLang.tr("Apply"), role: .destructive) { runRestore() }
         } message: {
-            Text(wtLang.tr("This feature uses a partial restore. Your iPhone needs a pairing file and Local Dev VPN."))
+            Text(wtLang.tr("This feature uses a partial restore. Your iPhone needs a pairing file and WorkTweaks VPN."))
         }
     }
 
@@ -357,12 +357,10 @@ struct PartialRestoreApplySection: View {
         resultMessage = nil
         progressText = wtLang.tr("Restoring…")
         let target = makeTarget()
-        let pairingPath = PairingController.pairingFilePath()
         DispatchQueue.global(qos: .userInitiated).async {
             let result = PartialRestoreRunner.run(
                 target: target,
                 udid: udid,
-                pairingPath: pairingPath,
                 progress: { _, _, filesDone, stage in
                     Task { @MainActor in
                         progressText = stage.isEmpty

@@ -8,7 +8,13 @@ import UIKit
 // against this list: a match opens the app, anything else lands on
 // the "not supported" screen. The same table is shown in License &
 // Credits and on the unsupported screen, so what the app says and
-// what it enforces can never drift apart.
+// what it enforces can never drift apart. One exception (fix
+// round 8, item 4): an unlisted build INSIDE the supported range
+// (21A5248v .. 24C65) synthesizes a partial entry in
+// matchedRelease from the device's own version/build, so the app
+// opens in partial mode instead of blocking a version Apple
+// shipped between two listed builds. No build number is invented
+// — the entry is the device's build, labelled as unlisted.
 
 struct SupportedRelease: Identifiable {
     /// e.g. "iOS 27.0.1"
@@ -130,9 +136,38 @@ enum SupportInfo {
     /// launch on iOS 17 as partially supported, instead of
     /// showing the unsupported screen. Every 17 row is partial,
     /// so the app opens in its App Data + Airlift-only mode.
+    ///
+    /// Fix round 8, item 4: an unlisted build inside the
+    /// supported range synthesizes a PARTIAL entry from the
+    /// device's own version/build — no build number is
+    /// invented, the entry IS the device's build. The tables
+    /// name every verified build, but Apple ships point
+    /// releases and reissues between them (iOS 18.1, 18.5,
+    /// 26.7, 27.1.x, unlisted betas, ...); a device on one
+    /// of those used to get the unsupported screen and could
+    /// not deploy anything, even though the deploy gates
+    /// below already range-fallback for unlisted builds.
+    /// The range runs from the first listed iOS 17 build
+    /// (21A5248v) to the last listed build (24C65, iOS 27.3
+    /// RC). Builds outside it — older than iOS 17.0 or newer
+    /// than 27.3 RC — still land on the unsupported screen.
     static var matchedRelease: SupportedRelease? {
-        supportedReleases.first { $0.build == deviceBuild }
-            ?? airliftIOS17Releases.first { $0.build == deviceBuild }
+        if let exact = supportedReleases.first(where: { $0.build == deviceBuild })
+            ?? airliftIOS17Releases.first(where: { $0.build == deviceBuild }) {
+            return exact
+        }
+        guard !deviceBuild.isEmpty,
+              compareBuilds(deviceBuild, "21A5248v") != .orderedAscending,
+              compareBuilds(deviceBuild, "24C65") != .orderedDescending else {
+            return nil
+        }
+        return SupportedRelease(
+            version: "iOS \(deviceVersion)",
+            build: deviceBuild,
+            notes: "Unlisted build in the supported range — partial support",
+            releaseDate: "",
+            partial: true
+        )
     }
 
     /// Every build the app launches on — the main table plus

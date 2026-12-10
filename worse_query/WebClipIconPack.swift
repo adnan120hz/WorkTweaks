@@ -31,16 +31,45 @@ import WorkTweaksBackupFFI
 // minimal-backup pattern in ThermalDynamicIsland.swift).
 // This file preserves the domain/path/plist/icon SHAPE and
 // reuses the round-1 backup format, transport gate, restore
-// flags and FFI runner pattern — it does not build a second
+// flags and runner pattern — it does not build a second
 // restore path. The one unavoidable duplication: round-1's
 // MinimalBackupBuilder / PartialRestoreRunner are hard-wired
 // to ONE file, and a WebClip apply is 2 files per app x N
 // apps, so the builder and runner below are generalised
 // copies of that code (same dir shape, same plist field
-// sets, same MBFile writer, same flags, same FFI call).
+// sets, same MBFile writer, same flags, same transport).
 // A future refactor can generalise MinimalBackupBuilder to
 // N targets and delete the copy; until then the two must
 // be kept in step.
+//
+// Fix round 8, item 3 — WorkSlop reconciliation
+// (WorkSlop-Mobile-New, WorkSlop/IOS18Icons.swift +
+// PayloadBuilder.swift / PayloadSpec.swift, checked
+// 2026-12-10). WorkSlop's WebClip Info.plist keys are
+// IDENTICAL to Cowabunga Lite's 15 keys (verified
+// key-by-key), so the Cowabunga payload above stands.
+// What WorkSlop added, and is ported here:
+//   - display-name sanitising in folderName ("," and "/"
+//     → space): a comma in the name would break the
+//     bundleID,name split, a slash would break the path.
+//   - dedupe by bundle ID in filesForApps (later wins):
+//     the same app selected twice must not restore two
+//     webclips targeting one bundle ID.
+// What is deliberately NOT taken from WorkSlop:
+//   - folder prefix stays "Cowabunga_" (WorkSlop uses
+//     "WorkSlop_"); the prefix is how already-themed apps
+//     are detected, and the Cowabunga one is established.
+//   - icons stay the 1024×1024 Beta-pack assets
+//     (catwithabaloon); WorkSlop's catalog is 60×60 PNGs
+//     (2.0 pack) with no per-app mapping at that size.
+//   - a missing icon still fails the whole build naming
+//     the asset (WorkSlop stages the Info.plist anyway
+//     and only warns) — a half-themed pack is worse than
+//     an honest failure.
+//   - transport is the Swift transport (item 1), not
+//     WorkSlop's mbdb synthesizer: WorkTweaks keeps its
+//     Manifest.db + <aa>/<fileID> backup format, and the
+//     transport's resolver bridges the two layouts.
 //
 // REMOVAL IS NOT BUILT. Cowabunga's eraseAppliedTheme()
 // deletes the staging folders and re-restores, but whether
@@ -82,8 +111,16 @@ enum WebClipIconPack {
     /// the app cannot read the device's localized Home
     /// Screen names, and the bundle ID is what targets the
     /// app, so the English name part is safe).
+    /// The display name is sanitised (WorkSlop rule, fix
+    /// round 8 item 3): "," and "/" become a space — a
+    /// comma in the name would break the bundleID,name
+    /// split the folder name relies on, and a slash would
+    /// break the path.
     static func folderName(for app: IconPackApp) -> String {
-        "Cowabunga_\(app.bundleID),\(app.displayName).webclip"
+        let safeName = app.displayName
+            .replacingOccurrences(of: ",", with: " ")
+            .replacingOccurrences(of: "/", with: " ")
+        return "Cowabunga_\(app.bundleID),\(safeName).webclip"
     }
 
     /// Relative path of the .webclip folder inside the domain.
@@ -199,9 +236,20 @@ enum WebClipBackupBuilder {
     /// Info.plist then icon.png per app. Fails honestly
     /// when an icon asset is missing or a plist cannot be
     /// encoded — nothing is written in that case.
+    /// Apps are deduped by bundle ID (WorkSlop rule, fix
+    /// round 8 item 3): the same app selected twice restores
+    /// ONE webclip, with the later selection winning.
     static func filesForApps(_ apps: [IconPackApp], hideDisplayNames: Bool, asAppClips: Bool) -> Result<[BackupFile], BuildError> {
-        var files: [BackupFile] = []
+        var deduped: [IconPackApp] = []
         for app in apps {
+            if let index = deduped.firstIndex(where: { $0.bundleID == app.bundleID }) {
+                deduped[index] = app
+            } else {
+                deduped.append(app)
+            }
+        }
+        var files: [BackupFile] = []
+        for app in deduped {
             guard let plist = WebClipIconPack.infoPlistData(for: app, hideDisplayNames: hideDisplayNames, asAppClips: asAppClips) else {
                 return .failure(.message("Could not build the WebClip Info.plist for \(app.displayName)."))
             }
@@ -418,17 +466,19 @@ enum WebClipBackupBuilder {
 
 /// Runs one WebClip apply off the main thread: transport
 /// gate, build the multi-file minimal backup, sanity-check
-/// it reads back, call al_restore_start with the round-1
-/// partial-restore flags (PartialRestoreOptions.json():
-/// SystemFiles true / ShouldReboot false / DontCopy true /
-/// PreserveSettings true / RemoveItemsNotRestored false),
-/// keep the app alive. Blocks; call off the main thread.
-/// `udid` comes from the caller (resolved on the main
-/// thread via PartialRestoreUDID.resolve() — this function
-/// runs on a background thread and must not touch
-/// @MainActor FullBackupManager). The device does NOT
-/// reboot at the end — the caller tells the user to
-/// restart manually (same as round-1).
+/// it reads back, push it over the pure-Swift transport
+/// (WTPartialRestoreTransport, fix round 8 item 1 —
+/// ported from WorkSlop; same restore flags as the
+/// round-1 FFI path: SystemFiles true / ShouldReboot
+/// false / DontCopy true / PreserveSettings true /
+/// RemoveItemsNotRestored false), keep the app alive.
+/// Blocks; call off the main thread. `udid` comes from
+/// the caller (resolved on the main thread via
+/// PartialRestoreUDID.resolve() — this function runs on
+/// a background thread and must not touch @MainActor
+/// FullBackupManager). The device does NOT reboot at the
+/// end — the caller tells the user to restart manually
+/// (same as round-1).
 enum WebClipRestoreRunner {
 
     enum RunError: Error {
@@ -442,7 +492,6 @@ enum WebClipRestoreRunner {
         hideDisplayNames: Bool,
         asAppClips: Bool,
         udid: String,
-        pairingPath: String,
         progress: @escaping (UInt64, UInt64, UInt32, String) -> Void,
         log: @escaping (String) -> Void
     ) -> Result<String, RunError> {
@@ -467,7 +516,7 @@ enum WebClipRestoreRunner {
         }
         // Sanity: the minimal backup must read back as a
         // device-shaped manifest with EVERY expected file
-        // row before any FFI call runs.
+        // row before any transport call runs.
         do {
             let entries = try FullBackupManifestReader.listFiles(backupDir: backupDir)
             for app in apps {
@@ -481,9 +530,6 @@ enum WebClipRestoreRunner {
         } catch {
             return .failure(.message("The minimal backup's Manifest.db could not be read (\(error)) — refusing to restore."))
         }
-        "10.7.0.1".withCString { _ = wtb_set_target_host($0) }
-        let options = PartialRestoreOptions.json()
-        let root = MinimalBackupBuilder.rootURL.path
         // KeepAlive is @MainActor but this runner blocks on a
         // background thread: create + start it on the main
         // queue. The call site runs this off the main thread
@@ -508,43 +554,61 @@ enum WebClipRestoreRunner {
                 UIApplication.shared.endBackgroundTask(backgroundTask)
             }
         }
-        var outJSON: UnsafeMutablePointer<CChar>? = nil
-        var outError: UnsafeMutablePointer<CChar>? = nil
-        // al_restore_start callbacks are C function pointers:
-        // they cannot capture the log/progress closures, so
-        // the closures travel in a box via the ctx slots.
-        // (The established FullBackupRestore pattern can only
-        // call static methods, which is not enough here.)
-        let callbacks = PartialRestoreCallbacks(log: log, progress: progress)
-        let callbacksPtr = Unmanaged.passRetained(callbacks).toOpaque()
-        defer { Unmanaged<PartialRestoreCallbacks>.fromOpaque(callbacksPtr).release() }
-        let rc = pairingPath.withCString { pairC in
-            root.withCString { rootC in
-                options.withCString { optsC in
-                    al_restore_start(
-                        pairC, rootC, optsC,
-                        { ctx, msg in
-                            guard let msg, let ctx else { return }
-                            Unmanaged<PartialRestoreCallbacks>.fromOpaque(ctx).takeUnretainedValue().log(String(cString: msg))
-                        },
-                        callbacksPtr,
-                        { ctx, bytesDone, bytesTotal, filesDone, stage in
-                            guard let ctx else { return }
-                            Unmanaged<PartialRestoreCallbacks>.fromOpaque(ctx).takeUnretainedValue().progress(bytesDone, bytesTotal, filesDone, stage.flatMap { String(validatingUTF8: $0) } ?? "")
-                        },
-                        callbacksPtr,
-                        &outJSON, &outError
-                    )
-                }
+        // Fix round 8, item 1: the restore itself now runs on
+        // the pure-Swift WorkSlop-ported transport
+        // (WTPartialRestoreTransport), not the Rust
+        // al_restore_start path. Same flags as the round-1
+        // FFI path (SystemFiles true / ShouldReboot false /
+        // DontCopy true / PreserveSettings true /
+        // RemoveItemsNotRestored false — now sent by
+        // WTBackup2Client.runPartialRestore). The Swift
+        // transport loads the pairing file itself, dials the
+        // lockdown service over the tunnel (10.7.0.1 first,
+        // 127.0.0.1 fallback), serves the backup's files on
+        // demand, and requires the device to confirm
+        // (DLMessageProcessMessage ErrorCode 0) AND at least
+        // one file served — otherwise it fails honestly.
+        // The runner is synchronous, so the async transport
+        // is bridged with a semaphore (10-minute backstop).
+        let fileCount: Int = {
+            (try? FullBackupManifestReader.listFiles(backupDir: backupDir).count) ?? (apps.count * 2)
+        }()
+        let transportProgress: @Sendable (Double, String) -> Void = { fraction, stage in
+            let clamped = min(max(fraction, 0), 1)
+            progress(
+                UInt64(clamped * 100), 100,
+                UInt32(Int(clamped * Double(max(fileCount, 1)))),
+                stage
+            )
+        }
+        let servedResult = WTTransportSync.pushPartialRestore(
+            from: backupDir, udid: udid,
+            progress: transportProgress, log: log)
+        let served: Int
+        switch servedResult {
+        case .success(let count): served = count
+        case .failure(let error):
+            return .failure(.message(error.localizedDescription))
+        }
+        guard served > 0 else {
+            return .failure(.message("The device confirmed the restore but requested no files — the icon pack was not applied."))
+        }
+        // Post-restore state check: a fresh lockdown +
+        // mobilebackup2 connection asks the device whether
+        // it is still restoring. A transport error here only
+        // means the re-check could not run (the in-exchange
+        // confirmation already happened), so it is logged,
+        // not failed on. A device state of "still restoring"
+        // IS failed on — the restore is not confirmed.
+        switch WTTransportSync.verifyRestore() {
+        case .success(let confirmed):
+            guard confirmed else {
+                return .failure(.message("The device did not confirm the restore finished — it still reports restoring. Check the Log; the files may still be applying."))
             }
+        case .failure(let error):
+            log("Post-restore state check could not run (\(error.localizedDescription)) — proceeding on the in-exchange confirmation.")
         }
-        let jsonStr = outJSON.flatMap { String(validatingUTF8: $0) }
-        let errStr = outError.flatMap { String(validatingUTF8: $0) }
-        if let p = outJSON { wtb_string_free(p) }
-        if let p = outError { wtb_string_free(p) }
-        guard rc == 0 else {
-            return .failure(.message(errStr ?? "Restore failed (rc=\(rc))."))
-        }
-        return .success(jsonStr ?? "Restore finished.")
+        log("Partial restore finished — device confirmed, \(served) file(s) served.")
+        return .success("Restore finished — \(served) file(s) served to the device.")
     }
 }

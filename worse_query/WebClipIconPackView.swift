@@ -73,7 +73,7 @@ struct IconPackWarningCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(wtLang.tr("This feature uses a partial restore. Your iPhone needs a pairing file and Local Dev VPN."))
+                Text(wtLang.tr("This feature uses a partial restore. Your iPhone needs a pairing file and WorkTweaks VPN."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -217,7 +217,7 @@ struct IconPackApplySection: View {
             Button(wtLang.tr("Cancel"), role: .cancel) {}
             Button(wtLang.tr("Apply"), role: .destructive) { runRestore() }
         } message: {
-            Text(wtLang.tr("This feature uses a partial restore. Your iPhone needs a pairing file and Local Dev VPN."))
+            Text(wtLang.tr("This feature uses a partial restore. Your iPhone needs a pairing file and WorkTweaks VPN."))
         }
     }
 
@@ -248,14 +248,12 @@ struct IconPackApplySection: View {
         let apps = selectedApps
         let hideNames = hideDisplayNames
         let appClips = asAppClips
-        let pairingPath = PairingController.pairingFilePath()
         DispatchQueue.global(qos: .userInitiated).async {
             let result = WebClipRestoreRunner.run(
                 apps: apps,
                 hideDisplayNames: hideNames,
                 asAppClips: appClips,
                 udid: udid,
-                pairingPath: pairingPath,
                 progress: { _, _, filesDone, stage in
                     Task { @MainActor in
                         progressText = stage.isEmpty

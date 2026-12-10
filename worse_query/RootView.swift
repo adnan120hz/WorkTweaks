@@ -144,6 +144,11 @@ struct RootView: View {
         .animation(.introLiquid, value: selectedTab)
         .onAppear {
             console.start()
+            // Fix round 8: install the Rust library's global log
+            // subscriber so al_device_udid / restore steps reach the
+            // app Log (before this, wtb_log_init was never called and
+            // every Rust log line was silently discarded).
+            WTRustLog.install()
             gestalt.load()
             // Automatic update detection (fix round 10, Task H):
             // once per launch, compare the latest GitHub release
