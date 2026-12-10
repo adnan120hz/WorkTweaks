@@ -119,7 +119,7 @@ final class WorkTweaksVPNManager: ObservableObject {
         Self.log("start requested (tunnel \(Self.tunnelInterfaceIP), gateway \(Self.gatewayIP))")
         loadManager { [weak self] manager in
             guard let self, let manager else {
-                self?.log("start aborted — no VPN manager (load/save failed, see above)")
+                Self.log("start aborted — no VPN manager (load/save failed, see above)")
                 return
             }
             self.manager = manager
@@ -182,18 +182,20 @@ final class WorkTweaksVPNManager: ObservableObject {
 
     // MARK: - Precise errors (fix round 9, item 1)
 
-    /// True when the failure is the missing-entitlement case:
-    /// NEVPNError.configurationPermissionDenied, a POSIX
-    /// EPERM, or the "permission denied" wording itself.
+    /// True when the failure is the missing-entitlement case.
+    /// NEVPNError has NO permission-denied case (its codes are
+    /// configurationInvalid / configurationDisabled /
+    /// configurationStale / configurationReadWriteFailed /
+    /// configurationUnknown / connectionFailed), so the check
+    /// is a POSIX EPERM (code 1, the form
+    /// `loadAllFromPreferences` actually fails with when the
+    /// signed app lacks the packet-tunnel entitlement) or the
+    /// "permission denied" wording itself.
     /// `loadAllFromPreferences` / `saveToPreferences` /
     /// `startVPNTunnel` all fail this way when the signed
     /// app lacks the packet-tunnel entitlement.
     private static func isPermissionDenied(_ error: Error) -> Bool {
         let nsError = error as NSError
-        if nsError.domain == NEVPNErrorDomain
-            && nsError.code == NEVPNError.configurationPermissionDenied.rawValue {
-            return true
-        }
         if nsError.domain == NSPOSIXErrorDomain && nsError.code == 1 {
             return true
         }

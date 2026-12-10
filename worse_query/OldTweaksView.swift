@@ -45,6 +45,21 @@ struct OldTweaksView: View {
         SiriPatchState.current(cacheData: manager.dictNow["CacheData"] as? Data)
     }
 
+    /// The manual Siri guide as one alert string — the
+    /// numbered steps, then the then-line, then the stuck
+    /// disclaimer (the current SiriManualGuide API, which
+    /// has no single fullText; the v1 file's original call
+    /// predates the split). Same content the Siri guide
+    /// card renders, translated the same way.
+    private var siriManualGuideText: String {
+        let steps = SiriManualGuide.plistSteps.enumerated()
+            .map { "\($0.offset + 1). \(wtLang.tr($0.element))" }
+            .joined(separator: "\n")
+        return steps
+            + "\n\n" + wtLang.tr(SiriManualGuide.thenLine)
+            + "\n\n" + wtLang.tr(SiriManualGuide.stuckDisclaimer)
+    }
+
     var body: some View {
         List {
             statusSection
@@ -77,7 +92,7 @@ struct OldTweaksView: View {
         .alert(wtLang.tr("Siri AI Cache Patch"), isPresented: $showSiriGuide) {
             Button(wtLang.tr("OK")) { }
         } message: {
-            Text(SiriManualGuide.fullText(wtLang: wtLang))
+            Text(siriManualGuideText)
         }
     }
 

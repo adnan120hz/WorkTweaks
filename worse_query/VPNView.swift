@@ -1,4 +1,5 @@
 import SwiftUI
+import NetworkExtension
 
 // MARK: - WorkTweaks VPN (fix round 9, item 3)
 //
