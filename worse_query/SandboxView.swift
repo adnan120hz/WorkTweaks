@@ -294,11 +294,18 @@ struct SandboxView: View {
                         }
                         .buttonStyle(.plain)
                         .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+
+                        Divider()
+                            .padding(.leading, 14)
+
+                        // Tweaky and his friends in their own
+                        // row below the Language row (fix round
+                        // 6, item 3): the old corner overlay
+                        // sat the friends ON the app icon and
+                        // the Language row text. A row in
+                        // reserved space never overlaps anything.
+                        WTCardMascotRow(variant: 2)
                     }
-                    // Tweaky and his friends sit fully inside
-                    // the identity card's corners — a different
-                    // character in each corner (v8.0 fix).
-                    .wtCardCornerFriends(variant: 2)
                 }
                 .sheet(isPresented: $showLanguagePicker) {
                     LanguagePickerSheet()

@@ -35,7 +35,7 @@ struct BackupView: View {
 
                 // Featured card (v8.0 fix): Back Up Now, promoted
                 // to the top of the page with Tweaky and his
-                // friends in its corners.
+                // friends in their own row below the button.
                 WTSectionCard {
                     Button {
                         manager.createManualSnapshot()
@@ -54,8 +54,18 @@ struct BackupView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(!manager.isValid)
+
+                    Divider()
+                        .padding(.leading, 14)
+
+                    // Tweaky and his friends in their own row
+                    // below the button (fix round 6, item 3):
+                    // the old corner overlay sat the friends
+                    // ON the drive icon and the row text. A
+                    // row in reserved space never overlaps
+                    // anything.
+                    WTCardMascotRow(variant: 0)
                 }
-                .wtCardCornerFriends(variant: 0)
 
                 if let original = manager.originalSnapshot {
                     WTSectionCard(header: wtLang.tr("Original"), headerIcon: "lock.shield") {

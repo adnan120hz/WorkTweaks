@@ -20,8 +20,17 @@ import SwiftUI
 // How it works, without redrawing or inventing a phone:
 //   * The frame is the bezel the app already draws for the
 //     icon-pack slots (IconPackPhoneSlot): a rounded
-//     rectangle, black in dark mode / white in light mode,
-//     thin border so a white bezel reads on light screens.
+//     rectangle — BLACK in both modes for the restore
+//     screen (fix round 6, item 2: the user says the
+//     frame is black in light mode too, "frame nya hitam
+//     ya kalau mode light"). The black bezel lives ONLY
+//     on this restore-screen path: RestoreModeInDynamic-
+//     IslandFrame passes blackBezel: true. The generic
+//     frame keeps the old rule (black in dark mode,
+//     white in light mode) for its other caller, the
+//     Disable OTA after slot (ScreenPhotoInDynamicIsland-
+//     Frame), and IconPackPhoneSlot is a different view
+//     entirely and is untouched.
 //   * The Dynamic Island is a plain black capsule laid
 //     over the top centre of the screen — the same shape a
 //     real Dynamic Island is, in the same place and
@@ -76,19 +85,30 @@ struct DynamicIslandPill: View {
 /// screenshot, or the cropped RestoreMode screen) —
 /// never a photo of a phone.
 ///
-/// The bezel follows the system appearance, same rule as
-/// IconPackPhoneSlot: black in dark mode, white in light
-/// mode. When `image` is nil (asset absent) the frame
-/// renders empty — never a faked or invented image.
+/// The bezel follows the system appearance by default —
+/// black in dark mode, white in light mode, same rule as
+/// IconPackPhoneSlot — EXCEPT when `blackBezel` is true:
+/// then the bezel is black in both modes. Only the
+/// restore screen asks for that (fix round 6, item 2 —
+/// the user wants the frame black in light mode too).
+/// When `image` is nil (asset absent) the frame renders
+/// empty — never a faked or invented image.
 struct DynamicIslandPhoneFrame: View {
     @Environment(\.colorScheme) private var colorScheme
 
     let image: UIImage?
 
+    /// Black bezel in both modes (restore screen only).
+    /// False keeps the appearance-based bezel.
+    var blackBezel: Bool = false
+
     /// The bezel color: black in dark mode, white in
-    /// light mode — read from the system every render.
+    /// light mode — read from the system every render —
+    /// unless this is the restore screen, whose bezel
+    /// is black in both modes.
     private var bezelColor: Color {
-        colorScheme == .dark ? .black : .white
+        if blackBezel { return .black }
+        return colorScheme == .dark ? .black : .white
     }
 
     var body: some View {
@@ -157,11 +177,15 @@ enum RestoreModeScreen {
 /// frame. Drop-in replacement for the old bare
 /// `Image("RestoreMode")` at every warning-card site.
 /// The cropped screen is computed once and cached.
+/// The frame's bezel is BLACK in both modes (fix round
+/// 6, item 2 — the user wants the frame black in light
+/// mode too); the screen content itself (Apple logo +
+/// progress bar) is unchanged.
 struct RestoreModeInDynamicIslandFrame: View {
     private static let screenImage: UIImage? = RestoreModeScreen.croppedImage()
 
     var body: some View {
-        DynamicIslandPhoneFrame(image: Self.screenImage)
+        DynamicIslandPhoneFrame(image: Self.screenImage, blackBezel: true)
     }
 }
 

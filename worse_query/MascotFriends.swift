@@ -5,50 +5,68 @@ import SwiftUI
 // NO MORE cartoon characters (fix round 2, item 17 — the
 // user ordered the cartoon mascots replaced: no more
 // Tweaky-the-blue-blob, star, cloud, cat or rocket, all
-// previously drawn in SwiftUI shapes). The five mascot
-// slots now show real Apple / iPhone artwork, and nothing
-// else — no image is drawn or guessed:
+// previously drawn in SwiftUI shapes). And NO MORE real
+// device photos either (fix round 6, item 1 — the user
+// reported the mascots STILL showed real iPhone pictures
+// on his device test of build fb242140, and he had
+// already said don't use real photos): the two small
+// front photos ("DeviceFrontSmallNotch", iphone16e-front.
+// jpg, and "DeviceFrontRegularDI", iphone15-front.jpg)
+// are GONE from every mascot slot. The five slots now
+// show only ordinary small pictures — the Apple logo and
+// the iPhone outline symbols — and nothing else:
 //
 // - tweaky: the Apple logo (TweakyMascot — SF Symbol
 //   "apple.logo", already used by AirliftWallet).
-// - star:   a cute SMALL iPhone front photo — the bundled
-//   small-notch photo ("DeviceFrontSmallNotch",
-//   iphone16e-front.jpg), shown small.
-// - cloud:  a cute SMALL iPhone front photo — the bundled
-//   regular-Dynamic-Island photo ("DeviceFrontRegularDI",
-//   iphone15-front.jpg), shown small.
-// - cat:    real iPhone SF Symbol artwork ("iphone").
-// - rocket: real iPhone SF Symbol artwork ("iphone.gen1",
-//   the home-button iPhone — visibly different from
-//   "iphone" so the two slots never read as the same).
+// - star:   the iPhone outline (SF Symbol "iphone").
+// - cloud:  the home-button iPhone outline (SF Symbol
+//   "iphone.gen1" — visibly different from "iphone" so
+//   the two slots never read as the same).
+// - cat:    the iPhone outline ("iphone").
+// - rocket: the home-button iPhone outline ("iphone.gen1").
 //
-// The public API is unchanged on purpose — the enum cases,
-// MascotFriendView, MascotSettings, WTCardCornerFriends
-// and wtCardCornerFriends are used by SandboxView,
+// Only two artworks across five slots, by the user's
+// order — so a card's four friends repeat an artwork;
+// that is intended, not a bug. There is no photo asset
+// referenced anywhere in this file anymore (grep it:
+// no "DeviceFront", no Image("...") photo). The photo
+// assets stay in the catalog — they are still used by
+// the feature photos (DeviceFrontPhotoView) and are
+// NOT deleted — but no mascot renders them.
+//
+// The public API is kept stable on purpose — the enum
+// cases, MascotFriendView, MascotSettings and the
+// kinds(for:) rotation are used by SandboxView,
 // SharedUI, BackupView, CacheExtraView, WelcomeView and
-// TweaksView, so they keep their names and behaviour; only
-// what each slot RENDERS changed. The photos are the
-// already-bundled DeviceFront imagesets, so this adds zero
-// bytes to the IPA. The photos keep a thin border so their
-// white background reads on light cards.
+// TweaksView, so they keep their names and behaviour;
+// only what each slot RENDERS changed, and the old
+// WTCardCornerFriends corner-overlay modifier is gone,
+// replaced by the WTCardMascotRow view below (fix round
+// 6, item 3). The friends themselves are SF Symbols,
+// so this adds zero bytes to the IPA.
 //
-// MascotFriendView picks one by kind. WTCardCornerFriends
-// decorates a card's empty corners — a different artwork
-// in each corner, the lineup rotating with `variant` so no
-// two cards show the same arrangement. The artworks sit
-// FULLY INSIDE the card, inset from the edges with padding
-// (fix round 4, item 17): the old layout pushed them about
-// half outside the card with negative offsets, so the card
-// edge — or the neighbouring view — clipped them and the
-// small iPhone photos were unreadable. Decoration only:
-// they never intercept taps.
+// MascotFriendView picks one by kind. WTCardMascotRow
+// is the friends' home on a card: a single centred row
+// of the four friends in their OWN strip below the
+// card's content (fix round 6, item 3 — the old
+// WTCardCornerFriends overlay put a friend in each
+// corner ON TOP of the card content, so the friends
+// sat on the app icon, on the "Language" row text and
+// on the chevron, and were clipped at the card edges
+// — see the fb242140 Sandbox and Backup screenshots).
+// A row in reserved space can never overlap text or
+// other elements and is never clipped; every friend is
+// the same small size, aligned on one baseline.
+// Decoration only: they never intercept taps.
 //
 // Cards only — never on menu-row icons or tab-bar icons
 // (that is exactly what the v8.0 fix removed).
 
 /// The five mascot slots: Tweaky and his four friends.
 /// The case names are kept for the existing callers; what
-/// each case renders is real Apple / iPhone artwork now.
+/// each case renders is only the Apple logo or an iPhone
+/// outline symbol now — never a real photo (fix round 6,
+/// item 1).
 enum MascotFriendKind: CaseIterable {
     case tweaky, star, cloud, cat, rocket
 }
@@ -74,47 +92,14 @@ struct MascotFriendView: View {
         case .tweaky:
             TweakyMascot(size: size)
         case .star:
-            SmallIPhonePhoto(assetName: "DeviceFrontSmallNotch", size: size)
+            IPhoneSymbol(systemName: "iphone", size: size)
         case .cloud:
-            SmallIPhonePhoto(assetName: "DeviceFrontRegularDI", size: size)
+            IPhoneSymbol(systemName: "iphone.gen1", size: size)
         case .cat:
             IPhoneSymbol(systemName: "iphone", size: size)
         case .rocket:
             IPhoneSymbol(systemName: "iphone.gen1", size: size)
         }
-    }
-}
-
-/// A bundled iPhone front photo, shown small: the photo is
-/// portrait, so in a square `size` frame it renders
-/// `size` tall and narrower — a cute small iPhone picture.
-/// A thin border keeps its white background visible on
-/// light cards. Falls back to the iPhone SF Symbol if the
-/// asset is ever absent (never a drawn replacement).
-private struct SmallIPhonePhoto: View {
-    var assetName: String
-    var size: CGFloat = 24
-
-    var body: some View {
-        Group {
-            if UIImage(named: assetName) != nil {
-                Image(assetName)
-                    .resizable()
-                    .scaledToFit()
-                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .stroke(Color.secondary.opacity(0.35), lineWidth: 0.5)
-                    )
-            } else {
-                Image(systemName: "iphone")
-                    .resizable()
-                    .scaledToFit()
-                    .foregroundStyle(.primary)
-            }
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
     }
 }
 
@@ -133,13 +118,13 @@ private struct IPhoneSymbol: View {
     }
 }
 
-// MARK: - Card-corner friends
+// MARK: - Card mascot row
 
-/// Decorates a card's four corners with the mascots: the
-/// Apple logo, the two small iPhone photos and the two
-/// iPhone symbols — a different artwork in each corner.
-/// `variant` rotates the lineup through the five slots, so
-/// each card shows a different arrangement:
+/// The friends' home on a card: one centred row of the
+/// four friends, in their OWN strip below the card's
+/// content — a different lineup in each card, the lineup
+/// rotating with `variant` so no two cards show the same
+/// arrangement:
 ///
 /// - variant 0: star, tweaky, cloud, cat
 /// - variant 1: tweaky, cloud, cat, rocket
@@ -147,84 +132,57 @@ private struct IPhoneSymbol: View {
 /// - variant 3: cat, rocket, star, tweaky
 /// - variant 4: rocket, star, tweaky, cloud
 ///
-/// (corners in top-leading / top-trailing / bottom-leading /
-/// bottom-trailing order). The artworks sit FULLY INSIDE
-/// the card, inset from each edge by the corner padding, so
-/// nothing is cut off at the card edge and no mascot floats
-/// half outside the card (fix round 4, item 17 — the old
-/// negative offsets pushed them half outside, where the
-/// card edge clipped them). Small (24pt by default) and
-/// never intercepting taps.
-struct WTCardCornerFriends: ViewModifier {
+/// (in row order, left to right). This REPLACES the old
+/// WTCardCornerFriends overlay (fix round 6, item 3):
+/// the overlay put a friend in each corner ON TOP of the
+/// card content, so on the fb242140 device test the
+/// friends sat on the app icon, on the "Language" row
+/// text and on the chevron, half-clipped at the card
+/// edges. A row in reserved space below the content —
+/// the call site puts a Divider above it, like every
+/// other card section — can never overlap text or other
+/// elements and is never clipped: every friend is the
+/// same small size (20pt by default), aligned on one
+/// baseline, evenly spaced, fully visible. Hidden
+/// entirely when mascots are off. Decoration only:
+/// never intercepts taps.
+///
+/// Call sites place this view INSIDE the card, after
+/// the card's content and a Divider — it is a plain
+/// view, not a modifier, because an overlay cannot
+/// reserve space and a modifier cannot inject a row
+/// inside the card's glass background.
+struct WTCardMascotRow: View {
     var variant: Int = 0
-    var size: CGFloat = 24
+    var size: CGFloat = 20
 
     @AppStorage("wt.mascotsEnabled") private var mascotsEnabled = false
 
-    /// The four artworks for a variant, in corner order
-    /// (top-leading, top-trailing, bottom-leading,
-    /// bottom-trailing) — a rotating window over the five
-    /// mascot slots, so every corner shows different artwork.
+    /// The four friends for a variant, in row order
+    /// (left to right) — a rotating window over the five
+    /// mascot slots, so every card shows a different
+    /// lineup. Also used by the intro (WelcomeView),
+    /// which rotates the lineup with the page.
     static func kinds(for variant: Int) -> [MascotFriendKind] {
         let all = MascotFriendKind.allCases
         let start = ((variant % all.count) + all.count) % all.count
         return (0..<4).map { all[(start + $0) % all.count] }
     }
 
-    func body(content: Content) -> some View {
-        // Group (a @ViewBuilder) so the two branches may return
-        // different view types; a bare if/else cannot.
-        Group {
-            if mascotsEnabled {
-                let kinds = Self.kinds(for: variant)
-                // Each mascot is inset from the card edges by
-                // cornerPadding on both axes: the overlay
-                // child's padded frame aligns to the card
-                // corner, so the artwork itself renders fully
-                // inside the card — never half outside the
-                // edge, never clipped by the card or its
-                // neighbours. (Fix round 4, item 17: the old
-                // .offset(x: ±10, y: ±12) pushed every mascot
-                // half outside the card, where it was cut off
-                // — see the Cache Extra screenshot, where the
-                // Apple logo and the small iPhone photos are
-                // sliced at the Add Key card's edges.)
-                let cornerPadding: CGFloat = 8
-                content
-                    .overlay(alignment: .topLeading) {
-                        MascotFriendView(kind: kinds[0], size: size)
-                            .padding(cornerPadding)
-                            .allowsHitTesting(false)
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        MascotFriendView(kind: kinds[1], size: size)
-                            .padding(cornerPadding)
-                            .allowsHitTesting(false)
-                    }
-                    .overlay(alignment: .bottomLeading) {
-                        MascotFriendView(kind: kinds[2], size: size)
-                            .padding(cornerPadding)
-                            .allowsHitTesting(false)
-                    }
-                    .overlay(alignment: .bottomTrailing) {
-                        MascotFriendView(kind: kinds[3], size: size)
-                            .padding(cornerPadding)
-                            .allowsHitTesting(false)
-                    }
-            } else {
-                content
+    var body: some View {
+        if mascotsEnabled {
+            // The lineup repeats an artwork (only the
+            // Apple logo and two iPhone symbols exist),
+            // so the row is keyed by position, not by
+            // kind — keying by kind would collide.
+            HStack(spacing: 16) {
+                ForEach(Array(Self.kinds(for: variant).enumerated()), id: \.offset) { _, kind in
+                    MascotFriendView(kind: kind, size: size)
+                }
             }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .allowsHitTesting(false)
         }
-    }
-}
-
-extension View {
-    /// Fills a card's empty corners with the Apple logo,
-    /// small iPhone photos and iPhone symbols — different
-    /// artwork in each corner, the lineup rotating with
-    /// `variant`. Cards only: never on menu-row icons or
-    /// tab-bar icons.
-    func wtCardCornerFriends(variant: Int = 0, size: CGFloat = 24) -> some View {
-        modifier(WTCardCornerFriends(variant: variant, size: size))
     }
 }

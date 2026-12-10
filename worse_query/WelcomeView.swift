@@ -87,9 +87,9 @@ struct WelcomeView: View {
             // icon and the page titles.
             .padding(.top, 40)
 
-            // Four corner mascots — Tweaky plus his friends, a
+            // Four mascots — Tweaky plus his friends, a
             // different character in each corner, the lineup
-            // rotating with the page (WTCardCornerFriends'
+            // rotating with the page (WTCardMascotRow's
             // rotation, fix round 1) so every page shows a
             // different four of the five — never the old
             // uniform 4x-Tweaky frame. Decoration only, never
@@ -97,9 +97,12 @@ struct WelcomeView: View {
             // the TabView's top padding leaves open; the
             // bottom pair floats just above the floating pill
             // and dots. Hidden entirely when mascots are off
-            // (fix round 10, Task F).
+            // (fix round 10, Task F). The intro keeps its
+            // corners (fix round 6, item 3): unlike the
+            // cards, the intro HAS reserved bands top and
+            // bottom, so the friends never sit on text here.
             if mascotsEnabled {
-                let kinds = WTCardCornerFriends.kinds(for: page)
+                let kinds = WTCardMascotRow.kinds(for: page)
                 VStack {
                 HStack {
                     MascotFriendView(kind: kinds[0], size: 30)

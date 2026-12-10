@@ -63,7 +63,8 @@ struct CacheExtraView: View {
 
                 // Featured card (v8.0 fix): the Add Key action,
                 // promoted from the toolbar plus button, with
-                // Tweaky and his friends in its corners.
+                // Tweaky and his friends in their own row below
+                // the button.
                 WTSectionCard {
                     Button {
                         SoundEffects.playTap()
@@ -92,8 +93,18 @@ struct CacheExtraView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(!manager.isValid)
+
+                    Divider()
+                        .padding(.leading, 14)
+
+                    // Tweaky and his friends in their own row
+                    // below the button (fix round 6, item 3):
+                    // the old corner overlay sat the friends
+                    // ON the plus icon and the row text. A
+                    // row in reserved space never overlaps
+                    // anything.
+                    WTCardMascotRow(variant: 4)
                 }
-                .wtCardCornerFriends(variant: 4)
 
                 if !manager.isValid {
                     WTSectionCard {
