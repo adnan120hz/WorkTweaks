@@ -462,20 +462,29 @@ enum MinimalBackupBuilder {
         // SourceIdentifier, so the device asks for
         // "<UDID>/Manifest.db" and the delegate serves the
         // -edited dir (backup.rs restore_run).
+        // SystemDomainsVersion (NSString) is required: the
+        // device rejects a restore without it with
+        // MBErrorDomain/205 (fresh-engine device test
+        // 2026-12-11; value "24.0" per the iOS-27 fork,
+        // Nugget uses "20.0").
         let info: [String: Any] = [
             "DeviceName": UIDevice.current.name,
             "ProductType": machineName(),
             "ProductVersion": UIDevice.current.systemVersion,
             "TargetIdentifier": udid,
             "UniqueIdentifier": udid,
+            "SystemDomainsVersion": "24.0",
         ]
         // Manifest.plist — same three keys as the fixture
         // backup (IsEncrypted false, Version "10.0",
-        // WasPasscodeSet false).
+        // WasPasscodeSet false), plus SystemDomainsVersion
+        // (same 205 reason as Info.plist above).
         let manifest: [String: Any] = [
             "IsEncrypted": false,
             "Version": "10.0",
             "WasPasscodeSet": false,
+            "SystemDomainsVersion": "24.0",
+            "Lockdown": [String: Any](),
         ]
         // Status.plist — SnapshotState "finished" is the
         // gate every restore check reads; IsFullBackup

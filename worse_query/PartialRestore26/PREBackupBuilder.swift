@@ -116,6 +116,15 @@ enum PREBackupBuilder {
             "Product Type": identity.productType,
             "Product Version": identity.productVersion,
             "Serial Number": identity.serialNumber,
+            // Required as an NSString: without it the device
+            // rejects the restore with MBErrorDomain/205
+            // "SystemDomainsVersion not an NSString"
+            // (2026-12-11 device test, iPhone12,1 iOS 27.0.1).
+            // Value "24.0": newest value attested in a real
+            // device log (2021) and the value the iOS-27
+            // WorkSlop fork uses; Nugget uses "20.0". If the
+            // device still rejects, try "20.0" next.
+            "SystemDomainsVersion": "24.0",
             "Target Identifier": identity.targetIdentifier,
             "Unique Identifier": identity.targetIdentifier,
             "Version": "10.0",
@@ -129,6 +138,13 @@ enum PREBackupBuilder {
             "Version": "10.0",
             "Target Identifier": identity.targetIdentifier,
             "Unique Identifier": identity.targetIdentifier,
+            // Same key as Info.plist above: the daemon builds
+            // MBDriveProperties from Manifest.plist, and Nugget
+            // + the iOS-27 fork both carry SystemDomainsVersion
+            // here (Nugget "20.0" / Version "9.1"; fork "24.0" /
+            // Version "10.0"). Lockdown {} is Nugget's shape.
+            "SystemDomainsVersion": "24.0",
+            "Lockdown": [String: Any](),
         ]
     }
 

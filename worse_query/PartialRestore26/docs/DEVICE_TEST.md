@@ -79,6 +79,16 @@ Apply ONE feature, reboot, check the effect, then move to the next.
 If any step fails, stop and send the Log — do not try the next feature
 on a half-applied phone.
 
+> 2026-12-11 device test (iPhone12,1 iOS 27.0.1, build 20c6b1a0):
+> Apply reached the device and the device rejected the sparse backup
+> with MBErrorDomain/205 "SystemDomainsVersion not an NSString" — the
+> sparse Info.plist / Manifest.plist omitted SystemDomainsVersion,
+> which real backups carry as a string. Fixed by adding
+> "SystemDomainsVersion": "24.0" (Nugget uses "20.0"; the iOS-27 fork
+> uses "24.0") plus an empty Lockdown dict to both plists, in the fresh
+> builder and the legacy MinimalBackupBuilder. If the device still
+> rejects, the next candidate value is "20.0".
+
 ### 1. Disable Thermal
 - [ ] Apply → phone reboots (expected on iOS 26).
 - [ ] Check: thermal daemon is off. (How: the phone no longer
