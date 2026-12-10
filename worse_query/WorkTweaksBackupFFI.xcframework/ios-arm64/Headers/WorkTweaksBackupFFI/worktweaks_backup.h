@@ -137,6 +137,17 @@ int32_t al_backup_will_encrypt(const char *pairing_path,
                                int32_t *out_will_encrypt,
                                char **out_error);
 
+// Returns the connected iPhone's UDID (lockdown UniqueDeviceID) as
+// {"udid": "..."}. Read-only: no backup, no restore, no device
+// write. Swift calls this from PartialRestoreUDID.resolve() so Apply
+// can name the <UDID>-edited dir without any full backup.
+// `pairing_path` — path produced by al_pairing_run_host.
+// `out_json` — {"udid"} on success; free with wtb_string_free().
+// Returns 0 on success, 1 on error (pairing/tunnel/lockdown failure).
+int32_t al_device_udid(const char *pairing_path,
+                       char **out_json,
+                       char **out_error);
+
 // Restore the EDITED duplicate (<backup_root>/<UDID>-edited/) to the
 // connected device. BLOCKS — run off the main thread.
 // `options_json` — e.g. {"reboot":true,"preserve-settings":true,
