@@ -305,28 +305,47 @@ struct SandboxView: View {
                         .buttonStyle(.plain)
                         .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
 
-                        // Mascot row REMOVED (fix round 10,
-                        // item 3): the eight friends below the
-                        // Language row are gone from this card —
-                        // no mascots on the Sandbox tab at all.
-                        // (The Divider that separated the row
-                        // goes with it — no stray line at the
-                        // bottom of the card.)
+                        Divider()
+                            .padding(.leading, 14)
+
+                        // iPhone mascots back in their own row
+                        // below the Language row (restored
+                        // 2026-12-10 — fix round 10 removed them;
+                        // the user asked for the iPhone mascot
+                        // back in the Sandbox menu). The row is
+                        // the Apple logo + iPhone-outline symbols
+                        // only (fix round 6 rule) — never real
+                        // photos — in reserved space, so it never
+                        // overlaps anything. Hidden when mascots
+                        // are off (the toggle below).
+                        WTCardMascotRow(variant: 2)
                     }
                 }
                 .sheet(isPresented: $showLanguagePicker) {
                     LanguagePickerSheet()
                 }
 
-                // Master switch for the Tweaks feature.
-                WTSectionCard(header: lang.tr("Tweaks"), headerIcon: "slider.horizontal.3") {
+                // Master switch for the Tweaks feature. Locked
+                // by iOS version (worse_query escape range):
+                // the toggle is disabled and the card shows a
+                // lock icon outside iOS 27.0 dev beta 1 –
+                // 27.3 beta 1 — the Tweaks tab shows its locked
+                // page there instead of the menus.
+                WTSectionCard(header: lang.tr("Tweaks"), headerIcon: SupportInfo.tweaksMenuUnlocked ? "slider.horizontal.3" : "lock.fill") {
                     VStack(alignment: .leading, spacing: 6) {
                         Toggle(lang.tr("Start Tweaks Feature"), isOn: $tweaksEnabled)
                             .font(.subheadline.weight(.semibold))
                             .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
-                        Text(lang.tr("Unlocks the Tweaks tab. Turn this on to start using tweaks."))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .disabled(!SupportInfo.tweaksMenuUnlocked)
+                        if SupportInfo.tweaksMenuUnlocked {
+                            Text(lang.tr("Unlocks the Tweaks tab. Turn this on to start using tweaks."))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text(lang.tr("Tweaks are locked on this iOS version — they need iOS 27.0 developer beta 1 through iOS 27.3 beta 1."))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
 
                         Divider()
                             .padding(.vertical, 4)

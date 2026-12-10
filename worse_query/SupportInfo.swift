@@ -190,6 +190,22 @@ enum SupportInfo {
         matchedRelease?.partial == true
     }
 
+    /// Tweaks menu (worse_query sandbox escape): unlocked ONLY
+    /// from iOS 27.0 developer beta 1 (24A5355q) through iOS 27.3
+    /// beta 1 (24C5037i). The escape is alive only in that
+    /// range and patched in 27.3 beta 2 (24C5049d) — so iOS 17 /
+    /// 18 / 26 and 27.3 beta 2 / beta 3 / RC (and anything
+    /// later, including a 27.3 final) stay locked. The other
+    /// tabs/menus (Sandbox App Data, Airlift, partial restore)
+    /// are NOT gated by this — partial support stays as it is.
+    static var tweaksMenuUnlocked: Bool {
+        let build = deviceBuild
+        guard !build.isEmpty else { return false }
+        if compareBuilds(build, "24A5355q") == .orderedAscending { return false }
+        if compareBuilds(build, "24C5037i") == .orderedDescending { return false }
+        return true
+    }
+
     /// "iOS 27.0.1 (24A446)" — for status lines and the
     /// unsupported screen.
     static var deviceSummary: String {

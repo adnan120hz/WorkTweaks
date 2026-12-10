@@ -203,7 +203,7 @@ struct TweaksView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if tweaksEnabled {
+                if tweaksEnabled && SupportInfo.tweaksMenuUnlocked {
                     // Fix round 9, item 9: the UI menu is back —
                     // three switchable Tweaks UIs, picked in the
                     // Sandbox tab (wt.tweaksUIVersion). Same
@@ -251,8 +251,10 @@ struct TweaksView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 // Search is a New/Aesthetic UI feature — the
-                // Simple UI (v1) never had it (v7.0 rule).
-                if tweaksEnabled && uiVersion != .simple {
+                // Simple UI (v1) never had it (v7.0 rule). Only
+                // when the menus are actually open (same gate as
+                // the body: master switch AND iOS in range).
+                if tweaksEnabled && SupportInfo.tweaksMenuUnlocked && uiVersion != .simple {
                     ToolbarItem(placement: .navigationBarTrailing) {
                         Button {
                             SoundEffects.playTap()
@@ -538,23 +540,37 @@ struct TweaksView: View {
             VStack(spacing: 8) {
                 Text(wtLang.tr("Tweaks are locked"))
                     .font(.title3.weight(.bold))
-                Text(wtLang.tr("Go to the Sandbox tab and turn on Start Tweaks Feature to unlock the Tweaks tab."))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                if SupportInfo.tweaksMenuUnlocked {
+                    Text(wtLang.tr("Go to the Sandbox tab and turn on Start Tweaks Feature to unlock the Tweaks tab."))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    // iOS-locked (not the master switch): the
+                    // worse_query escape is patched on this iOS
+                    // version, so there is nothing to turn on —
+                    // no button to Sandbox, it would be a dead end.
+                    Text(wtLang.tr("Tweaks need iOS 27.0 developer beta 1 through iOS 27.3 beta 1 — the worse_query escape is patched on this iOS version."))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            Button {
-                SoundEffects.playTap()
-                onOpenSandbox()
-            } label: {
-                Label(wtLang.tr("Go to Sandbox Tab"), systemImage: "shippingbox")
-                    .font(.headline)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 4)
+            if SupportInfo.tweaksMenuUnlocked {
+                Button {
+                    SoundEffects.playTap()
+                    onOpenSandbox()
+                } label: {
+                    Label(wtLang.tr("Go to Sandbox Tab"), systemImage: "shippingbox")
+                        .font(.headline)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
         }
     }
 
