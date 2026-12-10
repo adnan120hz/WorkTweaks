@@ -27,9 +27,9 @@ struct SupportedRelease: Identifiable {
     let releaseDate: String
     /// True when only a subset of features is supported on this
     /// build (App Data + Airlift). iOS 17, iOS 18 and iOS 26 are partial,
-    /// and so are iOS 27.3 Beta 1, Beta 2, Beta 3 and RC (fix round 3,
+    /// and so are iOS 27.3 Beta 2, Beta 3 and RC (fix round 3,
     /// item 26 — worse_query is patched in 27.3 beta 2, so beta 2 and
-    /// later cannot be fully supported).
+    /// later cannot be fully supported; beta 1 is fully supported).
     let partial: Bool
 
     var id: String { build }
@@ -48,9 +48,10 @@ enum SupportInfo {
     /// Public betas share builds with developer betas, so each
     /// unique build appears once with both names in its notes.
     /// iOS 17, iOS 18 and iOS 26 are partially supported: App Data and
-    /// Airlift only. iOS 27 is fully supported up to 27.2.1; iOS 27.3
-    /// Beta 1, Beta 2, Beta 3 and RC are partially supported too
-    /// (fix round 3, item 26).
+    /// Airlift only. iOS 27 is fully supported up to 27.2.1 and
+    /// 27.3 Beta 1; iOS 27.3 Beta 2, Beta 3 and RC are partially
+    /// supported too (fix round 3, item 26 — worse_query is patched
+    /// in 27.3 beta 2).
     static let supportedReleases: [SupportedRelease] = [
         SupportedRelease(version: "iOS 18.0 Beta 1", build: "22A5282m", notes: "Developer Beta 1", releaseDate: "June 10, 2024", partial: true),
         SupportedRelease(version: "iOS 18.0 Beta 2", build: "22A5297f", notes: "Developer Beta 2 / Public Beta 1", releaseDate: "June 24, 2024", partial: true),
@@ -98,7 +99,7 @@ enum SupportInfo {
         SupportedRelease(version: "iOS 27.2 RC", build: "24B115", notes: "Release Candidate", releaseDate: "October 19, 2026"),
         SupportedRelease(version: "iOS 27.2", build: "24B119", notes: "Final Release", releaseDate: "October 26, 2026"),
         SupportedRelease(version: "iOS 27.2.1", build: "24B156", notes: "Bug Fix Patch", releaseDate: ""),
-        SupportedRelease(version: "iOS 27.3 Beta 1", build: "24C5037i", notes: "Developer + Public Beta", releaseDate: "November 3, 2026", partial: true),
+        SupportedRelease(version: "iOS 27.3 Beta 1", build: "24C5037i", notes: "Developer + Public Beta", releaseDate: "November 3, 2026"),
         // iOS 27.3 Beta 2, Beta 3 and RC — partially supported
         // (fix round 3, item 26). Builds are the user's list, in
         // order: 24C5049d is Beta 2 (worse_query patched here),
