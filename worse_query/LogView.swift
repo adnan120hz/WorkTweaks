@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct LogView: View {
     @EnvironmentObject private var wtLang: WTLangStore
@@ -9,10 +10,11 @@ struct LogView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    // Item 14 (fix round 4): the exported .plist file for the
-    // share sheet, built when the Share Log button is tapped.
-    @State private var shareURL: URL?
-    @State private var isShowingShareSheet = false
+    // Item 3 (fix round 5): no @State drives the share sheet
+    // anymore — round 4's `.sheet` wrapping a
+    // UIActivityViewController never appeared on device (see
+    // presentLogShareSheet), so Share Log presents the activity
+    // controller through UIKit directly.
 
     var body: some View {
         NavigationStack {
@@ -75,11 +77,6 @@ struct LogView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .sheet(isPresented: $isShowingShareSheet) {
-                    if let url = shareURL {
-                        LogShareSheet(items: [url])
-                    }
-                }
                 .onChange(of: console.output) { _, _ in
                     // Item 19: the follow-scroll uses the short
                     // menu ease, not the 0.65s intro spring — a
@@ -94,13 +91,27 @@ struct LogView: View {
         }
     }
 
-    /// Item 14: serialize the console transcript as a .plist and
-    /// open the system share sheet on it. The log model is a
-    /// single flat string (Console.output), so the plist is a
-    /// dictionary with the export metadata plus one line per
-    /// entry — no timestamp/level parsing, the lines carry
-    /// whatever the console printed. An empty log still exports
-    /// a valid plist with an empty Lines array.
+    /// Item 14 (fix round 4): serialize the console transcript
+    /// as a .plist and open the system share sheet on it. The
+    /// log model is a single flat string (Console.output), so
+    /// the plist is a dictionary with the export metadata plus
+    /// one line per entry — no timestamp/level parsing, the
+    /// lines carry whatever the console printed. An empty log
+    /// still exports a valid plist with an empty Lines array.
+    ///
+    /// Item 3 (fix round 5): the export itself is unchanged —
+    /// only the presentation changed. Round 4 drove the share
+    /// sheet from a SwiftUI `.sheet` wrapping a
+    /// UIActivityViewController, and on device tapping Share Log
+    /// never showed it: the button is one of two text-bearing
+    /// `.navigationBarTrailing` items, so iOS collapses them
+    /// into the "•••" overflow pop-up menu, and the tap fires
+    /// while that menu is dismissing — the `.sheet`
+    /// presentation races the in-flight dismissal and UIKit
+    /// silently drops it. Presenting the activity controller
+    /// through UIKit from the topmost view controller, on the
+    /// next runloop after the menu has settled, bypasses that
+    /// race entirely.
     private func shareLog() {
         var lines = console.output.components(separatedBy: "\n")
         // Drop the empty tail left by a trailing newline; blank
@@ -122,19 +133,48 @@ struct LogView: View {
         } catch {
             return
         }
-        shareURL = url
-        isShowingShareSheet = true
-    }
-}
-
-/// The iOS share sheet (UIActivityViewController), same shape as
-/// the ShareSheet in PhotoBackupView / DeployShareSheet.
-private struct LogShareSheet: UIViewControllerRepresentable {
-    let items: [Any]
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        presentLogShareSheet(url: url)
     }
 
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+    /// Item 3 (fix round 5): present the iOS share sheet
+    /// (UIActivityViewController) on the exported .plist through
+    /// UIKit, from the key window's topmost view controller —
+    /// instead of the SwiftUI `.sheet` that never appeared on
+    /// device (see shareLog). The hop to the next runloop lets
+    /// a toolbar overflow-menu dismissal settle before UIKit is
+    /// asked to present, so the presentation can no longer be
+    /// dropped as colliding with it. The popover anchor is for
+    /// iPad, which presents the activity controller in a popover
+    /// and crashes without one; iPhone ignores it.
+    private func presentLogShareSheet(url: URL) {
+        DispatchQueue.main.async {
+            guard let scene = UIApplication.shared.connectedScenes
+                .first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
+                  let window = scene.windows.first(where: { $0.isKeyWindow }),
+                  let presenter = topmostViewController(of: window.rootViewController)
+            else { return }
+            let activity = UIActivityViewController(
+                activityItems: [url], applicationActivities: nil)
+            if let popover = activity.popoverPresentationController {
+                popover.sourceView = presenter.view
+                popover.sourceRect = CGRect(
+                    x: presenter.view.bounds.midX,
+                    y: presenter.view.bounds.midY,
+                    width: 0, height: 0)
+                popover.permittedArrowDirections = []
+            }
+            presenter.present(activity, animated: true)
+        }
+    }
+
+    /// The topmost presented view controller starting from
+    /// `root`, so the share sheet presents above whatever is
+    /// currently on screen.
+    private func topmostViewController(of root: UIViewController?) -> UIViewController? {
+        var top = root
+        while let presented = top?.presentedViewController {
+            top = presented
+        }
+        return top
+    }
 }

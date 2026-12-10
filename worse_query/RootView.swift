@@ -22,6 +22,15 @@ struct RootView: View {
     /// a reinstall, which wipes the app's defaults). A new key for
     /// v2.0, so everyone sees the new Welcome once after updating.
     @AppStorage("wt.welcomeV2Seen") private var welcomeSeen = false
+    /// Fix round 5, item 2: the Welcome intro entrance
+    /// replays on EVERY launch — deliberately plain @State,
+    /// NOT @AppStorage: it resets when the process starts,
+    /// so the replay shows once per launch and never
+    /// persists. (Persisting it is exactly what made the
+    /// intro play once.) It gates only the replay overlay
+    /// below; the once-only setup gating still lives on
+    /// wt.welcomeV2Seen above and is untouched.
+    @State private var welcomeReplayDone = false
     @State private var selectedTab: AppTab = .sandbox
     /// Armed only after the tab view has finished its first
     /// appearance pass. TabView writes its initial selection back
@@ -42,8 +51,25 @@ struct RootView: View {
                 // app opens only after the sequence.
                 IntroView { welcomeSeen = true }
             } else if SupportInfo.isSupported {
-                // 2. Supported build → the app itself.
+                // 2. Supported build → the app itself, with
+                // the Welcome intro entrance replayed once
+                // per launch on top of it (fix round 5,
+                // item 2 — WelcomeIntroReplayView). The replay
+                // is an overlay, so the tab view loads
+                // underneath at launch and the animation
+                // costs no load time. This is NOT the intro
+                // gate: IntroGating never runs here,
+                // wt.welcomeV2Seen is untouched, and no
+                // backup prompt appears.
                 tabView
+                    .overlay {
+                        if !welcomeReplayDone {
+                            WelcomeIntroReplayView {
+                                withAnimation(.introLiquid) { welcomeReplayDone = true }
+                            }
+                            .transition(.opacity)
+                        }
+                    }
             } else {
                 // 3. Unsupported build → no tab UI, ever.
                 UnsupportedView()

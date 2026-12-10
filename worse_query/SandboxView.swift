@@ -849,10 +849,8 @@ struct AppGroupPage: View {
 // name text only (no flag graphics). Tapping one switches
 // the language immediately — the whole app re-translates
 // and re-themes with no restart. The System row carries
-// a grey Settings-style icon (a real SF Symbol gear on a
-// grey rounded background, like the iOS Settings app icon
-// — no PNG, nothing redrawn) and shows the resolved
-// language underneath.
+// the iOS Settings globe (a real SF Symbol, no PNG) and
+// shows the resolved language underneath.
 
 struct LanguagePickerSheet: View {
     @EnvironmentObject private var lang: WTLangStore
@@ -870,21 +868,18 @@ struct LanguagePickerSheet: View {
                         } label: {
                             HStack(spacing: 12) {
                                 if language == .system {
-                                    // Grey Settings-style icon (v8.0
-                                    // fix round 2): a real SF Symbol
-                                    // gear, white on a grey rounded
-                                    // square, like the iOS Settings
-                                    // app icon. No PNG, nothing
-                                    // redrawn or guessed. Picker rows
-                                    // are otherwise text-only (no
-                                    // flag graphics), so the icon sits
-                                    // at the leading edge in the same
+                                    // The iOS Settings Language &
+                                    // Region row uses a globe: the
+                                    // real SF Symbol, not drawn
+                                    // artwork. No PNG for this row.
+                                    // Picker rows are otherwise
+                                    // text-only (no flag graphics),
+                                    // so the globe sits at the
+                                    // leading edge in the same
                                     // HStack, at row-text size.
-                                    Image(systemName: "gear")
+                                    Image(systemName: "globe")
                                         .font(.body)
-                                        .foregroundStyle(.white)
-                                        .frame(width: 28, height: 28)
-                                        .background(Color.gray, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                        .foregroundStyle(.secondary)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(lang.tr("System"))
                                             .foregroundStyle(.primary)

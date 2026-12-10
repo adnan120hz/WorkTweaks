@@ -117,6 +117,151 @@ extension View {
     }
 }
 
+// MARK: - Fix round 5, item 2: welcome intro replays every launch
+//
+// The Welcome intro entrance (item 11, above) used to play
+// exactly once per install: RootView showed IntroView only
+// while wt.welcomeV2Seen was false, and once the user tapped
+// "Get Started" the intro — and its drop-in — never came
+// back. The user wants that first-open animation to keep
+// playing THE SAME way every time the app opens, even after
+// the app has been closed many times.
+//
+// The fix separates the ANIMATION from the GATING:
+//   * The animation — this view — replays on every launch.
+//     It is the same entrance, verbatim: the whole view
+//     starts 24pt above, transparent and blurred (radius
+//     10), then settles with the same `.introLiquid` spring
+//     (response 0.65s, damping 0.85). No parameter changed.
+//     Its content mirrors WelcomeView page 1 (DeveloperPage):
+//     the same language icon (88pt, corner radius 22), the
+//     same "Welcome to WorkTweaks" title + subtitle strings
+//     (same wtLang.tr keys), the same version line — so what
+//     drops in is the welcome the user saw on first install.
+//   * The gating — IntroGatingView (Mobile Gestalt backup,
+//     Thermal backup, TikTok step) — does NOT re-run. It
+//     stays once-only behind wt.welcomeV2Seen, untouched in
+//     RootView: this view never touches IntroGating,
+//     GestaltManager, ThermalBackupStore, TikTok, or any
+//     @AppStorage key, and it creates no backup and asks
+//     for nothing.
+//   * The replay is momentary, not a gate: it dismisses
+//     by itself ~1.6s after appearing (0.65s spring +
+//     0.5s settle margin, the same settle note WTMotion
+//     uses, + a short hold so the settled welcome is
+//     actually seen), or sooner on any tap / "Get Started".
+//     The tab view loads underneath it at launch, so the
+//     replay costs no load time.
+//   * The replay flag lives in RootView as plain @State,
+//     deliberately NOT @AppStorage: it resets when the
+//     process starts, so the replay shows once per launch
+//     and never persists. Returning from the background
+//     does not replay it (RootView stays mounted) — one
+//     replay per launch, exactly like the first open.
+
+struct WelcomeIntroReplayView: View {
+    @EnvironmentObject private var wtLang: WTLangStore
+
+    /// Called when the replay is done (auto or by tap) —
+    /// the parent hides the overlay and shows the tab view.
+    var onDone: () -> Void
+
+    @State private var appeared = false
+    @State private var dismissed = false
+
+    private var versionText: String {
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "8.0"
+        return "WorkTweaks v\(v)"
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color(.systemGroupedBackground).ignoresSafeArea()
+
+            VStack(alignment: .leading, spacing: 20) {
+                // Same hero as WelcomeView page 1: the real
+                // icon artwork for the current language.
+                Image(uiImage: WTHeaderIcon.image(for: wtLang.language))
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 88, height: 88)
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                    )
+                    .accessibilityLabel("WorkTweaks")
+                    .padding(.top, 8)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(wtLang.tr("Welcome to WorkTweaks"))
+                        .font(.largeTitle.weight(.bold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(wtLang.tr("A MobileGestalt tweak tool for iOS 26 & 27 — unlock your device's hidden features without a jailbreak, powered by the worse_query sandbox escape."))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer()
+
+                Text(versionText)
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+
+                Button {
+                    SoundEffects.playTap()
+                    dismiss()
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(wtLang.tr("Get Started"))
+                        Image(systemName: "arrow.right")
+                            .font(.headline)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 15)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 24)
+            .padding(.bottom, 14)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // Item 11 entrance, verbatim (see IntroView above):
+        // 24pt above, transparent, blurred — one smooth
+        // spring into place. Nothing here changes it.
+        .offset(y: appeared ? 0 : -24)
+        .opacity(appeared ? 1 : 0)
+        .blur(radius: appeared ? 0 : 10)
+        .onAppear {
+            withAnimation(.introLiquid) { appeared = true }
+            // Auto-dismiss once the entrance has settled
+            // and the welcome has been seen (~1.6s). No
+            // @State is read in this closure: onDone is
+            // idempotent in the parent (setting the replay
+            // flag true twice is a no-op), so a stale timer
+            // after a manual dismiss is harmless.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                withAnimation(.introLiquid) { onDone() }
+            }
+        }
+        // Tap anywhere to skip the replay early.
+        .onTapGesture { dismiss() }
+    }
+
+    /// Manual dismiss (tap / "Get Started"). Guarded so a
+    /// tap landing on both the button and the whole-view
+    /// gesture dismisses once.
+    private func dismiss() {
+        guard !dismissed else { return }
+        dismissed = true
+        withAnimation(.introLiquid) { onDone() }
+    }
+}
+
 extension Animation {
     /// The intro's motion: one smooth, unhurried spring.
     /// Response 0.65s, barely underdamped — the text
