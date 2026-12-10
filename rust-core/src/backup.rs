@@ -933,6 +933,24 @@ async fn will_encrypt_run(pairing_path: String, logger: &Logger) -> Result<bool,
     }
 }
 
+/// `al_device_udid` implementation (PATCHES-A.md §6, fix round 7):
+/// lockdown `GetValue UniqueDeviceID` over the pairing tunnel.
+/// Read-only: no backup dir is created, no restore runs, nothing is
+/// written to the device. The Swift side needs the UDID BEFORE calling
+/// `al_restore_start` (to name the `<UDID>-edited` dir), and no Swift
+/// API returns it — this is the proper fix for the "Could not find
+/// this iPhone's UDID" Apply failure. `gather_device_info` already
+/// runs exactly this query; only the UDID is returned (the
+/// WillEncrypt value it also reads is ignored here).
+async fn device_udid_run(pairing_path: String, logger: &Logger) -> Result<String, String> {
+    let pairing_bytes = fs::read(&pairing_path)
+        .map_err(|e| format!("Failed to read pairing file at {pairing_path}: {e}"))?;
+    let mut tunnel = connect_tunnel(&pairing_bytes, logger).await?;
+    let (info, _will_encrypt) = gather_device_info(&mut tunnel, logger).await?;
+    serde_json::to_string(&serde_json::json!({ "udid": info.udid }))
+        .map_err(|e| format!("encode result JSON: {e}"))
+}
+
 // ---------------------------------------------------------------------------
 // FFI-facing entry points (called from lib.rs #[no_mangle] wrappers)
 // ---------------------------------------------------------------------------
@@ -1138,6 +1156,45 @@ pub unsafe fn backup_will_encrypt(
         Ok(Ok(will)) => {
             if !out_will_encrypt.is_null() {
                 *out_will_encrypt = if will { 1 } else { 0 };
+            }
+            0
+        }
+        Ok(Err(e)) => {
+            if !out_error.is_null() {
+                *out_error = cstr(e);
+            }
+            1
+        }
+        Err(panic_msg) => {
+            if !out_error.is_null() {
+                *out_error = cstr(panic_msg);
+            }
+            1
+        }
+    }
+}
+
+/// `al_device_udid` — lockdown `GetValue UniqueDeviceID` over the
+/// pairing tunnel (see `device_udid_run`). Read-only: no backup, no
+/// restore, no device write. Returns 0 + out_json `{"udid": "..."}`
+/// on success, 1 + out_error otherwise.
+pub unsafe fn device_udid_start(
+    pairing_path: *const c_char,
+    out_json: *mut *mut c_char,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    if out_json.is_null() && out_error.is_null() {
+        return 2;
+    }
+    let pairing_path = opt_str(pairing_path, "airlift_pairing.plist");
+    let res = crate::ffi_util::run_with_large_stack("al_device_udid", move || {
+        let logger = Logger::new(None, std::ptr::null_mut());
+        crate::runtime::run_sync_local(device_udid_run(pairing_path, &logger))
+    });
+    match res {
+        Ok(Ok(json)) => {
+            if !out_json.is_null() {
+                *out_json = cstr(json);
             }
             0
         }

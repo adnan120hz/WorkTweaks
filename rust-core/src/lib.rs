@@ -13,6 +13,7 @@
 //!   al_backup_info         — Info.plist + snapshot state (local only)
 //!   al_backup_extract_file — copy one blob out of a backup (local only)
 //!   al_backup_will_encrypt — lockdown WillEncrypt pre-check
+//!   al_device_udid         — lockdown UniqueDeviceID (read-only UDID lookup)
 //!   al_restore_start       — restore a backup (blocks; HARD-GATED OFF
 //!                             in Swift until the unmodified-restore
 //!                             device test passes)
@@ -288,6 +289,36 @@ pub unsafe extern "C" fn al_backup_will_encrypt(
         Err(e) => {
             if !out_error.is_null() {
                 *out_error = ffi_util::cstr(format!("Rust panic in al_backup_will_encrypt: {e:?}"));
+            }
+            1
+        }
+    }
+}
+
+/// Returns the connected iPhone's UDID (lockdown UniqueDeviceID) as
+/// `{"udid": "..."}`. Read-only: no backup, no restore, no device
+/// write. Swift calls this from `PartialRestoreUDID.resolve()` so
+/// Apply can name the `<UDID>-edited` dir without any full backup.
+/// `pairing_path` — path produced by al_pairing_run_host.
+/// `out_json` — `{"udid"}` on success; free with wtb_string_free().
+/// Returns 0 on success, 1 on error (pairing/tunnel/lockdown failure).
+///
+/// # Safety
+/// All pointer arguments must be null or valid for their documented use.
+#[no_mangle]
+pub unsafe extern "C" fn al_device_udid(
+    pairing_path: *const c_char,
+    out_json: *mut *mut c_char,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        backup::device_udid_start(pairing_path, out_json, out_error)
+    }));
+    match res {
+        Ok(rc) => rc,
+        Err(e) => {
+            if !out_error.is_null() {
+                *out_error = ffi_util::cstr(format!("Rust panic in al_device_udid: {e:?}"));
             }
             1
         }
