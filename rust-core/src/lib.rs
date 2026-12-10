@@ -14,6 +14,9 @@
 //!   al_backup_extract_file — copy one blob out of a backup (local only)
 //!   al_backup_will_encrypt — lockdown WillEncrypt pre-check
 //!   al_device_udid         — lockdown UniqueDeviceID (read-only UDID lookup)
+//!   al_pairing_legacy_start — mint a legacy lockdown pairing record
+//!                             on-device (iOS 27 fix: the RPPairing record
+//!                             carries no certificates for TLS)
 //!   al_restore_start       — restore a backup (blocks; HARD-GATED OFF
 //!                             in Swift until the unmodified-restore
 //!                             device test passes)
@@ -46,6 +49,7 @@ pub mod backup;
 pub mod connect;
 pub mod ffi_util;
 pub mod logging;
+pub mod pairing;
 pub mod runtime;
 pub mod tunnel;
 
@@ -319,6 +323,49 @@ pub unsafe extern "C" fn al_device_udid(
         Err(e) => {
             if !out_error.is_null() {
                 *out_error = ffi_util::cstr(format!("Rust panic in al_device_udid: {e:?}"));
+            }
+            1
+        }
+    }
+}
+
+/// Mint a legacy lockdown pairing record on-device and write it to
+/// `out_path`. BLOCKS — run off the main thread. See
+/// `pairing::pairing_legacy_start` for the full contract: the input
+/// is the existing RemotePairing file (tunnel credentials only);
+/// the output is a legacy record with certificates
+/// (HostCertificate / HostPrivateKey / RootCertificate /
+/// RootPrivateKey / DeviceCertificate / EscrowBag) that the fresh
+/// engine can use for its TLS session to lockdownd. The device
+/// shows a trust dialog for the legacy Pair — the user must tap
+/// Trust on the iPhone; the call gives up after 180s.
+/// `out_json` — {"host_id","system_buid","has_device_certificate",
+/// "has_escrow_bag","session_validated"}; free with wtb_string_free().
+/// Returns 0 on success, 1 on error (pairing/tunnel/lockdown failure).
+///
+/// # Safety
+/// All pointer arguments must be null or valid for their documented use.
+#[no_mangle]
+pub unsafe extern "C" fn al_pairing_legacy_start(
+    pairing_path: *const c_char,
+    out_path: *const c_char,
+    host_id: *const c_char,
+    system_buid: *const c_char,
+    log_cb: connect::ALLogCallback,
+    ctx: *mut c_void,
+    out_json: *mut *mut c_char,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        pairing::pairing_legacy_start(
+            pairing_path, out_path, host_id, system_buid, log_cb, ctx, out_json, out_error,
+        )
+    }));
+    match res {
+        Ok(rc) => rc,
+        Err(e) => {
+            if !out_error.is_null() {
+                *out_error = ffi_util::cstr(format!("Rust panic in al_pairing_legacy_start: {e:?}"));
             }
             1
         }
