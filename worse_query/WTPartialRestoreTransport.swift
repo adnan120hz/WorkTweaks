@@ -492,13 +492,23 @@ struct WTPairingIdentity: @unchecked Sendable {
         return WTPairingIdentity(record: dict)
     }
 
+    /// Path of a strengthened legacy record (Documents), when one
+    /// was minted by the old Strengthen flow (deleted 2026-12-10 —
+    /// the fresh engine no longer needs certificates). Kept so
+    /// loadLegacy() still compiles: the OLD transport (Disable
+    /// Dynamic Island) still prefers a legacy record when one exists.
+    nonisolated static var legacyPairingFilePath: String {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("worktweaks_pairing_legacy.plist").path
+    }
+
     /// Loads the strengthened legacy record
     /// (worktweaks_pairing_legacy.plist) when one exists and is a
     /// real legacy record (carries certificate material). Returns
     /// nil for a missing, unreadable, or RemotePairing-shaped
     /// file, so load() falls back to the canonical file.
     static func loadLegacy() -> WTPairingIdentity? {
-        let path = PairingStrengthener.legacyPairingFilePath
+        let path = legacyPairingFilePath
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return nil }
         var fmt = PropertyListSerialization.PropertyListFormat.xml
         guard let obj = try? PropertyListSerialization.propertyList(from: data, options: [], format: &fmt),
@@ -693,8 +703,7 @@ actor WTLockdownClient {
                 "for the TLS session upgrade — and that upgrade path is unverified. " +
                 "Workaround: export a legacy lockdown pairing file instead " +
                 "(pair with idevicepair or Jitterbug on a computer, then import " +
-                "the .plist here) and re-run Apply. You can also mint one on " +
-                "this iPhone: Sandbox → Utilities → Get Pairing File → Strengthen Pairing.")
+                "the .plist here) and re-run Apply.")
         }
         let pfx = WTPKCS12.build(keyPKCS8: keyPKCS8, certDER: certDER)
         var items: CFArray?

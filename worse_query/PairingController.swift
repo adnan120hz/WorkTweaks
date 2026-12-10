@@ -96,10 +96,6 @@ final class PairingController: ObservableObject {
         try? FileManager.default.removeItem(at: worktweaksURL)
         try? FileManager.default.removeItem(at: airliftURL)
         try? FileManager.default.removeItem(at: legacyURL)
-        // The strengthened legacy record goes with the rest: a
-        // stale legacy record must never outlive the pairing it
-        // was minted from.
-        try? FileManager.default.removeItem(atPath: PairingStrengthener.legacyPairingFilePath)
         if let custom = customPairingFilePath {
             if custom != worktweaksURL.path && custom != airliftURL.path {
                 try? FileManager.default.removeItem(atPath: custom)

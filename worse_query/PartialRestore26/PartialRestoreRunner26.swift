@@ -71,9 +71,28 @@ enum PartialRestoreRunner26 {
             // Logging-gap fix: a refused Apply must leave a line in
             // the app Log, not just a message in the UI — the
             // 2026-12-10 device test exported a Log with zero Apply
-            // lines because this return never logged.
-            log("Apply refused: transport not ready (pairing file: \(transport.hasPairing ? "saved" : "missing"), VPN tunnel: \(transport.vpnUp ? "up" : "down"))")
-            return .failure(.message("Pairing file and VPN tunnel are required before a restore. Go to Sandbox → Utilities → Get Pairing File and connect your VPN app."))
+            // lines because this return never logged. The message
+            // names WHICH part is missing (pairing vs VPN): the
+            // 2026-12-10 test failed on the tunnel being down, and
+            // the old blanket message hid that.
+            let missing: String
+            let advice: String
+            switch (transport.hasPairing, transport.vpnUp) {
+            case (false, false):
+                missing = "pairing file is missing and the VPN tunnel is down"
+                advice = "Pairing file and VPN tunnel are required before a restore. Go to Sandbox → Utilities → Get Pairing File and connect your VPN app."
+            case (false, true):
+                missing = "pairing file is missing"
+                advice = "No pairing file saved. Go to Sandbox → Utilities → Get Pairing File and pair this iPhone first."
+            case (true, false):
+                missing = "the VPN tunnel is down (the loopback VPN is off)"
+                advice = "The loopback VPN is off. Connect your VPN app (e.g. Local Dev VPN) so the tunnel is up, then try again."
+            case (true, true):
+                missing = ""
+                advice = ""
+            }
+            log("Apply refused: transport not ready (\(missing))")
+            return .failure(.message(advice))
         }
         // KeepAlive is @MainActor but this runner blocks on a
         // background thread: create + start it on the main

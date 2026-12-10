@@ -14,56 +14,72 @@ A partial restore needs two things the iOS sandbox does not hand out:
 2. **A channel to `com.apple.mobilebackup2` on the phone itself**
    (the hard part — this document).
 
-## 2. The channel, as designed
+## 2. The channel, as reworked (2026-12-10)
+
+The first version of this engine spoke the pre-iOS-17 USB lockdownd
+path: plain TCP to port 62078 plus a mutual-TLS session with X.509
+certificates from a legacy pairing record. That was the wrong path
+on iOS 27 — the app's only pairing record is the iOS 17+
+RemotePairing record (identifier/private_key/public_key: keys only,
+no certificates), so every Apply failed before it connected, and
+demanding legacy certificates ("Strengthen Pairing") was the wrong
+requirement. The hand-rolled Swift transport
+(`Transport/PRELockdownClient`, `PRETLSSession`, `PREPairingRecord`,
+`PREPlistSocket`, `PREMobileBackup2Client`,
+`PREMobileBackup2FileProvider`) is deleted with it.
+
+The engine now uses the same transport the full backup/restore flow
+already uses — the WorkTweaks-owned Rust FFI
+(`rust-core/src/partial.rs`, `al_pre_*`):
 
 ```
-App (this engine) ──TCP──► tunnel endpoint ──► lockdownd (:62078)
-                                              └─ StartService ─► mobilebackup2
+App (PREEngine, Swift)
+  └─ al_pre_device_info / al_pre_fetch_file / al_pre_restore (Rust FFI)
+       └─ connect_tunnel (rust-core/src/connect.rs)
+            └─ RSD at port 49152 through the loopback VPN tunnel,
+               authenticated with the RemotePairing record's KEYS
+               (RPPairing pair-verify — no certificates anywhere)
+            └─ TLS-PSK tunnel → CDTunnel → userspace TCP adapter
+       └─ MobileBackup2Client (vendored `idevice` crate, DeviceLink
+          DL-array protocol) — the same client the full backup and
+          full restore already run on
 ```
 
-- **Framing** (`PREPlistSocket`): every message is a binary plist with
-  a 4-byte big-endian length prefix. This framing is shared by lockdownd
-  and mobilebackup2.
-- **Lockdown** (`PRELockdownClient`): plaintext QueryType → GetValue
-  (device identity) → StartSession (HostID + SystemBUID from the
-  pairing record). If the reply sets `EnableSessionSSL`, the client
-  opens a new mutual-TLS connection (pairing identity + root-cert trust,
-  `PRETLSSession`) and repeats the handshake. Then StartService
-  (`com.apple.mobilebackup2`) returns a port and `EnableServiceSSL`.
-  Identity creation: iOS has no `SecIdentityCreateWithCertificate`, so
-  the pairing cert + key are added to the app's keychain (labelled by
-  HostID) and the identity is fetched back with `SecItemCopyMatching`;
-  the identity is then bridged to the Network framework with
-  `sec_identity_create`, and the verify block evaluates the device's
-  certificate against the pairing root cert (via the `sec_trust_t` /
-  `SecTrust` bridge).
-- **MobileBackup2** (`PREMobileBackup2Client`): the client sends the
-  Restore request, then the device drives: it asks for files
-  (`DLMessageDownloadFiles`) and this engine answers each one with the
-  blob from the sparse backup (`DLMessageUploadFiles`). Status and
-  disconnect end the session; the phone reboots (normal on iOS 26).
-- **Current-file read** (`PREMobileBackup2FileProvider`): before Apply,
-  the engine asks mobilebackup2 for a backup and picks the needed files
-  out of what the device uploads, so plist features merge into the real
-  file. If the read fails, the engine REFUSES to apply (see §5).
+- **Device identity** (`al_pre_device_info`): lockdown GetValue over
+  the RSD tunnel — read-only, no backup, no restore, no device write.
+- **Current-file read** (`al_pre_fetch_file`): a mobilebackup2 Backup
+  exchange; the delegate keeps only the one wanted blob (matched by
+  fileID) in memory and sinks the rest. If the fetch fails, the
+  engine REFUSES to apply (see §5). Honest cost: the protocol has
+  no selective-file request, so with no previous Manifest.db offered
+  the device uploads its whole backup set for one file.
+- **Restore** (`al_pre_restore`): the vendored crate's
+  `restore_from_path` of the Swift-built sparse backup dir; the
+  device asks for `<SourceIdentifier>/...` paths and the delegate
+  serves them from the sparse dir (SourceIdentifier = the GUID in
+  the sparse backup's Info.plist). The phone reboots (normal on
+  iOS 26).
 
-## 3. How the app reaches lockdownd at all
+## 3. How the app reaches RSD at all
 
-An iOS app cannot open a socket to the phone's own lockdown service
-from inside its sandbox. The endpoint must be a **tunnel interface**:
+An iOS app cannot open a socket to the phone's own RSD service from
+inside its sandbox. The endpoint must be a **tunnel interface**:
 
 - **Option A (works today, no paid dev):** an external VPN app that
   presents a `utun` interface and routes the phone's own IP back to
-  itself (e.g. Local Dev VPN, if still obtainable). The engine dials
-  the tunnel gateway host (configurable `PREEndpoint`).
+  itself (e.g. Local Dev VPN, if still obtainable). The Rust
+  fallback list dials `10.7.0.1` first, then `10.7.0.2`, `10.7.0.3`,
+  `10.0.0.1`, `172.16.0.1` — no host is configured by the caller.
 - **Option B (needs paid Apple Developer):** a built-in packet-tunnel
   NetworkExtension in this app. That requires the packet-tunnel
   entitlement, which only a paid Developer Program membership grants.
   This repo has NO extension target in v0.1.0 — it is a documented
   future step, not a hidden dependency.
 
-`PREEndpoint` has no default host on purpose: the caller must say
-where the tunnel is. There is no "just connect to localhost" path.
+The tunnel must be up for any of this to work. That is architecture,
+not a bug. When it is down, RSD refuses the connection and Apply
+says so plainly ("the loopback VPN is off") — never again a
+pairing/certificates message.
 
 ## 4. What is known (public protocol knowledge)
 
@@ -72,8 +88,11 @@ where the tunnel is. There is no "just connect to localhost" path.
   SHA-1 of `domain + "-" + relativePath`, blob layout `xx/<fileID>`,
   flags 1 = file / 2 = directory. (Public format; verified against
   real backups in the past by the author of this engine's notes.)
-- Lockdown messages: QueryType, GetValue, StartSession, StartService;
-  StartSession reply carries `EnableSessionSSL` and `SessionID`.
+- RSD (iOS 17+): the phone's Remote Service Discovery on port 49152;
+  the RemotePairing record's keys authenticate the session
+  (RPPairing pair-verify); services (lockdown, mobilebackup2) are
+  started through RSD. No X.509 certificates are involved anywhere
+  on this path.
 - MobileBackup2 message names: `DLMessageDownloadFiles`,
   `DLMessageUploadFiles`, `DLMessageCreateDirectory`, `DLMessageRemove`,
   `DLMessageMoveFiles`, `DLMessageCopyItem`, `DLMessageGetFreeDiskSpace`,
@@ -86,32 +105,32 @@ where the tunnel is. There is no "just connect to localhost" path.
 
 ## 5. Open unknowns (to be settled by the first device test)
 
-1. **Restore request nesting.** Shape A (implemented): top-level
-   `MessageName: "Restore"` with `TargetIdentifier`,
-   `SourceIdentifier`, `RestoreOptions`. Shape B (alternative): a
-   `DLMessageProcessMessage` wrapping the same fields. The device's
-   reply decides; change only from the device log.
-2. **DownloadFiles request shape.** The device may ask by domain+path,
-   by fileID, or both. The client handles both; the log will show which
-   one arrives.
-3. **Current-file fetch (backup exchange).** The exact Backup request
-   shape, and whether the device streams its whole backup set or just
-   what is needed. The fetch is time-boxed (60 s default); if it does
-   not deliver, the engine refuses to apply rather than guessing.
-4. **TLS session upgrade.** Whether lockdownd accepts a fresh TLS
-   connection with a repeated StartSession (implemented) vs. requiring
-   an in-place upgrade of the plaintext connection (what
-   libimobiledevice does). If the fresh connection is rejected, the
-   client must be reworked to upgrade in place.
-5. **Directory rows in Manifest.db.** v1 writes directory rows with a
+The old unknowns about the hand-rolled Swift client (Restore
+request nesting, DownloadFiles request shape, TLS session upgrade,
+tunnel endpoint) are settled by the rework: the vendored `idevice`
+crate drives the DeviceLink protocol, and the Rust tunnel dials a
+known fallback list. What is NOT settled — nothing on the RSD path
+has run on a device yet:
+
+1. **RSD pair-verify with the app's RemotePairing record.** The
+   vendored crate's RPPairing path is the same code the full backup
+   flow uses, but the partial calls (`al_pre_*`) have not run on a
+   device. The first `al_pre_device_info` is the read-only proof.
+2. **Current-file fetch cost.** The device uploads its whole backup
+   set for one file (no selective-file request exists). Record how
+   long the fetch takes on the test phone; if it is too slow for
+   an Apply, the old-manifest trick (offer a previous Manifest.db
+   so the device sends only the diff) is the candidate fix.
+3. **Sparse restore acceptance.** Whether the device accepts the
+   crate's `restore_from_path` of a Swift-built sparse backup with
+   the GUID remap, and reboots. The served-files guard (>0) is the
+   Apply's confirmation.
+4. **Directory rows in Manifest.db.** v1 writes directory rows with a
    trailing slash (`Library/WebClips/`). If the device rejects the
    manifest, the slash is the first thing to check.
-6. **Info.plist `Version` "10.0".** The backup-format version the
+5. **Info.plist `Version` "10.0".** The backup-format version the
    device expects on iOS 26; if the device rejects the backup, this is
    a candidate.
-7. **Tunnel endpoint on iOS 26.** The exact host the tunnel presents
-   for lockdown (gateway IP vs. loopback). The harness's Probe step
-   settles it.
 
 ## 6. Safety rules (non-negotiable)
 
@@ -121,5 +140,6 @@ where the tunnel is. There is no "just connect to localhost" path.
   current-file fetch aborts the Apply.
 - UDID and serial number are never logged (only product type / iOS
   version / device name).
-- The pairing private key never leaves the Security framework and is
-  never written to disk by the engine.
+- No certificates are ever minted or required on this path; the
+  pairing private key never leaves the Rust FFI and is never written
+  to disk by the engine.

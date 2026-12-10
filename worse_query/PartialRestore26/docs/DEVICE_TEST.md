@@ -17,9 +17,9 @@ so. Until then its grade is code/CI — never present it as working.
 | Item | Grade | Note |
 |---|---|---|
 | Engine core (backup builder, fileIDs, Manifest.db) | `CI` | Logic validated against Python oracles locally; compiles on CI. |
-| Lockdown handshake + probe | `code` | Needs Probe step below. |
-| MobileBackup2 restore | `code` | Restore nesting is open unknown #1. |
-| Current-file fetch | `code` | Open unknown #3; engine refuses to apply until it works. |
+| RSD device identity (`al_pre_device_info`) | `code` | Read-only lockdown GetValue over the RSD tunnel; needs Step 2 below. |
+| MobileBackup2 restore (`al_pre_restore`) | `code` | Via the vendored `idevice` crate (same client as the full restore); needs Step 4. |
+| Current-file fetch (`al_pre_fetch_file`) | `code` | Open unknown #2 — whole-backup upload cost; engine refuses to apply until it works. |
 | 1. Disable Thermal | `code` | Payload logic done; needs Apply + reboot + check. |
 | 2. Enable Thermal | `code` | Reverse of #1; needs Apply + reboot + check. |
 | 3. Show supervision text | `code` | Needs Apply + reboot + Lock Screen check. |
@@ -32,9 +32,11 @@ so. Until then its grade is code/CI — never present it as working.
 
 - [ ] Phone is a TEST phone on iOS 26 (not the main phone, not iOS 27).
 - [ ] A tunnel is up (external VPN app presenting a `utun` interface).
-- [ ] A pairing plist is in the app's Documents folder
-      (`pairing.plist`: HostID, SystemBUID, HostCertificate,
-      HostPrivateKey, RootCertificate, RootPrivateKey — PEM strings).
+- [ ] A pairing file is in the app's Documents folder — the iOS 17+
+      RemotePairing record (identifier/private_key/public_key). That
+      is all the RSD path needs: NO certificates, NO legacy pairing
+      file, NO Strengthen step. (The old "export a legacy record"
+      requirement was wrong and is deleted.)
 - [ ] Install the v0.1.0 IPA from CI (unsigned — sign it with the
       test phone's usual method).
 
@@ -47,23 +49,30 @@ so. Until then its grade is code/CI — never present it as working.
       `876a63abe36aefe5888afe97a3d3fa5ff4786031`.
 - [ ] Send the full Log if the fileID differs or the build fails.
 
-## Step 2 — Lockdown probe (transport, read-only)
+## Step 2 — RSD device identity (transport, read-only)
 
-- [ ] Enter the tunnel host (e.g. `10.7.0.1`) and tap
-      "Probe Lockdown (QueryType)".
-- [ ] Expected: `OK lockdown: iPhoneXX,Y iOS 26.x (...) "..."`.
-- [ ] If it fails: send the Log. This settles open unknowns #4 (TLS
-      upgrade) and #7 (tunnel endpoint). Do NOT proceed to Apply
-      until the probe works.
+- [ ] With the tunnel UP, run any Apply's first step (or the
+      device-identity read): `al_pre_device_info` over RSD.
+- [ ] Expected: the device identity in the Log
+      (`iPhoneXX,Y iOS 26.x (...) "..."`), no host to enter, no TLS.
+- [ ] If it fails with "the loopback VPN is off", the tunnel is down
+      — connect the VPN app and retry. That message means the tunnel,
+      never the pairing file.
+- [ ] If it fails: send the Log. Do NOT proceed to Apply until the
+      identity read works.
 
 ## Step 3 — Current-file fetch (read-only)
 
 - [ ] (Harness step — added once Step 2 works.) Request the fetch of
       `ManagedPreferencesDomain / mobile/com.apple.springboard.plist`.
-- [ ] Record: how long it took, how many messages arrived, and
-      whether the file arrived. This settles open unknown #3.
-- [ ] If the device streams a whole backup set, note the time and
-      size — the fetch may need the old-manifest trick.
+- [ ] Record: how long it took, and whether the file arrived. This
+      settles open unknown #2. The device uploads its whole backup
+      set for this one file (no selective-file request exists in the
+      protocol), so the fetch takes as long as a backup upload does —
+      note the time; if it is too slow for an Apply, the
+      old-manifest trick is the candidate fix.
+- [ ] If the fetch fails, Apply refuses — that is the safety rule
+      working, not a bug. Send the Log.
 
 ## Step 4 — Per-feature Apply (one at a time, in order)
 
