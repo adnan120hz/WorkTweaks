@@ -30,7 +30,7 @@ struct AirliftWalletView: View {
 
     var body: some View {
         WTGlassPage {
-            introCard
+            introCard.wtMenuTopDropIn()
             scannerCard
 
             if engine.cards.isEmpty {
@@ -158,7 +158,7 @@ struct AirliftWalletView: View {
                         .foregroundStyle(.orange)
                 }
                 if !engine.hasVPN {
-                    Text(wtLang.tr("VPN tunnel is off. Connect WorkTweaks VPN in Sandbox → Utilities → Get Pairing File + VPN Status — flashing needs it."))
+                    Text(wtLang.tr("VPN tunnel is off. Connect WorkTweaks VPN in Sandbox → Utilities → WorkTweaks VPN — flashing needs it."))
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }

@@ -481,6 +481,7 @@ struct DisableOTAView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
             }
+            .wtMenuTopDropIn()
 
             // Fix round 3 integration: Before/After
             // (builder F) — below the description, above

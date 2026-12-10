@@ -134,10 +134,42 @@ struct TweaksView: View {
     /// Switches the TabView to the Sandbox tab (RootView owns the
     /// selection); used by the locked state's button.
     var onOpenSandbox: () -> Void
+    /// Switches the TabView to the Extra tab (RootView owns the
+    /// selection); used by the Aesthetic UI's Menus card.
+    var onOpenExtra: () -> Void
+    /// Switches the TabView to the Backup tab (RootView owns the
+    /// selection); used by the Aesthetic UI's Menus card.
+    var onOpenBackup: () -> Void
 
     @AppStorage("atomic_write") private var atomicWrite = true
     /// Master switch for this tab, flipped in the Sandbox tab.
     @AppStorage("wt.tweaksFeatureEnabled") private var tweaksEnabled = false
+    /// Tweaks UI choice, picked in the Sandbox tab (fix round 9,
+    /// item 9 — the UI menu is back): "new" = New UI (v8.0
+    /// library layout, the default), "aesthetic" = Aesthetic UI
+    /// (v7.0 two-column layout), "simple" = Simple UI (v1.0 list
+    /// layout, OldTweaksView). Applies to this tab only — every
+    /// other tab is untouched. Legacy values migrate: "old"
+    /// (the pre-v8.0 name for the v1 layout) reads as Simple,
+    /// "library" (the v6.0 name) reads as New.
+    @AppStorage("wt.tweaksUIVersion") private var uiVersionRaw = "new"
+
+    private enum TweaksUIVersion {
+        case newUI, aesthetic, simple
+    }
+
+    private var uiVersion: TweaksUIVersion {
+        switch uiVersionRaw {
+        case "aesthetic": return .aesthetic
+        case "simple", "old": return .simple
+        default: return .newUI
+        }
+    }
+
+    /// The section the Aesthetic UI shows (its Sections card
+    /// selects it). Scoped to that UI — the New UI browses by
+    /// category instead and never reads this.
+    @State private var aestheticSelectedSection: TweakSection = .all
     /// Mascot master switch (fix round 10, Task F): the locked
     /// page's Tweaky greeting hides when mascots are off.
     @AppStorage("wt.mascotsEnabled") private var mascotsEnabled = false
@@ -172,7 +204,27 @@ struct TweaksView: View {
         NavigationStack {
             Group {
                 if tweaksEnabled {
-                    libraryView
+                    // Fix round 9, item 9: the UI menu is back —
+                    // three switchable Tweaks UIs, picked in the
+                    // Sandbox tab (wt.tweaksUIVersion). Same
+                    // engine, same state, same actions; only the
+                    // layout differs.
+                    if uiVersion == .aesthetic {
+                        aestheticView
+                    } else if uiVersion == .simple {
+                        OldTweaksView(
+                            console: console,
+                            manager: manager,
+                            onInfo: showInfo(for:),
+                            onRevert: { showRevertConfirm = true },
+                            onSpoofingInfo: {
+                                infoTitle = wtLang.tr("Device Spoofing Info")
+                                infoMessage = wtLang.tr("Only spoof your device model if you want to download Apple Intelligence. This may break Face ID. If you decide to unspoof and want to keep Apple Intelligence, do NOT re-enter the Apple Intelligence & Siri menu in Settings.")
+                            }
+                        )
+                    } else {
+                        libraryView
+                    }
                 } else {
                     lockedView
                 }
@@ -180,13 +232,23 @@ struct TweaksView: View {
             // Locked ↔ unlocked switch animates instead of
             // snapping (v8.0 menu motion).
             .animation(.wtMenu, value: tweaksEnabled)
+            .animation(.wtMenu, value: uiVersionRaw)
             .navigationTitle("WorkTweaks")
-            // Always inline: the page carries its own header
-            // block (kicker + big title), so a large navigation
-            // title would duplicate it.
-            .navigationBarTitleDisplayMode(.inline)
+            // New UI / Simple UI: always inline — the New UI
+            // carries its own header block (kicker + big
+            // title), so a large navigation title would
+            // duplicate it, and the Simple UI is a plain List
+            // with its own sections. Aesthetic UI (v7.0):
+            // the large title, like v7.0 (inline only at
+            // Large Text, where the large title overlaps the
+            // first cards).
+            .navigationBarTitleDisplayMode(
+                uiVersion == .aesthetic && !dynamicTypeSize.wtIsLargeText ? .large : .inline
+            )
             .toolbar {
-                if tweaksEnabled {
+                // Search is a New/Aesthetic UI feature — the
+                // Simple UI (v1) never had it (v7.0 rule).
+                if tweaksEnabled && uiVersion != .simple {
                     ToolbarItem(placement: .navigationBarTrailing) {
                         Button {
                             SoundEffects.playTap()
@@ -413,6 +475,32 @@ struct TweaksView: View {
                                 value: burst
                             )
                     }
+                    // Fix round 9, item 10: the celebration
+                    // keeps all 36 emojis exactly as they are
+                    // (the array above is untouched) and adds
+                    // one big slanted word in the middle —
+                    // "Success", translated into all 20
+                    // languages via L("Success") (the overlay
+                    // is a separate window, so it reads the
+                    // shared language store directly instead
+                    // of the environment). Large black italic,
+                    // tipped a further −6° for the slanted
+                    // look, white with a dark shadow so it
+                    // reads over any background, springing in
+                    // just after the first emojis (0.15s).
+                    Text(L("Success"))
+                        .font(.system(size: 56, weight: .black).italic())
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.55), radius: 10, x: 0, y: 4)
+                        .rotationEffect(.degrees(-6))
+                        .scaleEffect(burst ? 1 : 0.1)
+                        .opacity(burst ? 1 : 0)
+                        .position(x: proxy.size.width * 0.5, y: proxy.size.height * 0.5)
+                        .animation(
+                            .spring(response: 0.55, dampingFraction: 0.55)
+                                .delay(0.15),
+                            value: burst
+                        )
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)
             }
@@ -560,6 +648,229 @@ struct TweaksView: View {
         }
         .scrollIndicators(.hidden)
         .background(Color(.systemGroupedBackground))
+    }
+
+    // MARK: - Aesthetic UI (v7.0 two-column layout)
+    //
+    // Fix round 9, item 9: the v7.0 Tweaks UI, recovered from
+    // the v7.0 tag — the two-column layout (a scrolling tweak
+    // column beside a fixed 150pt right column holding the
+    // identity card, the Sections picker and the Menus
+    // quick-access card), collapsing to one scrolling column
+    // at Large Text. Same cards, same toggles, same actions as
+    // the New UI: statusCard, warningCard, sectionCards(for:),
+    // actionsBlock and footerLinks are the current shared
+    // implementations; only identityMiniCard, sectionsCard,
+    // menusCard and menuRow are restored here (they were
+    // removed with the v8.0 revamp). The search toolbar stays
+    // (v7.0 had it); the large navigation title returns for
+    // this UI only (see the display-mode switch in body).
+
+    @ViewBuilder
+    private var aestheticView: some View {
+        if dynamicTypeSize.wtIsLargeText {
+            aestheticSingleColumnView
+        } else {
+            aestheticTwoColumnView
+        }
+    }
+
+    /// The Large Text layout: every card full-width in one
+    /// scrolling column, with bottom clearance taller than
+    /// the floating tab bar so the last card is never hidden
+    /// behind it.
+    private var aestheticSingleColumnView: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                identityMiniCard
+                sectionsCard
+                menusCard
+
+                statusCard
+
+                if manager.isEmpty || !manager.isValid {
+                    warningCard
+                }
+
+                if aestheticSelectedSection == .applyRevert {
+                    actionsBlock
+                        .transition(.opacity)
+                } else {
+                    sectionCards(for: aestheticSelectedSection)
+                        .transition(.opacity)
+                }
+
+                footerLinks
+
+                Color.clear.frame(height: 56)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 16)
+            .animation(.easeInOut(duration: 0.25), value: aestheticSelectedSection)
+        }
+        .scrollIndicators(.hidden)
+        .background(Color(.systemGroupedBackground))
+    }
+
+    private var aestheticTwoColumnView: some View {
+        HStack(alignment: .top, spacing: 12) {
+            ScrollView {
+                VStack(spacing: 12) {
+                    statusCard
+
+                    if manager.isEmpty || !manager.isValid {
+                        warningCard
+                    }
+
+                    if aestheticSelectedSection == .applyRevert {
+                        actionsBlock
+                            .transition(.opacity)
+                    } else {
+                        sectionCards(for: aestheticSelectedSection)
+                            .transition(.opacity)
+                    }
+
+                    footerLinks
+
+                    Color.clear.frame(height: 32)
+                }
+                .padding(.vertical, 16)
+                .animation(.easeInOut(duration: 0.25), value: aestheticSelectedSection)
+            }
+            .scrollIndicators(.hidden)
+
+            // The right column is filled top-to-bottom: a mini
+            // identity card at the top, the Sections card held in
+            // the middle by spacers, and a Menus quick-access card
+            // at the bottom. The column spans the full height of
+            // the row (driven by the ScrollView beside it) while
+            // the left column scrolls.
+            VStack(spacing: 0) {
+                identityMiniCard
+                Spacer(minLength: 0)
+                sectionsCard
+                Spacer(minLength: 0)
+                menusCard
+            }
+            .frame(width: 150)
+            .frame(maxHeight: .infinity)
+            .padding(.vertical, 16)
+        }
+        .padding(.horizontal, 16)
+        .background(Color(.systemGroupedBackground))
+    }
+
+    /// This build's version as recorded in the bundle
+    /// (CFBundleShortVersionString), e.g. "3.5".
+    private var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
+    }
+
+    // Mini identity card at the top of the right column: app
+    // name, version, device model, and iOS version + build.
+    // Quiet and display-only — no buttons.
+    private var identityMiniCard: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("WorkTweaks")
+                .font(.subheadline.weight(.semibold))
+            Text(wtLang.tr("Version %@", appVersion))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(machineName())
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(SupportInfo.deviceSummary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .wtGlassCard(cornerRadius: 16)
+    }
+
+    /// The Sections picker card: one row per section, the
+    /// selected one filled in the accent color.
+    private var sectionsCard: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(wtLang.tr("Sections"))
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 4)
+
+            ForEach(TweakSection.allCases) { section in
+                Button {
+                    SoundEffects.playTap()
+                    aestheticSelectedSection = section
+                } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: section.icon)
+                            .font(.subheadline)
+                            .foregroundStyle(aestheticSelectedSection == section ? Color.white : Color.accentColor)
+                            // minWidth, not fixed: at Large Text the
+                            // scaled icon needs more room.
+                            .frame(minWidth: 22)
+                        Text(section.title)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(aestheticSelectedSection == section ? Color.white : Color.primary)
+                            // Wrap to a second line instead of
+                            // truncating ("Dynamic I…") at Large Text.
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 9)
+                    .background(
+                        aestheticSelectedSection == section ? Color.accentColor : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(10)
+        .wtGlassCard(cornerRadius: 16)
+    }
+
+    // Menus quick-access card at the bottom of the right column:
+    // navigation rows styled like the Sections rows, but plain —
+    // they switch tabs instead of selecting a section. App Data
+    // lives in the Sandbox tab's Utilities menu.
+    private var menusCard: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(wtLang.tr("Menus"))
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 4)
+
+            menuRow(title: wtLang.tr("App Data"), systemImage: "folder") { onOpenSandbox() }
+            menuRow(title: "CacheExtra", systemImage: "key") { onOpenExtra() }
+            menuRow(title: wtLang.tr("Backup"), systemImage: "externaldrive.badge.timemachine") { onOpenBackup() }
+        }
+        .padding(10)
+        .wtGlassCard(cornerRadius: 16)
+    }
+
+    private func menuRow(title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: { SoundEffects.playTap(); action() }) {
+            HStack(spacing: 9) {
+                Image(systemName: systemImage)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.accentColor)
+                    .frame(minWidth: 22)
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     /// The search capsule: a glass pill that opens the

@@ -22,15 +22,6 @@ struct RootView: View {
     /// a reinstall, which wipes the app's defaults). A new key for
     /// v2.0, so everyone sees the new Welcome once after updating.
     @AppStorage("wt.welcomeV2Seen") private var welcomeSeen = false
-    /// Fix round 5, item 2: the Welcome intro entrance
-    /// replays on EVERY launch — deliberately plain @State,
-    /// NOT @AppStorage: it resets when the process starts,
-    /// so the replay shows once per launch and never
-    /// persists. (Persisting it is exactly what made the
-    /// intro play once.) It gates only the replay overlay
-    /// below; the once-only setup gating still lives on
-    /// wt.welcomeV2Seen above and is untouched.
-    @State private var welcomeReplayDone = false
     @State private var selectedTab: AppTab = .sandbox
     /// Armed only after the tab view has finished its first
     /// appearance pass. TabView writes its initial selection back
@@ -51,25 +42,25 @@ struct RootView: View {
                 // app opens only after the sequence.
                 IntroView { welcomeSeen = true }
             } else if SupportInfo.isSupported {
-                // 2. Supported build → the app itself, with
-                // the Welcome intro entrance replayed once
-                // per launch on top of it (fix round 5,
-                // item 2 — WelcomeIntroReplayView). The replay
-                // is an overlay, so the tab view loads
-                // underneath at launch and the animation
-                // costs no load time. This is NOT the intro
-                // gate: IntroGating never runs here,
-                // wt.welcomeV2Seen is untouched, and no
-                // backup prompt appears.
+                // 2. Supported build → the app itself. The
+                // Welcome NEVER appears here: it is once-only
+                // behind wt.welcomeV2Seen above (fix round 9,
+                // item 5 — the round-5 WelcomeIntroReplayView
+                // overlay that reproduced the Welcome page on
+                // every launch is deleted; the user reported
+                // it kept appearing and it must show exactly
+                // once, at first install). No replay, no
+                // overlay: the tab view IS the screen on later
+                // launches, and the only motion left is the
+                // main content's own entrance (the per-tab
+                // hero drop-in, fix round 9 item 7) — no
+                // Welcome page, no Get Started button, ever.
+                // The overlay's removal is also the fix round
+                // 9, item 6 handover fix: the tab view no
+                // longer loads underneath a fading Welcome
+                // overlay, so the menus can never show through
+                // behind or before the intro again.
                 tabView
-                    .overlay {
-                        if !welcomeReplayDone {
-                            WelcomeIntroReplayView {
-                                withAnimation(.introLiquid) { welcomeReplayDone = true }
-                            }
-                            .transition(.opacity)
-                        }
-                    }
             } else {
                 // 3. Unsupported build → no tab UI, ever.
                 UnsupportedView()
@@ -115,7 +106,9 @@ struct RootView: View {
                 .tag(AppTab.sandbox)
 
             TweaksView(console: console, manager: gestalt,
-                       onOpenSandbox: { selectedTab = .sandbox })
+                       onOpenSandbox: { selectedTab = .sandbox },
+                       onOpenExtra: { selectedTab = .extra },
+                       onOpenBackup: { selectedTab = .backup })
                 .tabItem { Label("Tweaks", systemImage: "slider.horizontal.3") }
                 .tag(AppTab.tweaks)
 

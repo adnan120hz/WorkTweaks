@@ -612,6 +612,7 @@ struct FullBackupBrowserView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
             }
+            .wtMenuTopDropIn()
 
             if !didLoad && loadError == nil {
                 WTSectionCard {
@@ -1160,6 +1161,7 @@ struct FullBackupFileDetailView: View {
                     }
                 }
             }
+            .wtMenuTopDropIn()
 
             if blobMissing {
                 WTSectionCard {
@@ -1597,6 +1599,7 @@ struct FullBackupAddFileSheet: View {
                         .buttonStyle(.plain)
                     }
                 }
+                .wtMenuTopDropIn()
 
                 if let message {
                     WTSectionCard {
@@ -1815,6 +1818,7 @@ struct FullBackupCreateFolderSheet: View {
                             .padding(.vertical, 11)
                     }
                 }
+                .wtMenuTopDropIn()
 
                 if let message {
                     WTSectionCard {

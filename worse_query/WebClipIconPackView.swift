@@ -324,6 +324,7 @@ struct IconPackView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
             }
+            .wtMenuTopDropIn()
 
             WTSectionCard {
                 IconPackBeforeAfterView()

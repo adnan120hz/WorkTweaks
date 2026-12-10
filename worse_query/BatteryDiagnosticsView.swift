@@ -19,6 +19,7 @@ struct BatteryDiagnosticsView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
             }
+            .wtMenuTopDropIn()
 
             WTSectionCard(header: wtLang.tr("Live thermal state")) {
                 HStack {

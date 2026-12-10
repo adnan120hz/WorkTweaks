@@ -36,9 +36,9 @@ struct TransportGateCard: View {
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     gateRow(ready: status.hasPairing, label: "Pairing file", detail: status.hasPairing ? "Saved" : "Not found — pair this iPhone first")
-                    gateRow(ready: status.vpnUp, label: "VPN tunnel", detail: status.vpnUp ? "Connected" : "Not on — connect WorkTweaks VPN in Sandbox → Utilities → Get Pairing File + VPN Status")
+                    gateRow(ready: status.vpnUp, label: "VPN tunnel", detail: status.vpnUp ? "Connected" : "Not on — connect WorkTweaks VPN in Sandbox → Utilities → WorkTweaks VPN")
                 }
-                Text("Go to Sandbox → Utilities → Get Pairing File + VPN Status to fix both, then come back and tap Refresh.")
+                Text("Go to Sandbox → Utilities → Get Pairing File and WorkTweaks VPN to fix both, then come back and tap Refresh.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

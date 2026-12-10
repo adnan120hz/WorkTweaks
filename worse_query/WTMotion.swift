@@ -258,6 +258,84 @@ struct WTScrollReveal: ViewModifier {
     }
 }
 
+// MARK: - Menu-switch top drop-in (fix round 9, item 7)
+//
+// The top-only gravity motion from the user's tab-switch
+// video (Sandbox → Extra → Backup): when the menu changes,
+// ONLY the top part — the page header (kicker + big title +
+// subtitle) — drops in from the top with the intro's liquid
+// blur clearing and a slight gravity scale (0.96 → 1.0,
+// anchored at the top so it settles downward), on the same
+// `.introLiquid` spring. The rest of the page does NOT get
+// a new animation: the cards keep their existing scroll
+// reveal, and the scroll itself keeps the round-4 scroll
+// scale exactly as it is (the user ordered the scroll
+// animation untouched — "animasi scroll ke atas ke bawah ga
+// usah di ubah pake yang udah ada aja"). So this modifier
+// is for top elements only (WTPageHeader, the Sandbox
+// header, and the top block of pushed menu pages) — never
+// for a whole page, never for scrolling content.
+//
+// Same replay rule as the hero drop-in: the state resets
+// when the view disappears, so the top drops in again on
+// every menu switch, tab switch, push and pop. Same blur
+// settle: the blur filter leaves the layer ~1.15s after
+// appearance, when its radius is already ~0.
+
+struct WTMenuTopDropIn: ViewModifier {
+    var delay: Double = 0
+
+    @State private var active = false
+    /// True once the entrance spring has settled — the
+    /// blur filter can then leave the layer entirely.
+    @State private var blurSettled = false
+    /// Guards the settle timer against a quick disappear
+    /// + re-appear: a stale timer must not strip the blur
+    /// mid-entrance.
+    @State private var appearGeneration = 0
+
+    func body(content: Content) -> some View {
+        Group {
+            if blurSettled {
+                // Entrance finished: same offset/opacity/
+                // scale, no blur filter at all — the header
+                // scrolls as a plain layer from here on.
+                content
+                    .offset(y: active ? 0 : -28)
+                    .opacity(active ? 1 : 0)
+                    .scaleEffect(active ? 1.0 : 0.96, anchor: .top)
+                    .animation(.introLiquid.delay(delay), value: active)
+            } else {
+                content
+                    .offset(y: active ? 0 : -28)
+                    .opacity(active ? 1 : 0)
+                    .scaleEffect(active ? 1.0 : 0.96, anchor: .top)
+                    .blur(radius: active ? 0 : 10)
+                    .animation(.introLiquid.delay(delay), value: active)
+            }
+        }
+        .onAppear {
+            appearGeneration += 1
+            let generation = appearGeneration
+            blurSettled = false
+            active = true
+            // The spring's response is 0.65s; +0.5s margin
+            // covers its settle tail (damping 0.85 overshoots
+            // slightly). At that point the radius is ~0, so
+            // dropping the filter is invisible.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.65 + delay + 0.5) {
+                if generation == appearGeneration && active {
+                    blurSettled = true
+                }
+            }
+        }
+        .onDisappear {
+            active = false
+            blurSettled = false
+        }
+    }
+}
+
 extension View {
     /// Full intro hero entrance (offset −28, opacity, blur
     /// 10 → 0, `.introLiquid` spring), replayed on every
@@ -265,6 +343,19 @@ extension View {
     /// elements — not for lists of cards.
     func wtHeroDropIn(delay: Double = 0) -> some View {
         modifier(WTHeroDropIn(delay: delay))
+    }
+
+    /// Menu-switch top motion (fix round 9, item 7): the
+    /// top of a menu drops in from above with the intro's
+    /// liquid blur clearing and a gravity scale (0.96 →
+    /// 1.0, anchored at the top), on the `.introLiquid`
+    /// spring, replayed on every appearance. TOP ONLY —
+    /// apply it to a page header or a pushed page's top
+    /// block, never to a whole page and never to scrolling
+    /// content (the scroll animation stays the round-4
+    /// one, untouched).
+    func wtMenuTopDropIn(delay: Double = 0) -> some View {
+        modifier(WTMenuTopDropIn(delay: delay))
     }
 
     /// Scroll reveal for a section card or block: drops in

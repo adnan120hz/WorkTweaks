@@ -438,6 +438,7 @@ struct ShowSupervisionModeView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
             }
+            .wtMenuTopDropIn()
 
             if SupervisionLock.requiresPhotoBackup || SupervisionLock.requiresStateBackup {
                 WTSectionCard {
@@ -562,6 +563,7 @@ struct DisableSupervisionModeView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
             }
+            .wtMenuTopDropIn()
 
             if SupervisionLock.requiresPhotoBackup || SupervisionLock.requiresStateBackup {
                 WTSectionCard {

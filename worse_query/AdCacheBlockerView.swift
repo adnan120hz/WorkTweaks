@@ -22,6 +22,7 @@ struct AdCacheBlockerView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
             }
+            .wtMenuTopDropIn()
 
             WTSectionCard(header: wtLang.tr("Scan")) {
                 VStack(alignment: .leading, spacing: 8) {

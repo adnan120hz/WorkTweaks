@@ -8,10 +8,10 @@
 // swift for the mechanism and the StosVPN license), so Apply no
 // longer needs any external VPN app at all.
 //
-// How it is turned on: Sandbox → Utilities → Get Pairing File +
-// VPN Status → WorkTweaks VPN → Connect. The first connect shows
-// iOS's system VPN consent dialog. The tunnel is MANUAL only —
-// it never auto-starts on launch.
+// How it is turned on: Sandbox → Utilities → WorkTweaks VPN →
+// Connect. The first connect shows iOS's system VPN consent
+// dialog. The tunnel is MANUAL only — it never auto-starts on
+// launch.
 //
 // What it provides: a utun interface at 10.7.1.1/24 with a single
 // included route, the peer 10.7.0.1/32 (gateway 10.7.0.1). The
@@ -22,16 +22,36 @@
 // and the transport all see the built-in tunnel exactly as they
 // saw Local Dev VPN's — no gate change was needed.
 //
-// Honest constraint: starting the tunnel needs the VPN
-// entitlement (com.apple.developer.networking.networkextension,
-// packet-tunnel-provider) in this build's provisioning profile
-// — a paid Apple Developer account. The CI build is unsigned
-// (CODE_SIGNING_ALLOWED=NO), so it cannot validate the
-// entitlement; the tunnel only runs when the user signs with a
-// profile carrying it, exactly as LocalDevVPN itself required.
-// When the entitlement (or VPN permission) is missing, start()
-// fails and lastError says so plainly — the UI never shows the
-// tunnel as connected when it is not.
+// FIX ROUND 9, item 1 — the "permission denied" diagnosis,
+// from the actual evidence (fix8 IPA + the fresh Log exported
+// 2026-12-10 18:26 WIB):
+//   * The fix8 IPA is UNSIGNED (no embedded.mobileprovision,
+//     no _CodeSignature at all) — the CI build is unsigned
+//     (CODE_SIGNING_ALLOWED=NO), so the built .app carries NO
+//     entitlements of its own. The signed app gets its
+//     entitlements from the provisioning profile the user signs
+//     with (Signed Apps / Feather / ZSign).
+//   * The repo DOES declare the entitlement, both sides:
+//     worse_query/worse_query.entitlements and
+//     WorkTweaksVPN/WorkTweaksVPN.entitlements both list
+//     com.apple.developer.networking.networkextension =
+//     [packet-tunnel-provider], and the extension's Info.plist
+//     declares the packet-tunnel point identifier — so there
+//     is no missing declaration left to add in the repo.
+//   * `loadAllFromPreferences` fails with "permission denied"
+//     exactly when the SIGNED app lacks that entitlement —
+//     i.e. the profile used to sign the build does not carry
+//     the Personal VPN capability on the App IDs. No code in
+//     the repo can grant it: the precise fix is on the signing
+//     side (named in full by the error strings below), and
+//     this file now says so instead of a bare "permission
+//     denied".
+//   * The fresh Log proved the second half of the bug: it has
+//     ZERO VPN lines — no VPN step or error ever reached the
+//     app Log, so the failure could not be diagnosed from it.
+//     Every step below now prints a "[VPN] …" line (Console
+//     captures stdout into the in-app Log and WorkTweaks.log),
+//     so the next failure can be diagnosed from the Log.
 
 import Combine
 import Foundation
@@ -42,7 +62,7 @@ final class WorkTweaksVPNManager: ObservableObject {
     static let shared = WorkTweaksVPNManager()
 
     /// The utun interface address (what VPNTunnelStatus detects
-    /// and the PairingView status card shows when connected).
+    /// and the VPN Status display shows when connected).
     static let tunnelInterfaceIP = "10.7.1.1"
     /// The gateway the restore transport dials.
     static let gatewayIP = "10.7.0.1"
@@ -58,6 +78,10 @@ final class WorkTweaksVPNManager: ObservableObject {
 
     private var manager: NETunnelProviderManager?
     private var statusObserver: NSObjectProtocol?
+    /// Last status written to the Log — refreshStatus only
+    /// logs when it changes, so the Log is not spammed by
+    /// every status notification.
+    private var lastLoggedStatus: NEVPNStatus?
 
     private init() {
         // The singleton lives for the app lifetime, so the
@@ -75,10 +99,15 @@ final class WorkTweaksVPNManager: ObservableObject {
     var isConnected: Bool { status == .connected }
 
     /// Re-read the manager status. Called on status-change
-    /// notifications and from the PairingView refresh.
+    /// notifications and from the VPN Status refresh.
+    /// Logs only when the status actually changed.
     func refreshStatus() {
         if let manager {
             status = manager.connection.status
+        }
+        if status != lastLoggedStatus {
+            lastLoggedStatus = status
+            Self.log("status: \(Self.describeStatus(status))")
         }
     }
 
@@ -87,19 +116,28 @@ final class WorkTweaksVPNManager: ObservableObject {
     /// carries the reason and the UI shows it.
     func start() {
         lastError = nil
+        Self.log("start requested (tunnel \(Self.tunnelInterfaceIP), gateway \(Self.gatewayIP))")
         loadManager { [weak self] manager in
-            guard let self, let manager else { return }
+            guard let self, let manager else {
+                self?.log("start aborted — no VPN manager (load/save failed, see above)")
+                return
+            }
             self.manager = manager
             self.refreshStatus()
             guard manager.connection.status != .connected,
-                  manager.connection.status != .connecting else { return }
+                  manager.connection.status != .connecting else {
+                Self.log("already \(Self.describeStatus(manager.connection.status)) — nothing to do")
+                return
+            }
             let options: [String: NSObject] = [
                 "TunnelDeviceIP": Self.tunnelInterfaceIP as NSObject,
                 "TunnelFakeIP": Self.gatewayIP as NSObject,
             ]
             do {
                 try manager.connection.startVPNTunnel(options: options)
+                Self.log("startVPNTunnel accepted — waiting for the tunnel to come up")
             } catch {
+                Self.log("startVPNTunnel failed: \(Self.describeNSError(error))")
                 self.lastError = Self.describeStartError(error)
             }
         }
@@ -108,8 +146,80 @@ final class WorkTweaksVPNManager: ObservableObject {
     /// Disconnect the built-in tunnel.
     func stop() {
         lastError = nil
+        Self.log("stop requested")
         manager?.connection.stopVPNTunnel()
         refreshStatus()
+    }
+
+    // MARK: - Logging (fix round 9, item 1)
+
+    /// One "[VPN] …" line into the app Log (Console captures
+    /// stdout, so it lands in the in-app Log and in the
+    /// exported WorkTweaks.log). Every load/save/start/stop
+    /// step and error goes through here — the fix8 build
+    /// logged nothing, so its "permission denied" could not
+    /// be diagnosed from the Log at all.
+    private static func log(_ line: String) {
+        print("[VPN] \(line)")
+    }
+
+    private static func describeNSError(_ error: Error) -> String {
+        let nsError = error as NSError
+        return "\(nsError.domain) code \(nsError.code): \(nsError.localizedDescription)"
+    }
+
+    private static func describeStatus(_ status: NEVPNStatus) -> String {
+        switch status {
+        case .invalid: return "invalid"
+        case .disconnected: return "disconnected"
+        case .connecting: return "connecting"
+        case .connected: return "connected"
+        case .reasserting: return "reasserting"
+        case .disconnecting: return "disconnecting"
+        @unknown default: return "unknown (\(status.rawValue))"
+        }
+    }
+
+    // MARK: - Precise errors (fix round 9, item 1)
+
+    /// True when the failure is the missing-entitlement case:
+    /// NEVPNError.configurationPermissionDenied, a POSIX
+    /// EPERM, or the "permission denied" wording itself.
+    /// `loadAllFromPreferences` / `saveToPreferences` /
+    /// `startVPNTunnel` all fail this way when the signed
+    /// app lacks the packet-tunnel entitlement.
+    private static func isPermissionDenied(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NEVPNErrorDomain
+            && nsError.code == NEVPNError.configurationPermissionDenied.rawValue {
+            return true
+        }
+        if nsError.domain == NSPOSIXErrorDomain && nsError.code == 1 {
+            return true
+        }
+        return nsError.localizedDescription.lowercased().contains("permission denied")
+    }
+
+    /// The exact signing step that fixes a permission-denied
+    /// failure. The entitlement IS declared in this repo (both
+    /// .entitlements files) — the unsigned CI build just cannot
+    /// carry it, so it has to come from the profile the IPA is
+    /// signed with. Never a bare "permission denied" again.
+    private static let entitlementFix =
+        "Fix: in your paid Apple Developer account, enable the Personal VPN capability on the App IDs cc.forcequit.worse-query and cc.forcequit.worse-query.vpn, regenerate the provisioning profile, then re-sign this IPA with that profile. The CI build is unsigned, so the VPN entitlement can only come from the signing profile."
+
+    private static func describeLoadError(_ error: Error) -> String {
+        if isPermissionDenied(error) {
+            return "Could not load the VPN configuration: permission denied — this build was signed without the VPN entitlement (com.apple.developer.networking.networkextension, packet-tunnel-provider). \(entitlementFix)"
+        }
+        return "Could not load the VPN configuration: \(describeNSError(error))"
+    }
+
+    private static func describeSaveError(_ error: Error) -> String {
+        if isPermissionDenied(error) {
+            return "Could not save the VPN configuration: permission denied — this build was signed without the VPN entitlement (com.apple.developer.networking.networkextension, packet-tunnel-provider). \(entitlementFix)"
+        }
+        return "Could not save the VPN configuration: \(describeNSError(error))"
     }
 
     /// The entitlement-missing case, in plain language.
@@ -118,12 +228,13 @@ final class WorkTweaksVPNManager: ObservableObject {
     /// denied); anything else is reported verbatim.
     private static func describeStartError(_ error: Error) -> String {
         let nsError = error as NSError
-        if nsError.domain == NEVPNErrorDomain
-            && (nsError.code == NEVPNError.configurationInvalid.rawValue
-                || nsError.code == NEVPNError.configurationDisabled.rawValue) {
-            return "Could not start WorkTweaks VPN — this build was signed without the VPN entitlement (com.apple.developer.networking.networkextension, packet-tunnel-provider). Sign with a paid Apple Developer account profile that carries it."
+        if isPermissionDenied(error)
+            || (nsError.domain == NEVPNErrorDomain
+                && (nsError.code == NEVPNError.configurationInvalid.rawValue
+                    || nsError.code == NEVPNError.configurationDisabled.rawValue)) {
+            return "Could not start WorkTweaks VPN — this build was signed without the VPN entitlement (com.apple.developer.networking.networkextension, packet-tunnel-provider). \(entitlementFix)"
         }
-        return "Could not start WorkTweaks VPN: \(error.localizedDescription)"
+        return "Could not start WorkTweaks VPN: \(describeNSError(error))"
     }
 
     // MARK: - Manager persistence
@@ -135,31 +246,39 @@ final class WorkTweaksVPNManager: ObservableObject {
             completion?(manager)
             return
         }
+        Self.log("loadAllFromPreferences…")
         NETunnelProviderManager.loadAllFromPreferences { [weak self] managers, error in
             Task { @MainActor in
                 guard let self else { return }
                 if let error {
-                    self.lastError = "Could not load the VPN configuration: \(error.localizedDescription)"
+                    Self.log("loadAllFromPreferences failed: \(Self.describeNSError(error))")
+                    self.lastError = Self.describeLoadError(error)
                     completion?(nil)
                     return
                 }
+                let count = managers?.count ?? 0
+                Self.log("loaded \(count) saved configuration(s)")
                 if let existing = managers?.first(where: {
                     ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == Self.providerBundleID
                 }) {
+                    Self.log("found saved WorkTweaks VPN configuration")
                     self.manager = existing
                     self.refreshStatus()
                     completion?(existing)
                     return
                 }
+                Self.log("no saved WorkTweaks VPN configuration — creating and saving one")
                 let created = Self.makeManager()
                 created.saveToPreferences { [weak self] saveError in
                     Task { @MainActor in
                         guard let self else { return }
                         if let saveError {
-                            self.lastError = "Could not save the VPN configuration: \(saveError.localizedDescription)"
+                            Self.log("saveToPreferences failed: \(Self.describeNSError(saveError))")
+                            self.lastError = Self.describeSaveError(saveError)
                             completion?(nil)
                             return
                         }
+                        Self.log("saved new WorkTweaks VPN configuration")
                         self.manager = created
                         self.refreshStatus()
                         completion?(created)

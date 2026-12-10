@@ -22,6 +22,7 @@ struct TutorialsView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
             }
+            .wtMenuTopDropIn()
 
             WTSectionCard(header: wtLang.tr("Guide A — Install with iLoader (Desktop)"), footer: wtLang.tr("Free Apple ID installs expire after about 7 days — reinstall with iLoader to renew.")) {
                 VStack(alignment: .leading, spacing: 0) {

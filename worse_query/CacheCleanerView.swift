@@ -55,6 +55,7 @@ struct CacheCleanerView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
             }
+            .wtMenuTopDropIn()
 
             if !appData.containers.isEmpty {
                 WTSectionCard(header: wtLang.tr("Apps")) {
@@ -133,6 +134,7 @@ struct CacheCleanerDetailView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
             }
+            .wtMenuTopDropIn()
 
             if let message = manager.statusMessage {
                 WTSectionCard {

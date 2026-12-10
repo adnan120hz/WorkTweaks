@@ -57,6 +57,7 @@ struct WiFiShareView: View {
                     }
                 }
             }
+            .wtMenuTopDropIn()
 
             if server.isRunning {
                 WTSectionCard(header: wtLang.tr("Sign In"), footer: wtLang.tr("The browser asks for these credentials once, then remembers them for the session.")) {

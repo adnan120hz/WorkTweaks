@@ -2,11 +2,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 import Darwin
 
-// MARK: - Get Pairing File + VPN Status (v6.1)
+// MARK: - Get Pairing File (v6.1)
 //
 // Lives in Sandbox → Utilities, below Cache Data Cleaner.
-// The pairing file + WorkTweaks VPN tunnel are the transport
-// Airlift needs to reach the device.
+// The pairing file is the transport Airlift needs to reach
+// the device.
 //
 // Status is a dot: green = ready, gray = not ready.
 //   Get Pairing File — green when a pairing file is saved in
@@ -15,15 +15,13 @@ import Darwin
 //     Settings › Privacy & Security › Developer Mode › Pair
 //     with WorkTweaks; or Import Pairing File, a manual .plist
 //     import from the computer. Gray when none.
-//   VPN Tunnel — green when the built-in WorkTweaks VPN
-//     tunnel is up (a utun interface on 10.7.x.x). Gray when
-//     not connected. Fix round 8, item 6: the tunnel lives in
-//     WorkTweaks itself (WorkTweaksVPNManager + the
-//     WorkTweaksVPN packet-tunnel extension) — the external
-//     Local Dev VPN app is no longer needed at all.
 //
-// The photo backup/restore does NOT need either of these —
-// it is local only.
+// Fix round 9, item 3: this page is pairing ONLY now. The
+// VPN menu (Connect/Disconnect) and the VPN status display
+// moved to their own page, WorkTweaks VPN (VPNView.swift) —
+// the user ordered the VPN menu and the VPN status kept
+// separate. The photo backup/restore does NOT need either
+// of these — it is local only.
 
 /// Where the pairing file lives (Documents, both canonical copies).
 /// The canonical name is worktweaks_pairing.plist; the old
@@ -144,18 +142,19 @@ enum VPNTunnelStatus {
 struct PairingView: View {
     @EnvironmentObject private var wtLang: WTLangStore
     @StateObject private var pairing = PairingController.shared
-    @ObservedObject private var vpn = WorkTweaksVPNManager.shared
     @State private var statusMessage: String?
     @State private var showPairingImporter = false
     @State private var hasPairing = PairingStore.hasPairingFile
-    @State private var tunnelUp = VPNTunnelStatus.isTunnelUp
-    @State private var tunnelAddresses: [String] = VPNTunnelStatus.tunnelAddresses
 
     var body: some View {
         WTGlassPage {
             introCard
+                // Fix round 9, item 7: the top part drops in
+                // with the menu-switch gravity motion (see
+                // WTMotion.swift) — the top only, never the
+                // whole page, never the scroll.
+                .wtMenuTopDropIn()
             pairingCard
-            vpnCard
             if let statusMessage {
                 Text(statusMessage)
                     .font(.caption)
@@ -165,12 +164,11 @@ struct PairingView: View {
             }
             Color.clear.frame(height: 60)
         }
-        // Pairing/VPN status cards animate instead of
+        // Pairing status card animates instead of
         // snapping (v8.0 menu motion).
         .animation(.wtMenu, value: hasPairing)
-        .animation(.wtMenu, value: tunnelUp)
         .animation(.wtMenu, value: statusMessage != nil)
-        .navigationTitle(wtLang.tr("Get Pairing File + VPN Status"))
+        .navigationTitle(wtLang.tr("Get Pairing File"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { refresh() }
         .fileImporter(
@@ -202,9 +200,6 @@ struct PairingView: View {
 
     private func refresh() {
         hasPairing = PairingStore.hasPairingFile
-        tunnelUp = VPNTunnelStatus.isTunnelUp
-        tunnelAddresses = VPNTunnelStatus.tunnelAddresses
-        vpn.refreshStatus()
     }
 
     /// Imports a pairing file (.plist) picked by the user:
@@ -247,9 +242,9 @@ struct PairingView: View {
     private var introCard: some View {
         WTSectionCard {
             VStack(alignment: .leading, spacing: 6) {
-                Text(wtLang.tr("Get Pairing File + VPN Status"))
+                Text(wtLang.tr("Get Pairing File"))
                     .font(.headline)
-                Text(wtLang.tr("The pairing file + WorkTweaks VPN tunnel are the transport Airlift uses to reach the device. Green = ready, gray = not ready."))
+                Text(wtLang.tr("The pairing file is the transport Airlift uses to reach the device. Green = ready, gray = not ready. The VPN tunnel lives on its own page, WorkTweaks VPN."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -328,77 +323,17 @@ struct PairingView: View {
         }
     }
 
-    // MARK: VPN Tunnel — the built-in WorkTweaks VPN
-
-    private var vpnCard: some View {
-        WTSectionCard(header: wtLang.tr("VPN Tunnel")) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
-                    statusDot(isReady: tunnelUp)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(wtLang.tr("WorkTweaks VPN"))
-                            .font(.subheadline.weight(.semibold))
-                        Text(tunnelUp
-                             ? wtLang.tr("Connected%@", tunnelAddresses.isEmpty ? "" : ": \(tunnelAddresses.joined(separator: ", "))")
-                             : wtLang.tr("Not connected."))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                if tunnelUp {
-                    Button(wtLang.tr("Disconnect")) {
-                        SoundEffects.playTap()
-                        vpn.stop()
-                        refresh()
-                    }
-                    .buttonStyle(.bordered)
-                } else {
-                    Button(wtLang.tr("Connect")) {
-                        SoundEffects.playTap()
-                        vpn.start()
-                        // The tunnel connects asynchronously;
-                        // refresh now for the spinner state and
-                        // again once the status notification lands.
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { refresh() }
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-                if let vpnError = vpn.lastError {
-                    Text(vpnError)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Button(wtLang.tr("Refresh Status")) {
-                    SoundEffects.playTap()
-                    refresh()
-                }
-                .buttonStyle(.bordered)
-                Text(wtLang.tr("Built into WorkTweaks — no separate VPN app needed. The tunnel shows as a utun interface on 10.7.x.x (gateway 10.7.0.1)."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                // Fix round 8, item 6: the built-in VPN needs
-                // the VPN entitlement in this build's
-                // provisioning (paid Apple Developer account).
-                // The tunnel only runs when the build was
-                // signed with a profile carrying it — the same
-                // requirement Local Dev VPN itself had. If
-                // Connect fails, the build was signed without it.
-                Text(wtLang.tr("The built-in VPN needs the VPN entitlement in this build's provisioning (paid Apple Developer account). If Connect fails, the build was signed without it."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-        }
+    /// Green dot = ready, gray dot = not ready.
+    /// Shared with VPNView (same file's neighbour page):
+    /// the status dot reads the same way on both pages.
+    static func statusDot(isReady: Bool) -> some View {
+        Circle()
+            .fill(isReady ? Color.green : Color.gray.opacity(0.5))
+            .frame(width: 12, height: 12)
     }
 
     /// Green dot = ready, gray dot = not ready.
     private func statusDot(isReady: Bool) -> some View {
-        Circle()
-            .fill(isReady ? Color.green : Color.gray.opacity(0.5))
-            .frame(width: 12, height: 12)
+        Self.statusDot(isReady: isReady)
     }
 }

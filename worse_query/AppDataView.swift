@@ -111,6 +111,7 @@ struct AppDataView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
             }
+            .wtMenuTopDropIn()
 
             // Via Airlift: resolve containers one bundle ID at a
             // time over the pairing + VPN tunnel. Shown only in

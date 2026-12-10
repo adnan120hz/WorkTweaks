@@ -33,7 +33,7 @@ struct AirliftPasscodeView: View {
 
     var body: some View {
         WTGlassPage {
-            modeCard
+            modeCard.wtMenuTopDropIn()
 
             if !engine.hasPairingFile || !engine.hasVPN {
                 pairingWarningCard
@@ -184,7 +184,7 @@ struct AirliftPasscodeView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(wtLang.tr("Blocked — pairing / VPN not ready"))
                         .font(.subheadline.weight(.semibold))
-                    Text(wtLang.tr("Flashing needs a pairing file and the VPN tunnel. Pair first and connect the VPN in Sandbox → Utilities → Get Pairing File + VPN Status, then come back here."))
+                    Text(wtLang.tr("Flashing needs a pairing file and the VPN tunnel. Pair first and connect the VPN in Sandbox → Utilities → Get Pairing File and WorkTweaks VPN, then come back here."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

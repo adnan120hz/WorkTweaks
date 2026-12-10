@@ -22,6 +22,7 @@ struct CrashDiagnosticsView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
             }
+            .wtMenuTopDropIn()
 
 
             WTSectionCard(header: wtLang.tr("Reports (%d)", manager.reports.count)) {

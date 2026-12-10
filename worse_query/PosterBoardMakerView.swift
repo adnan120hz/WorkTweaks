@@ -101,6 +101,7 @@ struct PosterBoardMakerView: View {
                     .disabled(isBuilding)
                 }
             }
+            .wtMenuTopDropIn()
 
             if pickedVideoURL != nil {
                 WTSectionCard(header: wtLang.tr("Video")) {

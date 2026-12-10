@@ -461,7 +461,7 @@ final class FullBackupManager: ObservableObject {
             return
         }
         guard isTransportReady else {
-            startRefusal = "Pairing file and VPN tunnel are required before a full backup. Go to Sandbox → Utilities → Get Pairing File + VPN Status."
+            startRefusal = "Pairing file and VPN tunnel are required before a full backup. Go to Sandbox → Utilities → Get Pairing File and WorkTweaks VPN."
             print("[FullBackup] start refused (transport not ready)")
             return
         }
@@ -657,7 +657,7 @@ final class FullBackupManager: ObservableObject {
             return
         }
         guard isTransportReady else {
-            restoreError = "Pairing file and VPN tunnel are required before a restore. Go to Sandbox → Utilities → Get Pairing File + VPN Status."
+            restoreError = "Pairing file and VPN tunnel are required before a restore. Go to Sandbox → Utilities → Get Pairing File and WorkTweaks VPN."
             print("[FullBackup] restore refused (transport not ready)")
             return
         }

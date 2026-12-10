@@ -785,6 +785,7 @@ extension WTStrings {
         "Stopped": "Geldituta",
         "Stored as text.": "Testu gisa gordeta.",
         "Subtype": "Azpimota",
+        "Success": "Arrakasta",
         "Supervision": "Gainbegiratzea",
         "Support": "Laguntza",
         "Supported": "Onartuta",

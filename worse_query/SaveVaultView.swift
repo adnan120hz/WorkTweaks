@@ -51,6 +51,7 @@ struct SaveVaultView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
             }
+            .wtMenuTopDropIn()
 
             WTSectionCard(header: wtLang.tr("Pick an app")) {
                 if appData.isScanning {

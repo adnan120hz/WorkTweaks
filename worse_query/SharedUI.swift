@@ -144,6 +144,18 @@ struct WTGlassPage<Content: View>: View {
     /// trailing-closure calls (`WTGlassPage { ... }`)
     /// keep compiling.
     var scrollScaleEffect: Bool = false
+    /// Mascots at the top and bottom edges of the menu
+    /// (fix round 9, item 8): a full strip of eight friends
+    /// above the first card and below the last card, in
+    /// their own reserved rows — they never overlap text or
+    /// content and are never clipped. True by default: every
+    /// menu gets them; a page that is not a menu (an editor
+    /// sheet) can pass false. The rows render nothing at
+    /// all while mascots are off (WTCardMascotRow hides
+    /// itself), so pages are byte-identical until the user
+    /// turns mascots on. Declared before `content` for the
+    /// same trailing-closure reason as scrollScaleEffect.
+    var edgeMascots: Bool = true
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @ViewBuilder let content: () -> Content
@@ -151,7 +163,22 @@ struct WTGlassPage<Content: View>: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                // Fix round 9, item 8: mascots at the TOP
+                // edge of the menu — eight friends in their
+                // own reserved row above the first card.
+                if edgeMascots {
+                    WTCardMascotRow(variant: 1)
+                }
+
                 content()
+
+                // Fix round 9, item 8: mascots at the BOTTOM
+                // edge of the menu — eight friends in their
+                // own reserved row below the last card, above
+                // the tab-bar clearance.
+                if edgeMascots {
+                    WTCardMascotRow(variant: 3)
+                }
 
                 // Bottom clearance so the last card is never
                 // hidden behind the floating tab bar — taller
@@ -257,15 +284,33 @@ struct WTPageHeader: View {
     var title: String
     var subtitle: String
     /// One mascot friend peeking from the header's trailing
-    /// side. Nil keeps the header text-only.
+    /// side. Nil keeps the header text-only. Fix round 9,
+    /// item 8: the header's LEADING side shows the next
+    /// friend in the rotation too (see leadingFriend), so
+    /// the menu has mascots at both edges of its top.
     var friend: MascotFriendKind? = nil
 
     /// Mascot master switch (fix round 10, Task F): the header
     /// friend hides with the rest of the mascots when off.
     @AppStorage("wt.mascotsEnabled") private var mascotsEnabled = false
 
+    /// The friend at the header's leading side: the next
+    /// kind after `friend` in the rotation, so the two
+    /// sides never show the same character.
+    private var leadingFriend: MascotFriendKind? {
+        guard let friend else { return nil }
+        let all = MascotFriendKind.allCases
+        let idx = all.firstIndex(of: friend) ?? 0
+        return all[(idx + 1) % all.count]
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
+            if let leadingFriend, mascotsEnabled {
+                MascotFriendView(kind: leadingFriend, size: 30)
+                    .padding(.top, 4)
+                    .allowsHitTesting(false)
+            }
             VStack(alignment: .leading, spacing: 6) {
                 Text(kicker)
                     .font(.system(size: 13, weight: .semibold))
@@ -288,10 +333,12 @@ struct WTPageHeader: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // Item 19: the header is the page hero — it drops in
-        // with the full intro treatment (offset −28, opacity,
-        // blur 10 → 0, `.introLiquid` spring) on every
+        // with the menu-switch gravity motion (fix round 9,
+        // item 7: offset −28, opacity, blur 10 → 0, gravity
+        // scale 0.96 → 1.0, `.introLiquid` spring) on every
         // appearance: tab switch, push, pop, cover dismiss.
-        .wtHeroDropIn()
+        // Top only — never the whole page, never the scroll.
+        .wtMenuTopDropIn()
     }
 }
 

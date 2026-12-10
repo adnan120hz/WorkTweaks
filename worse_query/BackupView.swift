@@ -250,6 +250,7 @@ struct BackupDetailView: View {
                         .padding(.vertical, 9)
                 }
             }
+            .wtMenuTopDropIn()
 
             WTSectionCard(footer: wtLang.tr("Rewrites the entire MobileGestalt.plist from this backup. A device restart is required after restoring.")) {
                 Button(role: .destructive) {

@@ -100,6 +100,7 @@ struct VoiceMemosAIView: View {
                     }
                 }
             }
+            .wtMenuTopDropIn()
 
             if case .ready = engine.recordingsState, !engine.recordings.isEmpty {
                 WTSectionCard {

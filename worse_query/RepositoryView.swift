@@ -131,6 +131,7 @@ struct RepositoryView: View {
                 }
                 .buttonStyle(.plain)
             }
+            .wtMenuTopDropIn()
 
             if entries.isEmpty {
                 WTSectionCard {

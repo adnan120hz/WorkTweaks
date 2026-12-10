@@ -501,7 +501,7 @@ enum WebClipRestoreRunner {
         // so this check is safe off the main thread.
         let transport = TransportGate.check()
         guard transport.isReady else {
-            return .failure(.message("Pairing file and VPN tunnel are required before a restore. Go to Sandbox → Utilities → Get Pairing File + VPN Status."))
+            return .failure(.message("Pairing file and VPN tunnel are required before a restore. Go to Sandbox → Utilities → Get Pairing File and WorkTweaks VPN."))
         }
         guard !apps.isEmpty else {
             return .failure(.message("Select at least one app to theme."))

@@ -48,7 +48,7 @@ struct PosterBoardView: View {
 
     var body: some View {
         WTGlassPage {
-            statusCard
+            statusCard.wtMenuTopDropIn()
 
             if let result = manager.lastResult {
                 WTSectionCard {

@@ -1406,7 +1406,7 @@ actor WTPartialRestoreTransport {
         guard VPNTunnelStatus.isTunnelUp else {
             throw WTTransportError.message(
                 "Loopback tunnel not detected (no utun interface on 10.7.x.x). " +
-                "Connect the WorkTweaks VPN first (Sandbox → Utilities → Get Pairing File + VPN Status).")
+                "Connect the WorkTweaks VPN first (Sandbox → Utilities → WorkTweaks VPN).")
         }
         log("tunnel up (\(VPNTunnelStatus.tunnelAddresses.joined(separator: ", ")))")
     }

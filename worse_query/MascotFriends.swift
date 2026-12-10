@@ -121,16 +121,21 @@ private struct IPhoneSymbol: View {
 // MARK: - Card mascot row
 
 /// The friends' home on a card: one centred row of the
-/// four friends, in their OWN strip below the card's
+/// eight friends, in their OWN strip below the card's
 /// content — a different lineup in each card, the lineup
 /// rotating with `variant` so no two cards show the same
-/// arrangement:
+/// arrangement. Eight friends (fix round 9, item 4 — the
+/// user ordered more mascot friends; the strip used to
+/// show four): a rotating window of eight over the five
+/// mascot slots, so the artworks repeat (only the Apple
+/// logo and two iPhone symbols exist) — that is intended,
+/// not a bug:
 ///
-/// - variant 0: star, tweaky, cloud, cat
-/// - variant 1: tweaky, cloud, cat, rocket
-/// - variant 2: cloud, cat, rocket, star
-/// - variant 3: cat, rocket, star, tweaky
-/// - variant 4: rocket, star, tweaky, cloud
+/// - variant 0: star, tweaky, cloud, cat, rocket, star, tweaky, cloud
+/// - variant 1: tweaky, cloud, cat, rocket, star, tweaky, cloud, cat
+/// - variant 2: cloud, cat, rocket, star, tweaky, cloud, cat, rocket
+/// - variant 3: cat, rocket, star, tweaky, cloud, cat, rocket, star
+/// - variant 4: rocket, star, tweaky, cloud, cat, rocket, star, tweaky
 ///
 /// (in row order, left to right). This REPLACES the old
 /// WTCardCornerFriends overlay (fix round 6, item 3):
@@ -158,15 +163,16 @@ struct WTCardMascotRow: View {
 
     @AppStorage("wt.mascotsEnabled") private var mascotsEnabled = false
 
-    /// The four friends for a variant, in row order
-    /// (left to right) — a rotating window over the five
-    /// mascot slots, so every card shows a different
-    /// lineup. Also used by the intro (WelcomeView),
-    /// which rotates the lineup with the page.
+    /// The eight friends for a variant, in row order
+    /// (left to right) — a rotating window of eight over
+    /// the five mascot slots, so every card shows a
+    /// different lineup. Also used by the intro
+    /// (WelcomeView), which rotates the lineup with the
+    /// page and shows the first six.
     static func kinds(for variant: Int) -> [MascotFriendKind] {
         let all = MascotFriendKind.allCases
         let start = ((variant % all.count) + all.count) % all.count
-        return (0..<4).map { all[(start + $0) % all.count] }
+        return (0..<8).map { all[(start + $0) % all.count] }
     }
 
     var body: some View {

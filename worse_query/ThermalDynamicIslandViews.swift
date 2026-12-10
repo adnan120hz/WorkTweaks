@@ -404,6 +404,7 @@ struct DisableThermalView: View {
                 wtLang.tr("Overheating is bad for the IC (the chip) and can damage it permanently."),
                 wtLang.tr("After disabling thermal protection, battery may show as an unknown part in Settings."),
             ])
+            .wtMenuTopDropIn()
 
             if ThermalDILock.requiresPhotoBackup || ThermalDILock.requiresThermalBackup {
                 WTSectionCard {
@@ -458,6 +459,7 @@ struct EnableThermalView: View {
             ThermalDIWarningCard(extraCaveats: [
                 wtLang.tr("Thermal backup saves your current thermal state so Enable Thermal can restore it later."),
             ])
+            .wtMenuTopDropIn()
 
             WTSectionCard {
                 VStack(alignment: .leading, spacing: 6) {
@@ -518,6 +520,7 @@ struct DisableDynamicIslandView: View {
     var body: some View {
         WTGlassPage {
             ThermalDIWarningCard()
+            .wtMenuTopDropIn()
 
             if ThermalDILock.requiresPhotoBackup || ThermalDILock.requiresThermalBackup {
                 WTSectionCard {

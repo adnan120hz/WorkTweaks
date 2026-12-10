@@ -32,6 +32,7 @@ struct AllDataChangedView: View {
                     }
                 }
             }
+            .wtMenuTopDropIn()
 
             if entries.isEmpty {
                 WTSectionCard(header: wtLang.tr("History")) {

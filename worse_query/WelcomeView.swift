@@ -87,17 +87,20 @@ struct WelcomeView: View {
             // icon and the page titles.
             .padding(.top, 40)
 
-            // Four mascots — Tweaky plus his friends, a
-            // different character in each corner, the lineup
+            // Six mascots — Tweaky plus his friends, a
+            // different character in each spot, the lineup
             // rotating with the page (WTCardMascotRow's
             // rotation, fix round 1) so every page shows a
-            // different four of the five — never the old
-            // uniform 4x-Tweaky frame. Decoration only, never
-            // intercepting taps. The top pair sits in the band
-            // the TabView's top padding leaves open; the
-            // bottom pair floats just above the floating pill
-            // and dots. Hidden entirely when mascots are off
-            // (fix round 10, Task F). The intro keeps its
+            // different six of the five slots — never the old
+            // uniform 4x-Tweaky frame. Three across the top
+            // band, three across the bottom (fix round 9,
+            // item 4 — more friends in the intro too; four
+            // used to sit one per corner). Decoration only,
+            // never intercepting taps. The top row sits in
+            // the band the TabView's top padding leaves open;
+            // the bottom row floats just above the floating
+            // pill and dots. Hidden entirely when mascots are
+            // off (fix round 10, Task F). The intro keeps its
             // corners (fix round 6, item 3): unlike the
             // cards, the intro HAS reserved bands top and
             // bottom, so the friends never sit on text here.
@@ -108,12 +111,16 @@ struct WelcomeView: View {
                     MascotFriendView(kind: kinds[0], size: 30)
                     Spacer()
                     MascotFriendView(kind: kinds[1], size: 30)
+                    Spacer()
+                    MascotFriendView(kind: kinds[2], size: 30)
                 }
                 Spacer()
                 HStack {
-                    MascotFriendView(kind: kinds[2], size: 30)
-                    Spacer()
                     MascotFriendView(kind: kinds[3], size: 30)
+                    Spacer()
+                    MascotFriendView(kind: kinds[4], size: 30)
+                    Spacer()
+                    MascotFriendView(kind: kinds[5], size: 30)
                 }
             }
             .padding(.horizontal, 14)

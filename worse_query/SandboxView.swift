@@ -37,6 +37,13 @@ struct SandboxView: View {
     /// stays locked until this is turned on. Shared with the
     /// Tweaks tab gate via the same AppStorage key.
     @AppStorage("wt.tweaksFeatureEnabled") private var tweaksEnabled = false
+    /// Tweaks UI choice (fix round 9, item 9 — the UI menu is
+    /// back): "new" = New UI (v8.0 library layout, default),
+    /// "aesthetic" = Aesthetic UI (v7.0 two-column layout),
+    /// "simple" = Simple UI (v1.0 list layout). Same key the
+    /// Tweaks tab reads, so the choice survives relaunch.
+    /// Legacy "old" reads as Simple in the Tweaks tab.
+    @AppStorage("wt.tweaksUIVersion") private var tweaksUIVersion = "new"
     /// UI sounds on/off (v5.1): soft tap on menus and
     /// features, soft swipe on tab switches. On by default.
     @AppStorage("wt.soundEffectsEnabled") private var soundEffectsEnabled = true
@@ -73,9 +80,10 @@ struct SandboxView: View {
     /// Sandbox-local header: mirrors WTPageHeader exactly
     /// (same layout and fonts: 13pt semibold kicker with
     /// 1.5 tracking in the accent color, 34pt bold title,
-    /// 15pt secondary subtitle, .rocket friend at
-    /// top-trailing shown only when mascots are on). The
-    /// ONLY difference: the title row is an HStack with the
+    /// 15pt secondary subtitle, mascot friends at BOTH
+    /// sides — fix round 9, item 8: .tweaky leading,
+    /// .rocket trailing, shown only when mascots are on).
+    /// The ONLY difference: the title row is an HStack with the
     /// pill-shaped button sitting tight beside the big
     /// title (v8.0 fix round 2: no wide gap between title
     /// and pill). The pill shows "Premium" (with a
@@ -85,6 +93,11 @@ struct SandboxView: View {
     /// changes, so no other tab's header is affected.
     private var sandboxHeader: some View {
         HStack(alignment: .top, spacing: 12) {
+            if mascotsEnabled {
+                MascotFriendView(kind: .tweaky, size: 30)
+                    .padding(.top, 4)
+                    .allowsHitTesting(false)
+            }
             VStack(alignment: .leading, spacing: 6) {
                 Text("WORKTWEAKS • SANDBOX")
                     .font(.system(size: 13, weight: .semibold))
@@ -148,9 +161,11 @@ struct SandboxView: View {
                 // Subscriptions pill on the same line as the
                 // title. Sandbox-only; WTPageHeader in
                 // SharedUI.swift is untouched.
-                // Item 19: same hero drop-in as WTPageHeader
-                // (full intro treatment, replays per appearance).
-                sandboxHeader.wtHeroDropIn()
+                // Item 19: same top drop-in as WTPageHeader
+                // (fix round 9, item 7: the menu-switch
+                // gravity motion — top only, never the whole
+                // page, never the scroll).
+                sandboxHeader.wtMenuTopDropIn()
 
                 // Front door identity: app icon, name, and this
                 // device's support status — v7.0 themed header:
@@ -324,6 +339,29 @@ struct SandboxView: View {
                         Divider()
                             .padding(.vertical, 4)
 
+                        // Tweaks UI choice (fix round 9, item 9 —
+                        // the UI menu is back): New UI is the
+                        // current v8.0 library layout, Aesthetic
+                        // UI is the v7.0 two-column layout, Simple
+                        // UI is the v1.0 list layout. Applies to
+                        // the Tweaks tab only.
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(lang.tr("Tweaks UI"))
+                                .font(.subheadline.weight(.semibold))
+                            Picker(lang.tr("Tweaks UI"), selection: $tweaksUIVersion) {
+                                Text(lang.tr("New UI")).tag("new")
+                                Text(lang.tr("Aesthetic UI")).tag("aesthetic")
+                                Text(lang.tr("Simple UI")).tag("simple")
+                            }
+                            .pickerStyle(.segmented)
+                            Text(lang.tr("Applies to the Tweaks tab only."))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Divider()
+                            .padding(.vertical, 4)
+
                         // UI sounds — soft tap on menus and
                         // features, soft swipe on tab switches.
                         VStack(alignment: .leading, spacing: 6) {
@@ -355,6 +393,7 @@ struct SandboxView: View {
                     // Master switch and sounds toggle
                     // animate instead of snapping (v8.0).
                     .animation(.wtMenu, value: tweaksEnabled)
+                    .animation(.wtMenu, value: tweaksUIVersion)
                     .animation(.wtMenu, value: soundEffectsEnabled)
                     .animation(.wtMenu, value: mascotsEnabled)
                 }
@@ -523,8 +562,19 @@ struct SandboxView: View {
 
                 WTSectionCard(header: lang.tr("Pairing & Airlift"), headerIcon: "airplane") {
                     VStack(alignment: .leading, spacing: 0) {
-                        utilityRow(lang.tr("Get Pairing File + VPN Status"), systemImage: "key.fill") {
+                        // Fix round 9, item 3: the pairing file
+                        // and the VPN are separate menus now —
+                        // the VPN menu (controls) and the VPN
+                        // status (readout) live on their own
+                        // page, WorkTweaks VPN, instead of
+                        // sharing one combined page with the
+                        // pairing file.
+                        utilityRow(lang.tr("Get Pairing File"), systemImage: "key.fill") {
                             PairingView()
+                        }
+                        Divider().padding(.leading, 14)
+                        utilityRow(lang.tr("WorkTweaks VPN"), systemImage: "network") {
+                            VPNView()
                         }
                         Divider().padding(.leading, 14)
                         utilityRow("Airlift", systemImage: "airplane") {
@@ -703,6 +753,7 @@ struct SandboxEscapePage: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 11)
             }
+            .wtMenuTopDropIn()
 
             WTSectionCard(header: lang.tr("Escape")) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -795,6 +846,7 @@ struct PathEnumerationPage: View {
                 }
                 .disabled(path.isEmpty)
             }
+            .wtMenuTopDropIn()
         }
         .navigationTitle(lang.tr("Path Enumeration"))
         .navigationBarTitleDisplayMode(.inline)
@@ -849,6 +901,7 @@ struct AppGroupPage: View {
                     }
                 }
             }
+            .wtMenuTopDropIn()
         }
         .navigationTitle("App Group")
         .navigationBarTitleDisplayMode(.inline)
