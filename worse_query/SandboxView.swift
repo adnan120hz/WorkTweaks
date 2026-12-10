@@ -179,18 +179,20 @@ struct SandboxView: View {
                                 // keep the row on one line (shrinking
                                 // slightly at large Dynamic Type)
                                 // instead of wrapping or truncating.
-                                Text("WorkTweaks")
+                                // The lineLimit / minimumScaleFactor
+                                // go OUTSIDE the parens: they are
+                                // View-level modifiers (Text has no
+                                // minimumScaleFactor of its own), so
+                                // chaining them inside the Text + Text
+                                // concatenation breaks it — the `+`
+                                // needs both sides to be Text.
+                                // Inside the parens it is one Text
+                                // with mixed fonts, exactly as before.
+                                (Text("WorkTweaks")
                                     .font(.title3.weight(.semibold))
                                 + Text(" v\(appVersion)")
                                     .font(.system(size: 34, weight: .bold))
-                                    // foregroundColor (not
-                                    // foregroundStyle) so the
-                                    // concatenation stays a Text —
-                                    // foregroundStyle returns a
-                                    // View, and then lineLimit /
-                                    // minimumScaleFactor below
-                                    // cannot type-check as Text.
-                                    .foregroundColor(lang.theme.accent)
+                                    .foregroundStyle(lang.theme.accent))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                                 Text(lang.language.versionLabel)
