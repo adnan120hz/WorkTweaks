@@ -80,9 +80,9 @@ struct SandboxView: View {
     /// 15pt secondary subtitle, .rocket friend at
     /// top-trailing shown only when mascots are on). The
     /// ONLY difference: the title row is an HStack with the
-    /// big title on the left and a pill-shaped button on
-    /// the right, vertically centered on the same line as
-    /// the title. The pill shows "Premium" (with a
+    /// pill-shaped button sitting tight beside the big
+    /// title (v8.0 fix round 2: no wide gap between title
+    /// and pill). The pill shows "Premium" (with a
     /// checkmark seal) when unlocked, otherwise "Get
     /// Subscriptions", and opens the same subscriptions
     /// sheet. Sandbox-only — nothing in SharedUI.swift
@@ -94,11 +94,10 @@ struct SandboxView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .tracking(1.5)
                     .foregroundStyle(Color.accentColor)
-                HStack {
+                HStack(spacing: 8) {
                     Text("Sandbox")
                         .font(.system(size: 34, weight: .bold))
                         .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
                     Button {
                         SoundEffects.playTap()
                         showSubscriptions = true
@@ -116,6 +115,7 @@ struct SandboxView: View {
                         .background(Color.accentColor.opacity(0.12), in: Capsule())
                     }
                     .buttonStyle(.plain)
+                    Spacer(minLength: 0)
                 }
                 Text(supportLine)
                     .font(.system(size: 15))
@@ -230,13 +230,15 @@ struct SandboxView: View {
                             .padding(.leading, 14)
 
                         // Compact device details, from the same data
-                        // the support gate already computes.
+                        // the support gate already computes. Rows
+                        // only (v8.0 fix round 2): the front-photo
+                        // preview is gone — it showed the wrong
+                        // phone (iPhone 16e) for this device.
                         VStack(alignment: .leading, spacing: 6) {
                             deviceInfoRow(lang.tr("Model"), machineName())
                             deviceInfoRow(lang.tr("iOS Version"), SupportInfo.deviceVersion)
                             deviceInfoRow(lang.tr("Build"), SupportInfo.deviceBuild)
                             deviceInfoRow(lang.tr("Support"), supportValue)
-                            DeviceFrontPhotoView()
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
@@ -396,9 +398,9 @@ struct SandboxView: View {
                     }
                 }
 
-                WTSectionCard(header: lang.tr("Partial Restore"), headerIcon: "arrow.triangle.2.circlepath") {
+                WTSectionCard(header: lang.tr("v8.0 Feature"), headerIcon: "arrow.triangle.2.circlepath") {
                     VStack(alignment: .leading, spacing: 0) {
-                        utilityRow(lang.tr("Disable Thermal"), systemImage: "thermometer") {
+                        highRiskUtilityRow(lang.tr("Disable Thermal"), systemImage: "thermometer") {
                             DisableThermalView()
                         }
                         Divider().padding(.leading, 14)
@@ -406,7 +408,7 @@ struct SandboxView: View {
                             EnableThermalView()
                         }
                         Divider().padding(.leading, 14)
-                        utilityRow(lang.tr("Disable Dynamic Island"), systemImage: "iphone") {
+                        highRiskUtilityRow(lang.tr("Disable Dynamic Island"), systemImage: "iphone") {
                             DisableDynamicIslandView()
                         }
                         Divider().padding(.leading, 14)
@@ -414,8 +416,35 @@ struct SandboxView: View {
                             ShowSupervisionModeView()
                         }
                         Divider().padding(.leading, 14)
-                        utilityRow(lang.tr("iOS 18 Icon Pack"), systemImage: "square.grid.2x2") {
-                            IconPackView()
+                        utilityRow(lang.tr("Disable Supervision Mode"), systemImage: "eye.slash") {
+                            DisableSupervisionModeView()
+                        }
+                        Divider().padding(.leading, 14)
+                        if isPremium {
+                            utilityRow(lang.tr("iOS 18 Icon Pack"), systemImage: "square.grid.2x2") {
+                                IconPackView()
+                            }
+                        } else {
+                            // Locked 100% (v8.0 fix round 2): the
+                            // row must NOT open at all for
+                            // non-subscribers — no NavigationLink,
+                            // no in-menu lock card. Same treatment
+                            // as the Disable Full Liquid Glass
+                            // "(PC only)" row above: a static row
+                            // with a lock icon and no chevron.
+                            // Only subscribers reach IconPackView.
+                            HStack(spacing: 10) {
+                                RowIcon(systemImage: "square.grid.2x2")
+                                Text(lang.tr("iOS 18 Icon Pack"))
+                                    .font(.subheadline)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                                Image(systemName: "lock.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 13)
                         }
                     }
                 }
@@ -535,6 +564,42 @@ struct SandboxView: View {
         } label: {
             HStack(spacing: 10) {
                 Label(title, systemImage: systemImage)
+                    .font(.subheadline)
+                    // Wrap the label instead of truncating it at
+                    // Large Text.
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+    }
+
+    /// Same as utilityRow, but with a red HIGH RISK badge at
+    /// the FRONT of the row label (v8.0 fix round 2). Used
+    /// for Disable Thermal and Disable Dynamic Island — the
+    /// badge sits next to the feature name in the Sandbox
+    /// list, before it, so the risk is visible at a glance.
+    private func highRiskUtilityRow<Destination: View>(_ title: String, systemImage: String, @ViewBuilder destination: () -> Destination) -> some View {
+        NavigationLink {
+            destination()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: systemImage)
+                    .font(.subheadline)
+                Text(lang.tr("HIGH RISK"))
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Color.red, in: Capsule())
+                Text(title)
                     .font(.subheadline)
                     // Wrap the label instead of truncating it at
                     // Large Text.
@@ -751,8 +816,10 @@ struct AppGroupPage: View {
 // name text only (no flag graphics). Tapping one switches
 // the language immediately — the whole app re-translates
 // and re-themes with no restart. The System row carries
-// the iOS Settings globe (a real SF Symbol, no PNG) and
-// shows the resolved language underneath.
+// a grey Settings-style icon (a real SF Symbol gear on a
+// grey rounded background, like the iOS Settings app icon
+// — no PNG, nothing redrawn) and shows the resolved
+// language underneath.
 
 struct LanguagePickerSheet: View {
     @EnvironmentObject private var lang: WTLangStore
@@ -770,18 +837,21 @@ struct LanguagePickerSheet: View {
                         } label: {
                             HStack(spacing: 12) {
                                 if language == .system {
-                                    // The iOS Settings Language &
-                                    // Region row uses a globe: the
-                                    // real SF Symbol, not drawn
-                                    // artwork. No PNG for this row.
-                                    // Picker rows are otherwise
-                                    // text-only (no flag graphics),
-                                    // so the globe sits at the
-                                    // leading edge in the same
+                                    // Grey Settings-style icon (v8.0
+                                    // fix round 2): a real SF Symbol
+                                    // gear, white on a grey rounded
+                                    // square, like the iOS Settings
+                                    // app icon. No PNG, nothing
+                                    // redrawn or guessed. Picker rows
+                                    // are otherwise text-only (no
+                                    // flag graphics), so the icon sits
+                                    // at the leading edge in the same
                                     // HStack, at row-text size.
-                                    Image(systemName: "globe")
+                                    Image(systemName: "gear")
                                         .font(.body)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(.white)
+                                        .frame(width: 28, height: 28)
+                                        .background(Color.gray, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(lang.tr("System"))
                                             .foregroundStyle(.primary)

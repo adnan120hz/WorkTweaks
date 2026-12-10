@@ -19,9 +19,9 @@ import SwiftUI
 // Enable Dynamic Island flow — the DI menu directs the
 // user to the Tweaks menu to re-enable it.
 
-// MARK: - Shared warning + credit card
+// MARK: - Shared warning card
 
-/// HIGH RISK label, Nugget credit, iOS support, safety
+/// HIGH RISK label, iOS support, safety
 /// caveats, and the iOS 27 warnings + restore-mode image.
 /// Shown at the top of every thermal/DI menu. The iOS 27
 /// block (both all-caps warnings + the RestoreMode image)
@@ -47,10 +47,6 @@ struct ThermalDIWarningCard: View {
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(.red)
                 }
-                Text(wtLang.tr("Method by Nugget (leminlimez) — AGPL-3.0"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
                 Text(wtLang.tr("Supports iOS 17.0 to iOS 27.3 developer beta 1."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -385,6 +381,7 @@ struct DisableThermalView: View {
         WTGlassPage {
             ThermalDIWarningCard(extraCaveats: [
                 wtLang.tr("Disabling thermal protection can make your iPhone overheat. Use it at your own risk."),
+                wtLang.tr("Overheating is bad for the IC (the chip) and can damage it permanently."),
                 wtLang.tr("On A15 and newer iPhones, thermal throttling may only be partially disabled."),
                 wtLang.tr("After disabling thermal protection, battery may show as an unknown part in Settings."),
             ])
@@ -490,7 +487,7 @@ struct EnableThermalView: View {
 // MARK: - Disable Dynamic Island menu
 
 /// Shares the Disable Thermal lock/backup flow (same
-/// boxes, same rules). HIGH RISK label, Nugget credit,
+/// boxes, same rules). HIGH RISK label,
 /// iOS support, Find My + transport caveats, iOS 27
 /// warnings + restore-mode image. NO separate Enable
 /// Dynamic Island flow: the menu directs the user to the

@@ -94,15 +94,15 @@ enum SupervisionBackupStore {
         return meta
     }
 
-    /// The revert target for a future Hide Supervision
-    /// Mode menu (not built in this part — see
-    /// PATCHES-A.md §4): saved bytes when present, else
-    /// the single-key fallback (key=false).
+    /// The revert target for Disable Supervision Mode
+    /// (DisableSupervisionModeView below): saved bytes
+    /// when present, else the single-key fallback
+    /// (key=false).
     static func revertTarget() -> PartialRestoreTarget {
         if let saved = savedPlist() {
-            return PartialRestoreTarget.hideSupervisionModeRestoring(savedPlist: saved)
+            return PartialRestoreTarget.disableSupervisionModeRestoring(savedPlist: saved)
         }
-        return PartialRestoreTarget.hideSupervisionModeFallback()
+        return PartialRestoreTarget.disableSupervisionModeFallback()
     }
 
     /// The backups list is snapshotted on the CALLER's
@@ -366,11 +366,10 @@ struct SupervisionLockBoxesView: View {
 /// Normal feature: NO high-risk label, NO free-use limit,
 /// NO premium gate (user order). Gated only by the two
 /// backups (photo/video on iOS 27, original-state backup
-/// on iOS 26/27). No revert menu in this part — the
-/// original state is saved so a Hide Supervision Mode
-/// menu can restore it later (see
-/// SupervisionBackupStore.revertTarget() and
-/// PATCHES-A.md §4).
+/// on iOS 26/27). The original state is saved so
+/// Disable Supervision Mode (DisableSupervisionModeView
+/// below) can restore it later — see
+/// SupervisionBackupStore.revertTarget().
 struct ShowSupervisionModeView: View {
     @EnvironmentObject private var wtLang: WTLangStore
     @StateObject private var lockStore = SupervisionLockStore()
@@ -385,10 +384,6 @@ struct ShowSupervisionModeView: View {
                         .font(.subheadline.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
                     Text(wtLang.tr("This only shows the supervision text. It does not put your iPhone into supervised mode."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(wtLang.tr("Method by Nugget (leminlimez) — AGPL-3.0"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -460,6 +455,115 @@ struct ShowSupervisionModeView: View {
             }
         }
         .navigationTitle(wtLang.tr("Show Supervision Mode"))
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { lockStore.refresh() }
+    }
+}
+
+// MARK: - Disable Supervision Mode menu
+
+/// Mirrors Show Supervision Mode exactly: same lock/
+/// backup flow (photo/video on iOS 27, original-state
+/// backup on iOS 26/27), same iOS 17.0–27.3 developer
+/// beta 1 support, same terms — NO high-risk label, NO
+/// free-use limit, NO premium gate (user order). It
+/// restores the original supervision state via partial
+/// restore: the saved com.apple.springboard.plist bytes
+/// when the Show flow took that backup, else a
+/// single-key plist with
+/// SBShowSupervisionTextOnLockScreen=false (same
+/// fallback limitation as Enable Thermal — other
+/// springboard entries are NOT restored then; the UI
+/// says so). No Nugget method line in the menu (the
+/// credit + license stay in License & Credits).
+/// The device does NOT reboot: after success the user
+/// restarts manually, same as every other partial
+/// restore in this app.
+struct DisableSupervisionModeView: View {
+    @EnvironmentObject private var wtLang: WTLangStore
+    @StateObject private var lockStore = SupervisionLockStore()
+
+    var body: some View {
+        WTGlassPage {
+            // Plain info card — deliberately WITHOUT the
+            // HIGH RISK badge ThermalDIWarningCard carries.
+            WTSectionCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(wtLang.tr("Hides the supervision text on the Lock Screen."))
+                        .font(.subheadline.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(wtLang.tr("Restores your original Lock Screen state. If no supervision backup exists, only the supervision text is turned off."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(wtLang.tr("Supports iOS 17.0 to iOS 27.3 developer beta 1."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(wtLang.tr("This feature uses a partial restore. Your iPhone needs a pairing file and Local Dev VPN."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(wtLang.tr("Find My must be turned off to use this feature."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if ThermalDILock.iosMajor == 27 {
+                        Divider()
+                        Text(wtLang.tr("IOS 27 WILL DELETE YOUR PHOTOS AND VIDEOS. MAKE SURE YOU HAVE BACKED UP IN THE BACKUP PHOTOS AND VIDEOS MENU."))
+                            .font(.subheadline.weight(.bold))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(wtLang.tr("ON IOS 27 YOUR IPHONE WILL ENTER A GREY LOCK SCREEN. SWIPE UP, ENTER YOUR PASSCODE, AND YOUR IPHONE WILL ENTER RESTORE MODE AS SHOWN IN THE PICTURE."))
+                            .font(.subheadline.weight(.bold))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Image("RestoreMode")
+                            .resizable()
+                            .scaledToFit()
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    } else {
+                        Divider()
+                        Text(wtLang.tr("On iOS 17, iOS 18 and iOS 26 you do not need to back up your photos and videos."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            }
+
+            if SupervisionLock.requiresPhotoBackup || SupervisionLock.requiresStateBackup {
+                WTSectionCard {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Image(systemName: lockStore.unlocked ? "lock.open.fill" : "lock.fill")
+                                .foregroundStyle(lockStore.unlocked ? .green : .red)
+                            Text(lockStore.unlocked
+                                 ? wtLang.tr("Unlocked")
+                                 : wtLang.tr("Disable Supervision Mode is locked"))
+                                .font(.subheadline.weight(.semibold))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+                SupervisionLockBoxesView(lockStore: lockStore)
+            }
+
+            WTSectionCard {
+                PartialRestoreApplySection(
+                    feature: nil,
+                    alertTitleKey: "Disable Supervision Mode",
+                    makeTarget: { SupervisionBackupStore.revertTarget() }
+                )
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .disabled(!lockStore.unlocked)
+            }
+        }
+        .navigationTitle(wtLang.tr("Disable Supervision Mode"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { lockStore.refresh() }
     }

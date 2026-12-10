@@ -36,8 +36,11 @@ struct RootView: View {
     var body: some View {
         Group {
             if !welcomeSeen {
-                // 1. Welcome gate (first launch of v2.0).
-                WelcomeView { welcomeSeen = true }
+                // 1. Intro gate (first launch of v2.0): Welcome
+                // pages, then the setup gating (Mobile Gestalt
+                // backup, Thermal backup, TikTok link) — the
+                // app opens only after the sequence.
+                IntroView { welcomeSeen = true }
             } else if SupportInfo.isSupported {
                 // 2. Supported build → the app itself.
                 tabView

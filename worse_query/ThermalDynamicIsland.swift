@@ -230,6 +230,42 @@ struct PartialRestoreTarget {
             groupID: .string("mobile")
         )
     }
+
+    /// Disable Supervision Mode from a saved original-state
+    /// backup: the exact saved com.apple.springboard.plist
+    /// bytes, so the phone goes back to its previous
+    /// Lock Screen state byte for byte. Same target as
+    /// hideSupervisionModeRestoring, under the menu's own
+    /// title — SupervisionBackupStore.revertTarget() uses
+    /// this pair.
+    static func disableSupervisionModeRestoring(savedPlist: Data) -> PartialRestoreTarget {
+        PartialRestoreTarget(
+            titleKey: "Disable Supervision Mode",
+            domain: "ManagedPreferencesDomain",
+            relativePath: "mobile/com.apple.springboard.plist",
+            plistData: savedPlist,
+            userID: .number(501),
+            groupID: .string("mobile")
+        )
+    }
+
+    /// Disable Supervision Mode with no saved backup: a
+    /// plist that explicitly turns the key off. Same
+    /// limitation as the thermal fallback — other
+    /// springboard entries the phone may have had are NOT
+    /// restored.
+    static func disableSupervisionModeFallback() -> PartialRestoreTarget {
+        let plist: [String: Any] = ["SBShowSupervisionTextOnLockScreen": false]
+        let data = (try? PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)) ?? Data()
+        return PartialRestoreTarget(
+            titleKey: "Disable Supervision Mode",
+            domain: "ManagedPreferencesDomain",
+            relativePath: "mobile/com.apple.springboard.plist",
+            plistData: data,
+            userID: .number(501),
+            groupID: .string("mobile")
+        )
+    }
 }
 
 // MARK: - Restore flags

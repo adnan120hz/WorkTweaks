@@ -122,7 +122,7 @@ struct LicenseView: View {
                         .padding(.leading, 14)
                     creditRow(
                         title: "CAPlayground",
-                        detail: wtLang.tr("Reference — PosterBoard wallpaper format the maker was verified against."),
+                        detail: wtLang.tr("Reference — PosterBoard wallpaper format the maker was verified against. The 'with CA Playground' layer editor is modelled on CAPlayground's documented layer system (text, shapes, gradients, images, video, emitters, replicators, liquid glass, gyro); no CAPlayground code is used in WorkTweaks."),
                         url: "https://github.com/CAPlayground/CAPlayground"
                     )
                     Divider()
@@ -237,6 +237,11 @@ struct LicenseView: View {
                     Divider()
                         .padding(.leading, 14)
                     LabeledContent("Pocket Poster — leminlimez", value: "GPL-3.0")
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                    Divider()
+                        .padding(.leading, 14)
+                    LabeledContent("CAPlayground", value: "CC BY-NC-SA 4.0")
                         .padding(.horizontal, 14)
                         .padding(.vertical, 9)
                     Divider()

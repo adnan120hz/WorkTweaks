@@ -6,15 +6,18 @@
 // See thermal-di-build-2/BUILD-NOTES-TRANSLATIONS.md for coverage,
 // validation results, and the flagged items.
 //
-// WHAT THIS FILE IS (35 English keys, from 5 parts):
+// WHAT THIS FILE IS (40 English keys, from 6 parts):
 //  - Show Supervision Mode (PATCHES-A.md §7): 9 keys
 //  - WebClip icon pack (BUILD-NOTES-WEBCLIP.md §6 / PATCHES-WEBCLIP.md §6): 12 keys
 //  - Deploy Package File Subscriptions (BUILD-NOTES-DEPLOY.md §6): 6 keys
 //  - System language (BUILD-NOTES-SYSTEMLANG.md §6): 2 keys
 //  - Icon-pack credit (BUILD-NOTES-ICONPACK.md §6): 6 keys
+//  - Fix round 2 (2026-12-10): 5 keys — Disable Thermal IC warning +
+//    Disable Supervision Mode (added by hand-edit; /tmp/wt-r2 generator
+//    source was not present in this worktree).
 //
 // COVERAGE:
-//  - 15 non-English languages x 33 keys each (id, vi, ru, zh-Hans, ar,
+//  - 15 non-English languages x 38 keys each (id, vi, ru, zh-Hans, ar,
 //    pt-BR, es, fr, ms, ms-BN, fa, ro, ur, zh-HK, ko-KP).
 //  - 2 keys are NOT in this file because they already exist, translated,
 //    in every table (verified by parsing WTLang.swift + WTLang20.swift):
@@ -70,12 +73,12 @@
 
 import Foundation
 
-// MARK: - Round-2 additions (33 keys per language)
+// MARK: - Round-2 additions (38 keys per language)
 //
 // Merge each dict into its table at registration (see PATCHES-TRANSLATIONS.md).
 
 extension WTStrings {
-    // Round-2 strings for Indonesian — 33 keys
+    // Round-2 strings for Indonesian — 38 keys
     static let newStrings2ID: [String: String] = [
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 ikon aplikasi iOS 18 dari paket Beta catwithabaloon/iOS-18-icon-pack. Artwork adalah milik Apple, diekstrak oleh penulis dari iPhone 13 yang sudah di-jailbreak dengan Filza dan didistribusikan ulang di bawah GPL-3.0.",
         "As App Clips": "Sebagai App Clips",
@@ -85,15 +88,20 @@ extension WTStrings {
         "Deploy Package File Subscriptions are Premium-only — subscribers get every new game and camera package.": "Langganan File Deploy Paket khusus Premium — pelanggan mendapatkan setiap paket game dan kamera baru.",
         "Deploy Package File Subscriptions are for Premium subscribers only.": "Langganan File Deploy Paket hanya untuk pelanggan Premium.",
         "Deselect all": "Batalkan semua pilihan",
+        "Disable Supervision Mode": "Nonaktifkan Mode Supervisi",
+        "Disable Supervision Mode is locked": "Nonaktifkan Mode Supervisi terkunci",
         "Follow the language set in iOS Settings. Falls back to English when your system language is not supported.": "Ikuti bahasa yang diatur di Pengaturan iOS. Kembali ke bahasa Inggris jika bahasa sistem Anda tidak didukung.",
         "Hide Display Names": "Sembunyikan Nama Tampilan",
+        "Hides the supervision text on the Lock Screen.": "Menyembunyikan teks supervisi di Layar Kunci.",
         "Icons by catwithabaloon — GPL-3.0": "Ikon oleh catwithabaloon — GPL-3.0",
         "Method by Cowabunga Lite (leminlimez) — GPL-3.0": "Metode oleh Cowabunga Lite (leminlimez) — GPL-3.0",
         "No photo or video backup is needed for this feature.": "Tidak perlu mencadangkan foto atau video untuk fitur ini.",
         "No subscription packages yet — new game and camera packages will appear here when they are ready.": "Belum ada paket langganan — paket game dan kamera baru akan muncul di sini saat sudah siap.",
+        "Overheating is bad for the IC (the chip) and can damage it permanently.": "Panas berlebih buruk untuk IC (chip) dan dapat merusaknya secara permanen.",
         "Premium-only Deploy packages — game and camera tweaks. Subscribers can install them.": "Deploy Paket khusus Premium — tweak game dan kamera. Pelanggan dapat menginstalnya.",
         "Removing the themed icons is not available yet — it needs a device test first.": "Menghapus ikon bertema belum tersedia — perlu diuji di perangkat terlebih dahulu.",
         "Replace your home-screen app icons with the iOS 18 icon set, applied as WebClip bookmarks through a partial restore.": "Ganti ikon aplikasi di layar utama Anda dengan set ikon iOS 18, diterapkan sebagai bookmark WebClip melalui partial restore.",
+        "Restores your original Lock Screen state. If no supervision backup exists, only the supervision text is turned off.": "Memulihkan status Layar Kunci asli Anda. Jika tidak ada cadangan supervisi, hanya teks supervisi yang dimatikan.",
         "Saving supervision backup…": "Menyimpan cadangan supervisi…",
         "Select all": "Pilih semua",
         "Select the apps to theme.": "Pilih aplikasi yang akan diberi tema.",
@@ -112,7 +120,7 @@ extension WTStrings {
         "iOS 18 Icon Pack": "Paket Ikon iOS 18",
     ]
 
-    // Round-2 strings for Vietnamese — 33 keys
+    // Round-2 strings for Vietnamese — 38 keys
     static let newStrings2Vi: [String: String] = [
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 biểu tượng ứng dụng iOS 18 từ gói Beta của catwithabaloon/iOS-18-icon-pack. Ảnh là của Apple, được tác giả trích xuất từ iPhone 13 đã jailbreak bằng Filza và phân phối lại theo GPL-3.0.",
         "As App Clips": "Dưới dạng App Clips",
@@ -122,15 +130,20 @@ extension WTStrings {
         "Deploy Package File Subscriptions are Premium-only — subscribers get every new game and camera package.": "Đăng ký File Triển khai gói chỉ dành cho Premium — người đăng ký nhận mọi gói game và camera mới.",
         "Deploy Package File Subscriptions are for Premium subscribers only.": "Đăng ký File Triển khai gói chỉ dành cho người đăng ký Premium.",
         "Deselect all": "Bỏ chọn tất cả",
+        "Disable Supervision Mode": "Tắt Chế độ Giám sát",
+        "Disable Supervision Mode is locked": "Tắt Chế độ Giám sát bị khóa",
         "Follow the language set in iOS Settings. Falls back to English when your system language is not supported.": "Theo ngôn ngữ đã đặt trong Cài đặt iOS. Quay lại tiếng Anh khi ngôn ngữ hệ thống của bạn không được hỗ trợ.",
         "Hide Display Names": "Ẩn Tên Hiển thị",
+        "Hides the supervision text on the Lock Screen.": "Ẩn văn bản giám sát trên Màn hình khóa.",
         "Icons by catwithabaloon — GPL-3.0": "Biểu tượng của catwithabaloon — GPL-3.0",
         "Method by Cowabunga Lite (leminlimez) — GPL-3.0": "Phương pháp của Cowabunga Lite (leminlimez) — GPL-3.0",
         "No photo or video backup is needed for this feature.": "Không cần sao lưu ảnh hoặc video cho tính năng này.",
         "No subscription packages yet — new game and camera packages will appear here when they are ready.": "Chưa có gói đăng ký nào — các gói game và camera mới sẽ xuất hiện ở đây khi sẵn sàng.",
+        "Overheating is bad for the IC (the chip) and can damage it permanently.": "Quá nhiệt có hại cho IC (con chip) và có thể làm hỏng nó vĩnh viễn.",
         "Premium-only Deploy packages — game and camera tweaks. Subscribers can install them.": "Các gói Triển khai chỉ dành cho Premium — tinh chỉnh game và camera. Người đăng ký có thể cài đặt chúng.",
         "Removing the themed icons is not available yet — it needs a device test first.": "Chưa thể gỡ các biểu tượng đã áp dụng chủ đề — cần kiểm tra trên thiết bị trước.",
         "Replace your home-screen app icons with the iOS 18 icon set, applied as WebClip bookmarks through a partial restore.": "Thay biểu tượng ứng dụng trên màn hình chính bằng bộ biểu tượng iOS 18, áp dụng dưới dạng dấu trang WebClip qua khôi phục một phần.",
+        "Restores your original Lock Screen state. If no supervision backup exists, only the supervision text is turned off.": "Khôi phục trạng thái Màn hình khóa gốc của bạn. Nếu không có bản sao lưu giám sát, chỉ văn bản giám sát bị tắt.",
         "Saving supervision backup…": "Đang lưu bản sao lưu giám sát…",
         "Select all": "Chọn tất cả",
         "Select the apps to theme.": "Chọn ứng dụng để áp dụng chủ đề.",
@@ -149,7 +162,7 @@ extension WTStrings {
         "iOS 18 Icon Pack": "Gói Biểu tượng iOS 18",
     ]
 
-    // Round-2 strings for Russian — 33 keys
+    // Round-2 strings for Russian — 38 keys
     static let newStrings2Ru: [String: String] = [
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 значков приложений iOS 18 из бета-пакета catwithabaloon/iOS-18-icon-pack. Значки принадлежат Apple, автор извлёк их из iPhone 13 с джейлбрейком с помощью Filza; распространяются по GPL-3.0.",
         "As App Clips": "Как App Clips",
@@ -159,15 +172,20 @@ extension WTStrings {
         "Deploy Package File Subscriptions are Premium-only — subscribers get every new game and camera package.": "Подписки на файлы Deploy-пакетов — только для Premium: подписчики получают каждый новый пакет для игр и камеры.",
         "Deploy Package File Subscriptions are for Premium subscribers only.": "Подписки на файлы Deploy-пакетов только для подписчиков Premium.",
         "Deselect all": "Снять выбор",
+        "Disable Supervision Mode": "Отключить режим надзора",
+        "Disable Supervision Mode is locked": "Отключение режима надзора заблокировано",
         "Follow the language set in iOS Settings. Falls back to English when your system language is not supported.": "Использовать язык, выбранный в настройках iOS. Если язык системы не поддерживается, используется английский.",
         "Hide Display Names": "Скрыть отображаемые имена",
+        "Hides the supervision text on the Lock Screen.": "Скрывает текст надзора на экране блокировки.",
         "Icons by catwithabaloon — GPL-3.0": "Значки от catwithabaloon — GPL-3.0",
         "Method by Cowabunga Lite (leminlimez) — GPL-3.0": "Метод от Cowabunga Lite (leminlimez) — GPL-3.0",
         "No photo or video backup is needed for this feature.": "Для этой функции не нужно создавать резервную копию фото или видео.",
         "No subscription packages yet — new game and camera packages will appear here when they are ready.": "Подписок на пакеты пока нет — новые пакеты для игр и камеры появятся здесь, когда будут готовы.",
+        "Overheating is bad for the IC (the chip) and can damage it permanently.": "Перегрев вреден для микросхемы (чипа) и может необратимо её повредить.",
         "Premium-only Deploy packages — game and camera tweaks. Subscribers can install them.": "Deploy-пакеты только для Premium — твики для игр и камеры. Подписчики могут их устанавливать.",
         "Removing the themed icons is not available yet — it needs a device test first.": "Удаление оформленных значков пока недоступно — сначала нужен тест на устройстве.",
         "Replace your home-screen app icons with the iOS 18 icon set, applied as WebClip bookmarks through a partial restore.": "Замените значки приложений на экране «Домой» набором значков iOS 18: они применяются как закладки WebClip через частичное восстановление.",
+        "Restores your original Lock Screen state. If no supervision backup exists, only the supervision text is turned off.": "Восстанавливает исходное состояние экрана блокировки. Если резервной копии надзора нет, отключается только текст надзора.",
         "Saving supervision backup…": "Сохранение резервной копии надзора…",
         "Select all": "Выбрать все",
         "Select the apps to theme.": "Выберите приложения для оформления.",
@@ -186,7 +204,7 @@ extension WTStrings {
         "iOS 18 Icon Pack": "Пакет значков iOS 18",
     ]
 
-    // Round-2 strings for Chinese (Simplified) — 33 keys
+    // Round-2 strings for Chinese (Simplified) — 38 keys
     static let newStrings2ZhHans: [String: String] = [
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 个 iOS 18 应用图标，来自 catwithabaloon/iOS-18-icon-pack 的 Beta 包。artwork 归 Apple 所有，由作者使用 Filza 从一台已越狱的 iPhone 13 中提取，并依据 GPL-3.0 重新分发。",
         "As App Clips": "作为 App Clips",
@@ -196,15 +214,20 @@ extension WTStrings {
         "Deploy Package File Subscriptions are Premium-only — subscribers get every new game and camera package.": "部署安装包文件订阅仅限 Premium——订阅者可获得每一个新的游戏和相机套装。",
         "Deploy Package File Subscriptions are for Premium subscribers only.": "部署安装包文件订阅仅供 Premium 订阅者使用。",
         "Deselect all": "取消全选",
+        "Disable Supervision Mode": "关闭监管模式",
+        "Disable Supervision Mode is locked": "关闭监管模式已锁定",
         "Follow the language set in iOS Settings. Falls back to English when your system language is not supported.": "跟随在 iOS 设置中设定的语言。当您的系统语言不受支持时，将回退到英文。",
         "Hide Display Names": "隐藏显示名称",
+        "Hides the supervision text on the Lock Screen.": "在锁定屏幕上隐藏监管文本。",
         "Icons by catwithabaloon — GPL-3.0": "图标由 catwithabaloon 提供 — GPL-3.0",
         "Method by Cowabunga Lite (leminlimez) — GPL-3.0": "方法来自 Cowabunga Lite (leminlimez) — GPL-3.0",
         "No photo or video backup is needed for this feature.": "此功能不需要备份照片或视频。",
         "No subscription packages yet — new game and camera packages will appear here when they are ready.": "暂无订阅套装——新的游戏和相机套装准备就绪后会在此处显示。",
+        "Overheating is bad for the IC (the chip) and can damage it permanently.": "过热对 IC（芯片）有害，并可能造成永久性损坏。",
         "Premium-only Deploy packages — game and camera tweaks. Subscribers can install them.": "Premium 专属部署安装包——游戏与相机优化。订阅者可以安装它们。",
         "Removing the themed icons is not available yet — it needs a device test first.": "尚无法移除已更换主题的图标——需要先在设备上测试。",
         "Replace your home-screen app icons with the iOS 18 icon set, applied as WebClip bookmarks through a partial restore.": "将主屏幕上的应用图标替换为 iOS 18 图标集，通过部分恢复以 WebClip 书签的形式应用。",
+        "Restores your original Lock Screen state. If no supervision backup exists, only the supervision text is turned off.": "恢复您原来的锁定屏幕状态。如果没有监管备份，则仅关闭监管文本。",
         "Saving supervision backup…": "正在保存监管备份…",
         "Select all": "全选",
         "Select the apps to theme.": "选择要更换主题的应用。",
@@ -223,7 +246,7 @@ extension WTStrings {
         "iOS 18 Icon Pack": "iOS 18 图标包",
     ]
 
-    // Round-2 strings for Arabic — 33 keys
+    // Round-2 strings for Arabic — 38 keys
     static let newStrings2Ar: [String: String] = [
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 أيقونة لتطبيقات iOS 18 من حزمة Beta الخاصة بـ catwithabaloon/iOS-18-icon-pack. العمل الفني ملك لـ Apple، وقد استخرجه المؤلف من iPhone 13 مكسور الحماية باستخدام Filza، ويعاد توزيعه بموجب GPL-3.0.",
         "As App Clips": "كـ App Clips",
@@ -233,15 +256,20 @@ extension WTStrings {
         "Deploy Package File Subscriptions are Premium-only — subscribers get every new game and camera package.": "اشتراكات ملفات نشر الحزمة خاصة بـ Premium فقط — يحصل المشتركون على كل حزمة ألعاب وكاميرا جديدة.",
         "Deploy Package File Subscriptions are for Premium subscribers only.": "اشتراكات ملفات نشر الحزمة لمشتركي Premium فقط.",
         "Deselect all": "إلغاء تحديد الكل",
+        "Disable Supervision Mode": "تعطيل وضع الإشراف",
+        "Disable Supervision Mode is locked": "تعطيل وضع الإشراف مقفل",
         "Follow the language set in iOS Settings. Falls back to English when your system language is not supported.": "اتبع اللغة المعينة في إعدادات iOS. ويتم الرجوع إلى الإنجليزية عندما تكون لغة نظامك غير مدعومة.",
         "Hide Display Names": "إخفاء أسماء العرض",
+        "Hides the supervision text on the Lock Screen.": "يخفي نص الإشراف على شاشة القفل.",
         "Icons by catwithabaloon — GPL-3.0": "الأيقونات من catwithabaloon — GPL-3.0",
         "Method by Cowabunga Lite (leminlimez) — GPL-3.0": "الطريقة من Cowabunga Lite (leminlimez) — GPL-3.0",
         "No photo or video backup is needed for this feature.": "لا حاجة لنسخ الصور أو الفيديوهات احتياطيا لهذه الميزة.",
         "No subscription packages yet — new game and camera packages will appear here when they are ready.": "لا توجد حزم اشتراك بعد — ستظهر حزم الألعاب والكاميرا الجديدة هنا عندما تكون جاهزة.",
+        "Overheating is bad for the IC (the chip) and can damage it permanently.": "ارتفاع الحرارة ضار بالشريحة (IC) وقد يؤدي إلى تلفها بشكل دائم.",
         "Premium-only Deploy packages — game and camera tweaks. Subscribers can install them.": "حزم نشر خاصة بـ Premium — تعديلات الألعاب والكاميرا. ويمكن للمشتركين تثبيتها.",
         "Removing the themed icons is not available yet — it needs a device test first.": "إزالة الأيقونات ذات السمات غير متاحة بعد — يلزم اختبارها على الجهاز أولا.",
         "Replace your home-screen app icons with the iOS 18 icon set, applied as WebClip bookmarks through a partial restore.": "استبدل أيقونات التطبيقات على الشاشة الرئيسية بمجموعة أيقونات iOS 18، وتطبق كإشارات مرجعية WebClip عبر استعادة جزئية.",
+        "Restores your original Lock Screen state. If no supervision backup exists, only the supervision text is turned off.": "يستعيد حالة شاشة القفل الأصلية. إذا لم يكن هناك نسخة احتياطية للإشراف، يتم إيقاف نص الإشراف فقط.",
         "Saving supervision backup…": "جار حفظ نسخة الإشراف الاحتياطية…",
         "Select all": "تحديد الكل",
         "Select the apps to theme.": "حدد التطبيقات التي تريد تغيير سماتها.",
@@ -260,7 +288,7 @@ extension WTStrings {
         "iOS 18 Icon Pack": "حزمة أيقونات iOS 18",
     ]
 
-    // Round-2 strings for Brazilian Portuguese — 33 keys
+    // Round-2 strings for Brazilian Portuguese — 38 keys
     static let newStrings2PtBR: [String: String] = [
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 ícones de apps do iOS 18 do pacote Beta de catwithabaloon/iOS-18-icon-pack. A arte é da Apple, extraída pelo autor de um iPhone 13 com jailbreak usando o Filza e redistribuída sob a GPL-3.0.",
         "As App Clips": "Como App Clips",
@@ -270,15 +298,20 @@ extension WTStrings {
         "Deploy Package File Subscriptions are Premium-only — subscribers get every new game and camera package.": "Assinaturas de Arquivos de Pacotes Deploy são exclusivas do Premium — assinantes recebem cada novo pacote de jogos e câmera.",
         "Deploy Package File Subscriptions are for Premium subscribers only.": "Assinaturas de Arquivos de Pacotes Deploy são apenas para assinantes Premium.",
         "Deselect all": "Desmarcar tudo",
+        "Disable Supervision Mode": "Desativar Modo de Supervisão",
+        "Disable Supervision Mode is locked": "Desativar Modo de Supervisão bloqueado",
         "Follow the language set in iOS Settings. Falls back to English when your system language is not supported.": "Segue o idioma definido nos Ajustes do iOS. Volta para o inglês quando o idioma do seu sistema não é suportado.",
         "Hide Display Names": "Ocultar Nomes de Exibição",
+        "Hides the supervision text on the Lock Screen.": "Oculta o texto de supervisão na Tela de Bloqueio.",
         "Icons by catwithabaloon — GPL-3.0": "Ícones por catwithabaloon — GPL-3.0",
         "Method by Cowabunga Lite (leminlimez) — GPL-3.0": "Método por Cowabunga Lite (leminlimez) — GPL-3.0",
         "No photo or video backup is needed for this feature.": "Não é necessário fazer backup de fotos ou vídeos para este recurso.",
         "No subscription packages yet — new game and camera packages will appear here when they are ready.": "Ainda não há pacotes de assinatura — novos pacotes de jogos e câmera aparecerão aqui quando estiverem prontos.",
+        "Overheating is bad for the IC (the chip) and can damage it permanently.": "O superaquecimento faz mal ao CI (o chip) e pode danificá-lo permanentemente.",
         "Premium-only Deploy packages — game and camera tweaks. Subscribers can install them.": "Pacotes Deploy exclusivos do Premium — ajustes de jogos e câmera. Assinantes podem instalá-los.",
         "Removing the themed icons is not available yet — it needs a device test first.": "Remover os ícones com tema ainda não está disponível — é preciso testar no dispositivo primeiro.",
         "Replace your home-screen app icons with the iOS 18 icon set, applied as WebClip bookmarks through a partial restore.": "Substitua os ícones dos apps da tela inicial pelo conjunto de ícones do iOS 18, aplicados como favoritos WebClip por meio de uma restauração parcial.",
+        "Restores your original Lock Screen state. If no supervision backup exists, only the supervision text is turned off.": "Restaura o estado original da Tela de Bloqueio. Se não houver backup de supervisão, apenas o texto de supervisão é desativado.",
         "Saving supervision backup…": "Salvando backup de supervisão…",
         "Select all": "Selecionar tudo",
         "Select the apps to theme.": "Selecione os apps para aplicar o tema.",
@@ -297,7 +330,7 @@ extension WTStrings {
         "iOS 18 Icon Pack": "Pacote de Ícones do iOS 18",
     ]
 
-    // Round-2 strings for Spanish — 33 keys
+    // Round-2 strings for Spanish — 38 keys
     static let newStrings2Es: [String: String] = [
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 iconos de apps de iOS 18 del paquete Beta de catwithabaloon/iOS-18-icon-pack. El arte es de Apple, extraído por el autor de un iPhone 13 con jailbreak usando Filza y redistribuido bajo la GPL-3.0.",
         "As App Clips": "Como App Clips",
@@ -307,15 +340,20 @@ extension WTStrings {
         "Deploy Package File Subscriptions are Premium-only — subscribers get every new game and camera package.": "Las suscripciones de archivos de paquetes Deploy son solo para Premium — los suscriptores reciben cada nuevo paquete de juegos y cámara.",
         "Deploy Package File Subscriptions are for Premium subscribers only.": "Las suscripciones de archivos de paquetes Deploy son solo para suscriptores Premium.",
         "Deselect all": "Deseleccionar todo",
+        "Disable Supervision Mode": "Desactivar el modo de supervisión",
+        "Disable Supervision Mode is locked": "Desactivar el modo de supervisión está bloqueado",
         "Follow the language set in iOS Settings. Falls back to English when your system language is not supported.": "Sigue el idioma configurado en Ajustes de iOS. Vuelve al inglés cuando el idioma de tu sistema no es compatible.",
         "Hide Display Names": "Ocultar nombres visibles",
+        "Hides the supervision text on the Lock Screen.": "Oculta el texto de supervisión en la pantalla de bloqueo.",
         "Icons by catwithabaloon — GPL-3.0": "Iconos por catwithabaloon — GPL-3.0",
         "Method by Cowabunga Lite (leminlimez) — GPL-3.0": "Método por Cowabunga Lite (leminlimez) — GPL-3.0",
         "No photo or video backup is needed for this feature.": "No es necesario hacer una copia de seguridad de fotos o videos para esta función.",
         "No subscription packages yet — new game and camera packages will appear here when they are ready.": "Aún no hay paquetes de suscripción — los nuevos paquetes de juegos y cámara aparecerán aquí cuando estén listos.",
+        "Overheating is bad for the IC (the chip) and can damage it permanently.": "El sobrecalentamiento es malo para el CI (el chip) y puede dañarlo permanentemente.",
         "Premium-only Deploy packages — game and camera tweaks. Subscribers can install them.": "Paquetes Deploy solo para Premium — ajustes de juegos y cámara. Los suscriptores pueden instalarlos.",
         "Removing the themed icons is not available yet — it needs a device test first.": "Eliminar los iconos con tema aún no está disponible — primero hay que probarlo en el dispositivo.",
         "Replace your home-screen app icons with the iOS 18 icon set, applied as WebClip bookmarks through a partial restore.": "Reemplaza los iconos de las apps de tu pantalla de inicio con el conjunto de iconos de iOS 18, aplicados como marcadores WebClip mediante una restauración parcial.",
+        "Restores your original Lock Screen state. If no supervision backup exists, only the supervision text is turned off.": "Restaura el estado original de la pantalla de bloqueo. Si no hay copia de seguridad de supervisión, solo se desactiva el texto de supervisión.",
         "Saving supervision backup…": "Guardando copia de seguridad de supervisión…",
         "Select all": "Seleccionar todo",
         "Select the apps to theme.": "Selecciona las apps a las que aplicar el tema.",
@@ -334,7 +372,7 @@ extension WTStrings {
         "iOS 18 Icon Pack": "Paquete de iconos de iOS 18",
     ]
 
-    // Round-2 strings for French — 33 keys
+    // Round-2 strings for French — 38 keys
     static let newStrings2Fr: [String: String] = [
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 icônes d'apps iOS 18 du pack Bêta de catwithabaloon/iOS-18-icon-pack. Les visuels appartiennent à Apple, extraits par l'auteur d'un iPhone 13 jailbreaké avec Filza et redistribués sous GPL-3.0.",
         "As App Clips": "En tant qu'App Clips",
@@ -344,15 +382,20 @@ extension WTStrings {
         "Deploy Package File Subscriptions are Premium-only — subscribers get every new game and camera package.": "Les abonnements aux fichiers de paquets Deploy sont réservés à Premium — les abonnés reçoivent chaque nouveau paquet de jeux et d'appareil photo.",
         "Deploy Package File Subscriptions are for Premium subscribers only.": "Les abonnements aux fichiers de paquets Deploy sont réservés aux abonnés Premium.",
         "Deselect all": "Tout désélectionner",
+        "Disable Supervision Mode": "Désactiver le mode Supervision",
+        "Disable Supervision Mode is locked": "Désactiver le mode Supervision est verrouillé",
         "Follow the language set in iOS Settings. Falls back to English when your system language is not supported.": "Suit la langue définie dans les Réglages iOS. Revient à l'anglais lorsque la langue de votre système n'est pas prise en charge.",
         "Hide Display Names": "Masquer les noms affichés",
+        "Hides the supervision text on the Lock Screen.": "Masque le texte de supervision sur l'écran de verrouillage.",
         "Icons by catwithabaloon — GPL-3.0": "Icônes par catwithabaloon — GPL-3.0",
         "Method by Cowabunga Lite (leminlimez) — GPL-3.0": "Méthode par Cowabunga Lite (leminlimez) — GPL-3.0",
         "No photo or video backup is needed for this feature.": "Aucune sauvegarde de photos ou de vidéos n'est nécessaire pour cette fonctionnalité.",
         "No subscription packages yet — new game and camera packages will appear here when they are ready.": "Aucun paquet d'abonnement pour l'instant — les nouveaux paquets de jeux et d'appareil photo apparaîtront ici dès qu'ils seront prêts.",
+        "Overheating is bad for the IC (the chip) and can damage it permanently.": "La surchauffe est mauvaise pour le circuit intégré (la puce) et peut l'endommager définitivement.",
         "Premium-only Deploy packages — game and camera tweaks. Subscribers can install them.": "Paquets Deploy réservés à Premium — tweaks de jeux et d'appareil photo. Les abonnés peuvent les installer.",
         "Removing the themed icons is not available yet — it needs a device test first.": "La suppression des icônes personnalisées n'est pas encore disponible — il faut d'abord un test sur l'appareil.",
         "Replace your home-screen app icons with the iOS 18 icon set, applied as WebClip bookmarks through a partial restore.": "Remplacez les icônes d'apps de votre écran d'accueil par le jeu d'icônes iOS 18, appliquées sous forme de signets WebClip via une restauration partielle.",
+        "Restores your original Lock Screen state. If no supervision backup exists, only the supervision text is turned off.": "Restaure l'état d'origine de l'écran de verrouillage. S'il n'y a pas de sauvegarde de supervision, seul le texte de supervision est désactivé.",
         "Saving supervision backup…": "Enregistrement de la sauvegarde de supervision…",
         "Select all": "Tout sélectionner",
         "Select the apps to theme.": "Sélectionnez les apps à personnaliser.",
@@ -371,7 +414,7 @@ extension WTStrings {
         "iOS 18 Icon Pack": "Pack d'icônes iOS 18",
     ]
 
-    // Round-2 strings for Malay (Malaysia) — 33 keys
+    // Round-2 strings for Malay (Malaysia) — 38 keys
     static let newStrings2Ms: [String: String] = [
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 ikon aplikasi iOS 18 daripada pek Beta catwithabaloon/iOS-18-icon-pack. Karya seni adalah milik Apple, diekstrak oleh penulis daripada iPhone 13 yang telah di-jailbreak dengan Filza dan diedarkan semula di bawah GPL-3.0.",
         "As App Clips": "Sebagai App Clips",
@@ -381,15 +424,20 @@ extension WTStrings {
         "Deploy Package File Subscriptions are Premium-only — subscribers get every new game and camera package.": "Langganan Fail Deploy Pakej adalah khusus Premium — pelanggan mendapat setiap pakej permainan dan kamera baharu.",
         "Deploy Package File Subscriptions are for Premium subscribers only.": "Langganan Fail Deploy Pakej hanya untuk pelanggan Premium.",
         "Deselect all": "Nyahpilih semua",
+        "Disable Supervision Mode": "Nyahaktifkan Mod Penyeliaan",
+        "Disable Supervision Mode is locked": "Nyahaktifkan Mod Penyeliaan dikunci",
         "Follow the language set in iOS Settings. Falls back to English when your system language is not supported.": "Ikut bahasa yang ditetapkan dalam Tetapan iOS. Kembali ke bahasa Inggeris apabila bahasa sistem anda tidak disokong.",
         "Hide Display Names": "Sembunyikan Nama Paparan",
+        "Hides the supervision text on the Lock Screen.": "Menyembunyikan teks penyeliaan pada Skrin Kunci.",
         "Icons by catwithabaloon — GPL-3.0": "Ikon oleh catwithabaloon — GPL-3.0",
         "Method by Cowabunga Lite (leminlimez) — GPL-3.0": "Kaedah oleh Cowabunga Lite (leminlimez) — GPL-3.0",
         "No photo or video backup is needed for this feature.": "Tiada sandaran foto atau video diperlukan untuk ciri ini.",
         "No subscription packages yet — new game and camera packages will appear here when they are ready.": "Tiada pakej langganan lagi — pakej permainan dan kamera baharu akan muncul di sini apabila sudah sedia.",
+        "Overheating is bad for the IC (the chip) and can damage it permanently.": "Pemanasan berlebihan tidak baik untuk IC (cip) dan boleh merosakkannya secara kekal.",
         "Premium-only Deploy packages — game and camera tweaks. Subscribers can install them.": "Deploy Pakej khusus Premium — tweak permainan dan kamera. Pelanggan boleh memasangnya.",
         "Removing the themed icons is not available yet — it needs a device test first.": "Membuang ikon bertema belum tersedia — ia memerlukan ujian peranti terlebih dahulu.",
         "Replace your home-screen app icons with the iOS 18 icon set, applied as WebClip bookmarks through a partial restore.": "Gantikan ikon aplikasi pada skrin utama anda dengan set ikon iOS 18, digunakan sebagai penanda buku WebClip melalui pemulihan separa.",
+        "Restores your original Lock Screen state. If no supervision backup exists, only the supervision text is turned off.": "Memulihkan keadaan Skrin Kunci asal anda. Jika tiada sandaran penyeliaan, hanya teks penyeliaan dimatikan.",
         "Saving supervision backup…": "Menyimpan sandaran penyeliaan…",
         "Select all": "Pilih semua",
         "Select the apps to theme.": "Pilih aplikasi untuk diberikan tema.",
@@ -408,7 +456,7 @@ extension WTStrings {
         "iOS 18 Icon Pack": "Pek Ikon iOS 18",
     ]
 
-    // Round-2 strings for Malay (Brunei) — verbatim copy of ms — 33 keys
+    // Round-2 strings for Malay (Brunei) — verbatim copy of ms — 38 keys
     static let newStrings2MsBN: [String: String] = [
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 ikon aplikasi iOS 18 daripada pek Beta catwithabaloon/iOS-18-icon-pack. Karya seni adalah milik Apple, diekstrak oleh penulis daripada iPhone 13 yang telah di-jailbreak dengan Filza dan diedarkan semula di bawah GPL-3.0.",
         "As App Clips": "Sebagai App Clips",
@@ -418,15 +466,20 @@ extension WTStrings {
         "Deploy Package File Subscriptions are Premium-only — subscribers get every new game and camera package.": "Langganan Fail Deploy Pakej adalah khusus Premium — pelanggan mendapat setiap pakej permainan dan kamera baharu.",
         "Deploy Package File Subscriptions are for Premium subscribers only.": "Langganan Fail Deploy Pakej hanya untuk pelanggan Premium.",
         "Deselect all": "Nyahpilih semua",
+        "Disable Supervision Mode": "Nyahaktifkan Mod Penyeliaan",
+        "Disable Supervision Mode is locked": "Nyahaktifkan Mod Penyeliaan dikunci",
         "Follow the language set in iOS Settings. Falls back to English when your system language is not supported.": "Ikut bahasa yang ditetapkan dalam Tetapan iOS. Kembali ke bahasa Inggeris apabila bahasa sistem anda tidak disokong.",
         "Hide Display Names": "Sembunyikan Nama Paparan",
+        "Hides the supervision text on the Lock Screen.": "Menyembunyikan teks penyeliaan pada Skrin Kunci.",
         "Icons by catwithabaloon — GPL-3.0": "Ikon oleh catwithabaloon — GPL-3.0",
         "Method by Cowabunga Lite (leminlimez) — GPL-3.0": "Kaedah oleh Cowabunga Lite (leminlimez) — GPL-3.0",
         "No photo or video backup is needed for this feature.": "Tiada sandaran foto atau video diperlukan untuk ciri ini.",
         "No subscription packages yet — new game and camera packages will appear here when they are ready.": "Tiada pakej langganan lagi — pakej permainan dan kamera baharu akan muncul di sini apabila sudah sedia.",
+        "Overheating is bad for the IC (the chip) and can damage it permanently.": "Pemanasan berlebihan tidak baik untuk IC (cip) dan boleh merosakkannya secara kekal.",
         "Premium-only Deploy packages — game and camera tweaks. Subscribers can install them.": "Deploy Pakej khusus Premium — tweak permainan dan kamera. Pelanggan boleh memasangnya.",
         "Removing the themed icons is not available yet — it needs a device test first.": "Membuang ikon bertema belum tersedia — ia memerlukan ujian peranti terlebih dahulu.",
         "Replace your home-screen app icons with the iOS 18 icon set, applied as WebClip bookmarks through a partial restore.": "Gantikan ikon aplikasi pada skrin utama anda dengan set ikon iOS 18, digunakan sebagai penanda buku WebClip melalui pemulihan separa.",
+        "Restores your original Lock Screen state. If no supervision backup exists, only the supervision text is turned off.": "Memulihkan keadaan Skrin Kunci asal anda. Jika tiada sandaran penyeliaan, hanya teks penyeliaan dimatikan.",
         "Saving supervision backup…": "Menyimpan sandaran penyeliaan…",
         "Select all": "Pilih semua",
         "Select the apps to theme.": "Pilih aplikasi untuk diberikan tema.",
@@ -445,7 +498,7 @@ extension WTStrings {
         "iOS 18 Icon Pack": "Pek Ikon iOS 18",
     ]
 
-    // Round-2 strings for Persian (Iran) — 33 keys
+    // Round-2 strings for Persian (Iran) — 38 keys
     static let newStrings2Fa: [String: String] = [
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "۳۵ آیکون برنامه iOS 18 از بسته Beta در catwithabaloon/iOS-18-icon-pack. آثار هنری متعلق به Apple است، توسط نویسنده از یک iPhone 13 جیلبریک‌شده با Filza استخراج شده و تحت GPL-3.0 بازنشر می‌شود.",
         "As App Clips": "به‌عنوان App Clips",
@@ -455,15 +508,20 @@ extension WTStrings {
         "Deploy Package File Subscriptions are Premium-only — subscribers get every new game and camera package.": "اشتراک‌های فایل Deploy بسته فقط برای Premium است — مشترکان هر بسته جدید بازی و دوربین را دریافت می‌کنند.",
         "Deploy Package File Subscriptions are for Premium subscribers only.": "اشتراک‌های فایل Deploy بسته فقط برای مشترکان Premium است.",
         "Deselect all": "لغو انتخاب همه",
+        "Disable Supervision Mode": "غیرفعال کردن حالت نظارت",
+        "Disable Supervision Mode is locked": "غیرفعال کردن حالت نظارت قفل است",
         "Follow the language set in iOS Settings. Falls back to English when your system language is not supported.": "از زبانی که در تنظیمات iOS تعیین شده است پیروی می‌کند. وقتی زبان سیستم شما پشتیبانی نمی‌شود به انگلیسی برمی‌گردد.",
         "Hide Display Names": "پنهان کردن نام‌های نمایشی",
+        "Hides the supervision text on the Lock Screen.": "متن نظارت را در صفحه قفل پنهان می‌کند.",
         "Icons by catwithabaloon — GPL-3.0": "آیکون‌ها از catwithabaloon — GPL-3.0",
         "Method by Cowabunga Lite (leminlimez) — GPL-3.0": "روش Cowabunga Lite (leminlimez) — GPL-3.0",
         "No photo or video backup is needed for this feature.": "برای این قابلیت نیازی به پشتیبان‌گیری از عکس یا ویدیو نیست.",
         "No subscription packages yet — new game and camera packages will appear here when they are ready.": "هنوز بسته اشتراکی وجود ندارد — بسته‌های جدید بازی و دوربین وقتی آماده شوند اینجا ظاهر می‌شوند.",
+        "Overheating is bad for the IC (the chip) and can damage it permanently.": "داغ شدن بیش از حد برای آی‌سی (تراشه) مضر است و می‌تواند برای همیشه به آن آسیب بزند.",
         "Premium-only Deploy packages — game and camera tweaks. Subscribers can install them.": "بسته‌های Deploy فقط برای Premium — توییک‌های بازی و دوربین. مشترکان می‌توانند آن‌ها را نصب کنند.",
         "Removing the themed icons is not available yet — it needs a device test first.": "حذف آیکون‌های تم‌دار هنوز در دسترس نیست — اول به آزمایش روی دستگاه نیاز است.",
         "Replace your home-screen app icons with the iOS 18 icon set, applied as WebClip bookmarks through a partial restore.": "آیکون‌های برنامه را در صفحه اصلی خود با مجموعه آیکون iOS 18 جایگزین کنید، که از طریق بازیابی جزئی به‌صورت بوکمارک WebClip اعمال می‌شوند.",
+        "Restores your original Lock Screen state. If no supervision backup exists, only the supervision text is turned off.": "وضعیت اصلی صفحه قفل شما را بازیابی می‌کند. اگر نسخه پشتیبان نظارت وجود نداشته باشد، فقط متن نظارت خاموش می‌شود.",
         "Saving supervision backup…": "در حال ذخیره پشتیبان نظارت…",
         "Select all": "انتخاب همه",
         "Select the apps to theme.": "برنامه‌هایی را که می‌خواهید تم بدهید انتخاب کنید.",
@@ -482,7 +540,7 @@ extension WTStrings {
         "iOS 18 Icon Pack": "بسته آیکون iOS 18",
     ]
 
-    // Round-2 strings for Romanian — 33 keys
+    // Round-2 strings for Romanian — 38 keys
     static let newStrings2Ro: [String: String] = [
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 de pictograme de aplicații iOS 18 din pachetul Beta catwithabaloon/iOS-18-icon-pack. Grafica aparține Apple, extrasă de autor dintr-un iPhone 13 cu jailbreak, folosind Filza, și redistribuită sub GPL-3.0.",
         "As App Clips": "Ca App Clips",
@@ -492,15 +550,20 @@ extension WTStrings {
         "Deploy Package File Subscriptions are Premium-only — subscribers get every new game and camera package.": "Abonamentele la fișiere de pachete Deploy sunt doar pentru Premium — abonații primesc fiecare pachet nou de jocuri și cameră.",
         "Deploy Package File Subscriptions are for Premium subscribers only.": "Abonamentele la fișiere de pachete Deploy sunt doar pentru abonații Premium.",
         "Deselect all": "Deselectează tot",
+        "Disable Supervision Mode": "Dezactivează modul Supraveghere",
+        "Disable Supervision Mode is locked": "Dezactivarea modului Supraveghere este blocată",
         "Follow the language set in iOS Settings. Falls back to English when your system language is not supported.": "Urmărește limba setată în Configurările iOS. Revine la engleză când limba sistemului tău nu este acceptată.",
         "Hide Display Names": "Ascunde numele afișate",
+        "Hides the supervision text on the Lock Screen.": "Ascunde textul de supraveghere de pe ecranul de blocare.",
         "Icons by catwithabaloon — GPL-3.0": "Pictograme de catwithabaloon — GPL-3.0",
         "Method by Cowabunga Lite (leminlimez) — GPL-3.0": "Metodă de Cowabunga Lite (leminlimez) — GPL-3.0",
         "No photo or video backup is needed for this feature.": "Nu este nevoie de o copie de rezervă pentru fotografii sau videoclipuri pentru această funcție.",
         "No subscription packages yet — new game and camera packages will appear here when they are ready.": "Încă nu există pachete de abonament — pachetele noi de jocuri și cameră vor apărea aici când vor fi gata.",
+        "Overheating is bad for the IC (the chip) and can damage it permanently.": "Supraîncălzirea dăunează circuitului integrat (cipului) și îl poate deteriora permanent.",
         "Premium-only Deploy packages — game and camera tweaks. Subscribers can install them.": "Pachete Deploy doar pentru Premium — tweak-uri pentru jocuri și cameră. Abonații le pot instala.",
         "Removing the themed icons is not available yet — it needs a device test first.": "Eliminarea pictogramelor cu temă nu este încă disponibilă — este nevoie mai întâi de un test pe dispozitiv.",
         "Replace your home-screen app icons with the iOS 18 icon set, applied as WebClip bookmarks through a partial restore.": "Înlocuiește pictogramele aplicațiilor de pe ecranul principal cu setul de pictograme iOS 18, aplicate ca marcaje WebClip printr-o restaurare parțială.",
+        "Restores your original Lock Screen state. If no supervision backup exists, only the supervision text is turned off.": "Restaurează starea inițială a ecranului de blocare. Dacă nu există o copie de rezervă a supravegherii, doar textul de supraveghere este oprit.",
         "Saving supervision backup…": "Se salvează copia de rezervă de supraveghere…",
         "Select all": "Selectează tot",
         "Select the apps to theme.": "Selectează aplicațiile cărora să le aplici tema.",
@@ -519,7 +582,7 @@ extension WTStrings {
         "iOS 18 Icon Pack": "Pachet de pictograme iOS 18",
     ]
 
-    // Round-2 strings for Urdu (Pakistan) — 33 keys
+    // Round-2 strings for Urdu (Pakistan) — 38 keys
     static let newStrings2Ur: [String: String] = [
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "catwithabaloon/iOS-18-icon-pack کے Beta پیک سے 35 iOS 18 ایپ آئیکنز۔ آرٹ ورک Apple کا ہے، مصنف نے اسے Filza کے ساتھ جیل بریک شدہ iPhone 13 سے نکالا ہے اور GPL-3.0 کے تحت دوبارہ تقسیم کیا جاتا ہے۔",
         "As App Clips": "App Clips کے طور پر",
@@ -529,15 +592,20 @@ extension WTStrings {
         "Deploy Package File Subscriptions are Premium-only — subscribers get every new game and camera package.": "Deploy پیکیج فائل سبسکرپشنز صرف Premium کے لیے ہیں — سبسکرائبرز کو ہر نیا گیم اور کیمرہ پیکج ملتا ہے۔",
         "Deploy Package File Subscriptions are for Premium subscribers only.": "Deploy پیکیج فائل سبسکرپشنز صرف Premium سبسکرائبرز کے لیے ہیں۔",
         "Deselect all": "سب غیر منتخب کریں",
+        "Disable Supervision Mode": "نگرانی موڈ غیر فعال کریں",
+        "Disable Supervision Mode is locked": "نگرانی موڈ غیر فعال کرنا مقفل ہے",
         "Follow the language set in iOS Settings. Falls back to English when your system language is not supported.": "iOS سیٹنگز میں مقرر کردہ زبان کی پیروی کرتا ہے۔ جب آپ کی سسٹم زبان سپورٹ نہیں ہوتی تو انگریزی پر واپس آ جاتا ہے۔",
         "Hide Display Names": "ڈسپلے نام چھپائیں",
+        "Hides the supervision text on the Lock Screen.": "لاک اسکرین پر نگرانی کا متن چھپاتا ہے۔",
         "Icons by catwithabaloon — GPL-3.0": "catwithabaloon کے آئیکنز — GPL-3.0",
         "Method by Cowabunga Lite (leminlimez) — GPL-3.0": "Cowabunga Lite کا طریقہ (leminlimez) — GPL-3.0",
         "No photo or video backup is needed for this feature.": "اس فیچر کے لیے فوٹو یا ویڈیو بیک اپ کی ضرورت نہیں ہے۔",
         "No subscription packages yet — new game and camera packages will appear here when they are ready.": "ابھی کوئی سبسکرپشن پیکج نہیں ہے — نئے گیم اور کیمرہ پیکجز تیار ہوتے ہی یہاں نظر آئیں گے۔",
+        "Overheating is bad for the IC (the chip) and can damage it permanently.": "زیادہ گرم ہونا آئی سی (چپ) کے لیے نقصان دہ ہے اور اسے مستقل طور پر خراب کر سکتا ہے۔",
         "Premium-only Deploy packages — game and camera tweaks. Subscribers can install them.": "Premium کے لیے خصوصی Deploy پیکیجز — گیم اور کیمرہ ٹویکس۔ سبسکرائبرز انہیں انسٹال کر سکتے ہیں۔",
         "Removing the themed icons is not available yet — it needs a device test first.": "تھیم والے آئیکنز ہٹانا ابھی دستیاب نہیں ہے — پہلے ڈیوائس ٹیسٹ ضروری ہے۔",
         "Replace your home-screen app icons with the iOS 18 icon set, applied as WebClip bookmarks through a partial restore.": "اپنی ہوم اسکرین پر ایپ آئیکنز کو iOS 18 آئیکن سیٹ سے بدلیں، جو جزوی ریسٹور کے ذریعے WebClip بک مارکس کے طور پر لگائے جاتے ہیں۔",
+        "Restores your original Lock Screen state. If no supervision backup exists, only the supervision text is turned off.": "آپ کی اصل لاک اسکرین کی حالت بحال کرتا ہے۔ اگر نگرانی کا بیک اپ موجود نہیں ہے، تو صرف نگرانی کا متن بند کیا جاتا ہے۔",
         "Saving supervision backup…": "نگرانی بیک اپ محفوظ کیا جا رہا ہے…",
         "Select all": "سب منتخب کریں",
         "Select the apps to theme.": "وہ ایپس منتخب کریں جن پر تھیم لگانی ہے۔",
@@ -556,7 +624,7 @@ extension WTStrings {
         "iOS 18 Icon Pack": "iOS 18 آئیکن پیک",
     ]
 
-    // Round-2 strings for Chinese Traditional (Hong Kong) — 33 keys
+    // Round-2 strings for Chinese Traditional (Hong Kong) — 38 keys
     static let newStrings2ZhHK: [String: String] = [
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "35 個 iOS 18 App 圖示，來自 catwithabaloon/iOS-18-icon-pack 的 Beta 包。artwork 歸 Apple 所有，由作者使用 Filza 從一部已越獄的 iPhone 13 中提取，並依據 GPL-3.0 重新分發。",
         "As App Clips": "作為 App Clips",
@@ -566,15 +634,20 @@ extension WTStrings {
         "Deploy Package File Subscriptions are Premium-only — subscribers get every new game and camera package.": "部署套件檔案訂閱僅限 Premium——訂閱者可獲得每一個新的遊戲和相機套裝。",
         "Deploy Package File Subscriptions are for Premium subscribers only.": "部署套件檔案訂閱僅供 Premium 訂閱者使用。",
         "Deselect all": "取消全選",
+        "Disable Supervision Mode": "關閉監管模式",
+        "Disable Supervision Mode is locked": "關閉監管模式已鎖定",
         "Follow the language set in iOS Settings. Falls back to English when your system language is not supported.": "跟隨在 iOS 設定中設定的語言。當您的系統語言不受支援時，將返回英文。",
         "Hide Display Names": "隱藏顯示名稱",
+        "Hides the supervision text on the Lock Screen.": "在鎖定畫面上隱藏監管文字。",
         "Icons by catwithabaloon — GPL-3.0": "圖示由 catwithabaloon 提供 — GPL-3.0",
         "Method by Cowabunga Lite (leminlimez) — GPL-3.0": "方法來自 Cowabunga Lite (leminlimez) — GPL-3.0",
         "No photo or video backup is needed for this feature.": "此功能不需要備份相片或影片。",
         "No subscription packages yet — new game and camera packages will appear here when they are ready.": "暫無訂閱套裝——新的遊戲和相機套裝準備就緒後會在此處顯示。",
+        "Overheating is bad for the IC (the chip) and can damage it permanently.": "過熱對 IC（晶片）有害，並可能造成永久性損壞。",
         "Premium-only Deploy packages — game and camera tweaks. Subscribers can install them.": "Premium 專屬部署套件——遊戲與相機優化。訂閱者可以安裝它們。",
         "Removing the themed icons is not available yet — it needs a device test first.": "尚無法移除已更換主題的圖示——需要先在裝置上測試。",
         "Replace your home-screen app icons with the iOS 18 icon set, applied as WebClip bookmarks through a partial restore.": "將主畫面上的 App 圖示更換為 iOS 18 圖示集，透過部分還原以 WebClip 書籤的形式套用。",
+        "Restores your original Lock Screen state. If no supervision backup exists, only the supervision text is turned off.": "恢復您原本的鎖定畫面狀態。如果沒有監管備份，則僅關閉監管文字。",
         "Saving supervision backup…": "正在儲存監管備份…",
         "Select all": "全選",
         "Select the apps to theme.": "選擇要更換主題的 App。",
@@ -593,7 +666,7 @@ extension WTStrings {
         "iOS 18 Icon Pack": "iOS 18 圖示包",
     ]
 
-    // Round-2 strings for Korean (North Korea, standard Korean) — 33 keys
+    // Round-2 strings for Korean (North Korea, standard Korean) — 38 keys
     static let newStrings2KoKP: [String: String] = [
         "35 iOS 18 app icons from the Beta pack of catwithabaloon/iOS-18-icon-pack. The artwork is Apple's, extracted by the author from a jailbroken iPhone 13 with Filza and redistributed under GPL-3.0.": "catwithabaloon/iOS-18-icon-pack 베타 팩의 iOS 18 앱 아이콘 35개. 아트워크는 Apple의 것이며, 작성자가 Filza를 사용해 탈옥된 iPhone 13에서 추출했고 GPL-3.0에 따라 재배포됩니다.",
         "As App Clips": "App Clips로",
@@ -603,15 +676,20 @@ extension WTStrings {
         "Deploy Package File Subscriptions are Premium-only — subscribers get every new game and camera package.": "Deploy 패키지 파일 구독은 Premium 전용입니다 — 구독자는 모든 새 게임 및 카메라 패키지를 받습니다.",
         "Deploy Package File Subscriptions are for Premium subscribers only.": "Deploy 패키지 파일 구독은 Premium 구독자 전용입니다.",
         "Deselect all": "모두 선택 해제",
+        "Disable Supervision Mode": "감독 모드 끄기",
+        "Disable Supervision Mode is locked": "감독 모드 끄기가 잠겨 있습니다",
         "Follow the language set in iOS Settings. Falls back to English when your system language is not supported.": "iOS 설정에 지정된 언어를 따릅니다. 시스템 언어가 지원되지 않으면 영어로 돌아갑니다.",
         "Hide Display Names": "표시 이름 숨기기",
+        "Hides the supervision text on the Lock Screen.": "잠금 화면에서 감독 문구를 숨깁니다.",
         "Icons by catwithabaloon — GPL-3.0": "catwithabaloon 아이콘 — GPL-3.0",
         "Method by Cowabunga Lite (leminlimez) — GPL-3.0": "Cowabunga Lite (leminlimez) 방식 — GPL-3.0",
         "No photo or video backup is needed for this feature.": "이 기능에는 사진 또는 비디오 백업이 필요하지 않습니다.",
         "No subscription packages yet — new game and camera packages will appear here when they are ready.": "아직 구독 패키지가 없습니다 — 새 게임 및 카메라 패키지가 준비되면 여기에 표시됩니다.",
+        "Overheating is bad for the IC (the chip) and can damage it permanently.": "과열은 IC(칩)에 해로우며 영구적으로 손상시킬 수 있습니다.",
         "Premium-only Deploy packages — game and camera tweaks. Subscribers can install them.": "Premium 전용 Deploy 패키지 — 게임 및 카메라 트윅. 구독자는 설치할 수 있습니다.",
         "Removing the themed icons is not available yet — it needs a device test first.": "테마가 적용된 아이콘 제거는 아직 사용할 수 없습니다 — 먼저 기기 테스트가 필요합니다.",
         "Replace your home-screen app icons with the iOS 18 icon set, applied as WebClip bookmarks through a partial restore.": "홈 화면의 앱 아이콘을 iOS 18 아이콘 세트로 교체합니다. 부분 복원을 통해 WebClip 책갈피로 적용됩니다.",
+        "Restores your original Lock Screen state. If no supervision backup exists, only the supervision text is turned off.": "원래 잠금 화면 상태를 복원합니다. 감독 백업이 없으면 감독 문구만 꺼집니다.",
         "Saving supervision backup…": "감독 백업을 저장하는 중…",
         "Select all": "모두 선택",
         "Select the apps to theme.": "테마를 적용할 앱을 선택하세요.",

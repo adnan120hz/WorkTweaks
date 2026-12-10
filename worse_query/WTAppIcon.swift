@@ -27,16 +27,16 @@ import UIKit
 //             lighter blue than RU, so the two never read
 //             as the same)
 //   eu      -> nil (primary, blue — no EU alternate icon)
-//   ms      -> AppIcon-MY (navy #010066 field, yellow WT #FFCC00)
-//   ms-BN   -> AppIcon-BN (yellow #F7E017 field, red WT #CE1126)
+//   ms      -> AppIcon-MY (14 red/white stripes + navy canton; yellow WT, navy outline — the only striped icon)
+//   ms-BN   -> AppIcon-BN (yellow #F7E017 field + white/black diagonal bands; red WT, white outline)
 //   en-SG   -> AppIcon-SG (red/white horizontal bands; WT white on red, red on white)
-//   fa      -> AppIcon-IR (green/white/red horizontal bands; WT white, green, white)
-//   ro      -> AppIcon-RO (blue/yellow/red vertical bands; WT white, blue, white)
-//   ur      -> AppIcon-PK (white stripe + dark green #01411C; WT green on white, white on green)
-//   zh-HK   -> AppIcon-HK (red #DE2910 field, white WT — same red as CN, differs by WT colour: white vs CN gold)
-//   en-PG   -> AppIcon-PG (black/red diagonal split; WT white)
+//   fa      -> AppIcon-IR (green/white/red horizontal thirds; white WT, dark-green outline)
+//   ro      -> AppIcon-RO (blue/yellow/red vertical bands; white WT, navy outline — yellow middle band separates it from FR)
+//   ur      -> AppIcon-PK (white hoist stripe 25% + dark green #01411C; white WT, dark-green outline)
+//   zh-HK   -> AppIcon-HK (red #DE2910 field + white bauhinia; dark-red-outlined WT — no longer the same look as CN/ID)
+//   en-PG   -> AppIcon-PG (diagonal red upper-right / black lower-left + 5 white Southern Cross stars; WT white)
 //   en-NG   -> AppIcon-NG (green/white/green vertical bands; WT white, green, white)
-//   ko-KP   -> AppIcon-KP (blue/white/red/white/blue horizontal stripes; WT white, blue on the thin white stripes)
+//   ko-KP   -> AppIcon-KP (blue/white/red/white/blue horizontal 5-band; white WT, navy outline)
 //
 // iOS shows a small system alert when the icon changes —
 // that is stock iOS behavior, not something the app

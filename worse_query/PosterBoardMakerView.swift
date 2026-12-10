@@ -152,6 +152,26 @@ struct PosterBoardMakerView: View {
                 .buttonStyle(.plain)
                 .disabled(!canBuild)
             }
+
+            WTSectionCard(header: wtLang.tr("Layer Editor"), footer: wtLang.tr("Build a layered animated wallpaper with text, shapes, gradients, images, particles and gyro parallax — modelled on CA Playground.")) {
+                NavigationLink {
+                    CAPGEditorView(manager: manager)
+                } label: {
+                    HStack(spacing: 10) {
+                        Label(wtLang.tr("Create with CA Playground…"), systemImage: "square.stack.3d.up")
+                            .font(.subheadline)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.footnote)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isBuilding)
+            }
         }
         .navigationTitle(wtLang.tr("Create Wallpaper"))
         .navigationBarTitleDisplayMode(.inline)

@@ -66,10 +66,19 @@ struct WTGlassCard: ViewModifier {
     var cornerRadius: CGFloat = 16
 
     func body(content: Content) -> some View {
-        content.glassEffect(
-            .regular,
-            in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        )
+        if #available(iOS 26.0, *) {
+            content.glassEffect(
+                .regular,
+                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            )
+        } else {
+            // iOS 17–25: no Liquid Glass API — same shape, regular
+            // material background instead so cards stay readable.
+            content.background(
+                .regularMaterial,
+                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            )
+        }
     }
 }
 

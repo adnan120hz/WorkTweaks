@@ -9,7 +9,7 @@ import UIKit
 // (kicker + big title + subtitle), a search capsule, a
 // featured Dynamic Island card, category rows that open one
 // category's tweaks, then the Apply / Respring / Revert
-// actions and a footer note. The old v3.0 two-column split —
+// actions and footer links. The old v3.0 two-column split —
 // a scrolling tweak column beside a fixed 150pt Sections
 // card — is gone: at Large Text it already broke (labels
 // truncated, cards sliding behind the tab bar), and the
@@ -322,7 +322,7 @@ struct TweaksView: View {
     // One scrolling column at every text size — no fixed side
     // column, so Large Text can never squeeze it: header block,
     // status, search capsule, featured card, category rows,
-    // Apply/Revert actions, footer note and links. Same cards,
+    // Apply/Revert actions and links. Same cards,
     // same toggles, same actions; only the arrangement changes.
     // The old v3.0 two-column split (a scrolling tweak column
     // beside a fixed 150pt Sections card) is gone: at Large
@@ -352,8 +352,6 @@ struct TweaksView: View {
                 browseSection
 
                 actionsSection
-
-                footerNoteCard
 
                 footerLinks
 
@@ -562,30 +560,6 @@ struct TweaksView: View {
             sectionLabel(TweakSection.applyRevert.title)
             actionsBlock
         }
-    }
-
-    /// The safety note at the bottom of the page: the same
-    /// warning as the Apply/Revert actions, with a shield
-    /// icon — Apply first, then respring or restart.
-    private var footerNoteCard: some View {
-        HStack(spacing: 14) {
-            Image(systemName: "shield.checkmark")
-                .font(.system(size: 22))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 44, height: 44)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(wtLang.tr("Tweaks change your device"))
-                    .font(.system(size: 17, weight: .semibold))
-                Text(wtLang.tr("Apply first, then respring or restart. Availability varies by device and iOS version."))
-                    .font(.system(size: 14))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .wtGlassCard(cornerRadius: 16)
     }
 
     // MARK: Search (dedicated full-screen cover)

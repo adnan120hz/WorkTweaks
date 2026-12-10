@@ -196,8 +196,9 @@ struct WelcomeView: View {
 //
 // The introducing text on every page (title + subtitle)
 // drops in from the top when its page becomes current: it
-// starts 28pt above its final place, transparent, and slides
-// down into place with a smooth easeOut — a little slower
+// starts 28pt above its final place, transparent and blurred
+// (liquid glass), and slides down into place with a smooth
+// easeOut — the blur clears as it lands, a little slower
 // than the TabView's 0.35s page slide, so the text settles
 // just after the page lands. When the page is not current
 // the hero sits up and faded, so the next page's text always
@@ -213,6 +214,7 @@ private struct IntroDropIn: ViewModifier {
         content
             .offset(y: isActive ? 0 : -28)
             .opacity(isActive ? 1 : 0)
+            .blur(radius: isActive ? 0 : 10)
             .animation(.easeOut(duration: 0.5), value: isActive)
     }
 }
