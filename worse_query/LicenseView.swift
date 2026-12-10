@@ -87,6 +87,13 @@ struct LicenseView: View {
                         detail: wtLang.tr("The file-based CacheData pattern method used by Enable iPadOS Mode (MobileGestaltCacheDataTweak), and the partial-restore mechanisms for Disable Thermal, Disable Dynamic Island, Show Supervision Mode and Disable OTA."),
                         url: "https://github.com/leminlimez/Nugget"
                     )
+                    Divider()
+                        .padding(.leading, 14)
+                    creditRow(
+                        title: "WorkSlop — by adnan120hz",
+                        detail: wtLang.tr("The partial-restore engine — pure-Swift lockdown + mobilebackup2 transport and UDID handling used by Disable Thermal, Disable Dynamic Island, Show Supervision Mode, Disable OTA and the iOS 18 icon pack."),
+                        url: "https://github.com/adnan120hz/WorkSlop-Mobile-New"
+                    )
                 }
                 .padding(.vertical, 4)
             }
@@ -200,8 +207,15 @@ struct LicenseView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     creditRow(
                         title: "Aircard",
-                        detail: wtLang.tr("Get Pairing File + Local Dev VPN tunnel — the on-device pairing Airlift uses to reach the device."),
+                        detail: wtLang.tr("Get Pairing File + WorkTweaks VPN tunnel — the on-device pairing Airlift uses to reach the device."),
                         url: "https://github.com/adnan120hz/aircard-ios"
+                    )
+                    Divider()
+                        .padding(.leading, 14)
+                    creditRow(
+                        title: "LocalDevVPN — by jkcoxson / SideStore Team",
+                        detail: wtLang.tr("The loopback packet-tunnel reflector the built-in WorkTweaks VPN is based on."),
+                        url: "https://github.com/jkcoxson/LocalDevVPN"
                     )
                 }
                 .padding(.vertical, 4)
@@ -289,6 +303,11 @@ struct LicenseView: View {
                         .padding(.vertical, 9)
                     Divider()
                         .padding(.leading, 14)
+                    LabeledContent("WorkSlop — adnan120hz", value: "AGPL-3.0")
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                    Divider()
+                        .padding(.leading, 14)
                     LabeledContent("Pocket Poster — leminlimez", value: "GPL-3.0")
                         .padding(.horizontal, 14)
                         .padding(.vertical, 9)
@@ -340,6 +359,11 @@ struct LicenseView: View {
                     Divider()
                         .padding(.leading, 14)
                     LabeledContent("Cowabunga Lite — leminlimez", value: "GPL-3.0")
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                    Divider()
+                        .padding(.leading, 14)
+                    LabeledContent("LocalDevVPN — jkcoxson / SideStore Team", value: "StosVPN License")
                         .padding(.horizontal, 14)
                         .padding(.vertical, 9)
                 }

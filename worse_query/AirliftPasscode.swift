@@ -527,7 +527,7 @@ final class AirliftPasscodeEngine: ObservableObject {
         PairingStore.hasPairingFile
     }
 
-    /// True when the Local Dev VPN tunnel is up (utun 10.7.x.x).
+    /// True when the WorkTweaks VPN tunnel is up (utun 10.7.x.x).
     var hasVPN: Bool {
         VPNTunnelStatus.isTunnelUp
     }

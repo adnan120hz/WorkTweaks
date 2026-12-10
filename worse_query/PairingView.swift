@@ -5,7 +5,7 @@ import Darwin
 // MARK: - Get Pairing File + VPN Status (v6.1)
 //
 // Lives in Sandbox → Utilities, below Cache Data Cleaner.
-// The pairing file + Local Dev VPN tunnel are the transport
+// The pairing file + WorkTweaks VPN tunnel are the transport
 // Airlift needs to reach the device.
 //
 // Status is a dot: green = ready, gray = not ready.
@@ -15,8 +15,12 @@ import Darwin
 //     Settings › Privacy & Security › Developer Mode › Pair
 //     with WorkTweaks; or Import Pairing File, a manual .plist
 //     import from the computer. Gray when none.
-//   VPN Tunnel — green when the Local Dev VPN tunnel is up
-//     (a utun interface on 10.7.x.x). Gray when not connected.
+//   VPN Tunnel — green when the built-in WorkTweaks VPN
+//     tunnel is up (a utun interface on 10.7.x.x). Gray when
+//     not connected. Fix round 8, item 6: the tunnel lives in
+//     WorkTweaks itself (WorkTweaksVPNManager + the
+//     WorkTweaksVPN packet-tunnel extension) — the external
+//     Local Dev VPN app is no longer needed at all.
 //
 // The photo backup/restore does NOT need either of these —
 // it is local only.
@@ -95,8 +99,9 @@ enum PairingStore {
     }
 }
 
-/// Local Dev VPN tunnel detection via the network interfaces.
-/// The tunnel is a utun interface on 10.7.x.x (gateway 10.7.0.1).
+/// The built-in WorkTweaks VPN tunnel detection via the
+/// network interfaces. The tunnel is a utun interface on
+/// 10.7.x.x (gateway 10.7.0.1).
 enum VPNTunnelStatus {
     /// The utun interface addresses (e.g. 10.7.0.x), if any.
     static var tunnelAddresses: [String] {
@@ -125,7 +130,7 @@ enum VPNTunnelStatus {
         return addresses
     }
 
-    /// True when the Local Dev VPN tunnel is up.
+    /// True when the built-in WorkTweaks VPN tunnel is up.
     static var isTunnelUp: Bool { !tunnelAddresses.isEmpty }
 }
 
@@ -134,6 +139,7 @@ enum VPNTunnelStatus {
 struct PairingView: View {
     @EnvironmentObject private var wtLang: WTLangStore
     @StateObject private var pairing = PairingController.shared
+    @ObservedObject private var vpn = WorkTweaksVPNManager.shared
     @State private var statusMessage: String?
     @State private var showPairingImporter = false
     @State private var hasPairing = PairingStore.hasPairingFile
@@ -193,6 +199,7 @@ struct PairingView: View {
         hasPairing = PairingStore.hasPairingFile
         tunnelUp = VPNTunnelStatus.isTunnelUp
         tunnelAddresses = VPNTunnelStatus.tunnelAddresses
+        vpn.refreshStatus()
     }
 
     /// Imports a pairing file (.plist) picked by the user:
@@ -237,7 +244,7 @@ struct PairingView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(wtLang.tr("Get Pairing File + VPN Status"))
                     .font(.headline)
-                Text(wtLang.tr("The pairing file + Local Dev VPN tunnel are the transport Airlift uses to reach the device. Green = ready, gray = not ready."))
+                Text(wtLang.tr("The pairing file + WorkTweaks VPN tunnel are the transport Airlift uses to reach the device. Green = ready, gray = not ready."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -316,7 +323,7 @@ struct PairingView: View {
         }
     }
 
-    // MARK: VPN Tunnel
+    // MARK: VPN Tunnel — the built-in WorkTweaks VPN
 
     private var vpnCard: some View {
         WTSectionCard(header: wtLang.tr("VPN Tunnel")) {
@@ -324,7 +331,7 @@ struct PairingView: View {
                 HStack(spacing: 10) {
                     statusDot(isReady: tunnelUp)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(wtLang.tr("Local Dev VPN"))
+                        Text(wtLang.tr("WorkTweaks VPN"))
                             .font(.subheadline.weight(.semibold))
                         Text(tunnelUp
                              ? wtLang.tr("Connected%@", tunnelAddresses.isEmpty ? "" : ": \(tunnelAddresses.joined(separator: ", "))")
@@ -333,27 +340,47 @@ struct PairingView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                if tunnelUp {
+                    Button(wtLang.tr("Disconnect")) {
+                        SoundEffects.playTap()
+                        vpn.stop()
+                        refresh()
+                    }
+                    .buttonStyle(.bordered)
+                } else {
+                    Button(wtLang.tr("Connect")) {
+                        SoundEffects.playTap()
+                        vpn.start()
+                        // The tunnel connects asynchronously;
+                        // refresh now for the spinner state and
+                        // again once the status notification lands.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { refresh() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                if let vpnError = vpn.lastError {
+                    Text(vpnError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Button(wtLang.tr("Refresh Status")) {
                     SoundEffects.playTap()
                     refresh()
                 }
                 .buttonStyle(.bordered)
-                Text(wtLang.tr("Open the Local Dev VPN app and connect. The tunnel shows as a utun interface on 10.7.x.x (gateway 10.7.0.1)."))
+                Text(wtLang.tr("Built into WorkTweaks — no separate VPN app needed. The tunnel shows as a utun interface on 10.7.x.x (gateway 10.7.0.1)."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                // Fix round 7, item 6: Apple removed Local Dev
-                // VPN from the App Store on 10 December 2026.
-                // No drop-in replacement exists on the App
-                // Store — the name above is NOT renamed to a
-                // VPN that cannot do this job (WireGuard is
-                // too hard to set up, Stos VPN is gone too).
-                // The tunnel still works for anyone who
-                // already has the app; new users redownload
-                // it from their purchases or build it from
-                // GitHub (paid Apple Developer account
-                // needed for the VPN entitlement).
-                Text(wtLang.tr("Local Dev VPN was removed from the App Store on 10 December 2026. If you downloaded it before, redownload it from your purchases. Otherwise, build it yourself from GitHub — that needs a paid Apple Developer account."))
+                // Fix round 8, item 6: the built-in VPN needs
+                // the VPN entitlement in this build's
+                // provisioning (paid Apple Developer account).
+                // The tunnel only runs when the build was
+                // signed with a profile carrying it — the same
+                // requirement Local Dev VPN itself had. If
+                // Connect fails, the build was signed without it.
+                Text(wtLang.tr("The built-in VPN needs the VPN entitlement in this build's provisioning (paid Apple Developer account). If Connect fails, the build was signed without it."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

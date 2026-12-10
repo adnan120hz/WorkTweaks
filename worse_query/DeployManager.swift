@@ -609,7 +609,7 @@ final class DeployManager: ObservableObject {
     // behind the passcode flash (TelephonyUI caches) and the
     // wallet flash (.pkpass folders) — with the target set to
     // that group's parent directory inside the container. The
-    // target host is pointed at the Local Dev VPN gateway
+    // target host is pointed at the WorkTweaks VPN gateway
     // (10.7.0.1) first, like the wallet flash does.
     //
     // Why not one write_dir call for the whole stage dir:

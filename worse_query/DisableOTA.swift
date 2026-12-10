@@ -444,7 +444,7 @@ struct DisableOTAView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(wtLang.tr("This feature uses a partial restore. Your iPhone needs a pairing file and Local Dev VPN."))
+                    Text(wtLang.tr("This feature uses a partial restore. Your iPhone needs a pairing file and WorkTweaks VPN."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

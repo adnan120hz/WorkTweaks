@@ -435,7 +435,7 @@ final class AirliftWalletEngine: ObservableObject {
     /// True when a pairing file is saved in the app.
     var hasPairingFile: Bool { PairingStore.hasPairingFile }
 
-    /// True when the Local Dev VPN tunnel is up (utun 10.7.x.x).
+    /// True when the WorkTweaks VPN tunnel is up (utun 10.7.x.x).
     var hasVPN: Bool { VPNTunnelStatus.isTunnelUp }
 
     var canFlashCards: Bool {
@@ -451,7 +451,7 @@ final class AirliftWalletEngine: ObservableObject {
 
     // MARK: - Target host (aircard syncTargetHostsToRust, simplified)
 
-    /// Points the Rust core at the Local Dev VPN gateway (10.7.0.1, the
+    /// Points the Rust core at the WorkTweaks VPN gateway (10.7.0.1, the
     /// aircard default) so the tunnel connects over the VPN interface
     /// rather than 127.0.0.1. Aircard also appends tunnel candidates from
     /// its NetworkStatus helper; WorkTweaks uses the gateway only.

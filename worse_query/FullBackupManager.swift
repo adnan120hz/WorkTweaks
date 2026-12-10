@@ -6,7 +6,7 @@ import WorkTweaksBackupFFI
 // MARK: - Full device backup manager (Phase 1 + Phase 2)
 //
 // Creates a full backup of this iPhone over the existing
-// pairing + Local Dev VPN transport (the Airlift tunnel),
+// pairing + WorkTweaks VPN transport (the Airlift tunnel),
 // lists the backups under Documents/FullBackups, and owns
 // the copy-on-write edited duplicate that Phase 2 edits
 // happen in.
@@ -485,7 +485,7 @@ final class FullBackupManager: ObservableObject {
 
         let pairingPath = PairingController.pairingFilePath()
         let root = backupRoot.path
-        // Point the backup Rust core at the Local Dev VPN gateway,
+        // Point the backup Rust core at the WorkTweaks VPN gateway,
         // the same target every other Airlift feature uses.
         "10.7.0.1".withCString { _ = wtb_set_target_host($0) }
 
