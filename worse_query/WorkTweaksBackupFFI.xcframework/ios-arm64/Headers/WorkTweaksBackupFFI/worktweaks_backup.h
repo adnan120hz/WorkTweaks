@@ -148,6 +148,30 @@ int32_t al_device_udid(const char *pairing_path,
                        char **out_json,
                        char **out_error);
 
+// Mint a legacy lockdown pairing record on-device and write it to
+// `out_path`. BLOCKS — run off the main thread. The input is the
+// existing RemotePairing file (tunnel credentials only); the output
+// is a legacy record with certificates (HostCertificate /
+// HostPrivateKey / RootCertificate / RootPrivateKey /
+// DeviceCertificate / EscrowBag) that the fresh engine can use for
+// its TLS session to lockdownd. The device shows a trust dialog
+// for the legacy Pair — the user must tap Trust on the iPhone;
+// the call gives up after 180s.
+// `host_id` / `system_buid` — identifiers for the new record
+// (Swift reuses the RemotePairing record's identifier for HostID
+// when it has one, else a fresh UUID). Must not be empty.
+// `out_json` — {"host_id","system_buid","has_device_certificate",
+// "has_escrow_bag","session_validated"}; free with wtb_string_free().
+// Returns 0 on success, 1 on error (pairing/tunnel/lockdown failure).
+int32_t al_pairing_legacy_start(const char *pairing_path,
+                                const char *out_path,
+                                const char *host_id,
+                                const char *system_buid,
+                                ALLogCallback log_cb,
+                                void *ctx,
+                                char **out_json,
+                                char **out_error);
+
 // Restore the EDITED duplicate (<backup_root>/<UDID>-edited/) to the
 // connected device. BLOCKS — run off the main thread.
 // `options_json` — e.g. {"reboot":true,"preserve-settings":true,
