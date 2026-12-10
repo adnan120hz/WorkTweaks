@@ -1618,7 +1618,7 @@ enum WTTransportSync {
         _ operation: @escaping @Sendable () async throws -> T
     ) -> Result<T, WTTransportError> {
         let semaphoreBox = WTSemaphoreBox()
-        let box = WTResultBox<T>()
+        let box = WTResultBox()
         Task.detached {
             do {
                 box.set(.success(try await operation()))
@@ -1630,7 +1630,8 @@ enum WTTransportSync {
         if semaphoreBox.semaphore.wait(timeout: .now() + timeoutSeconds) == .timedOut {
             return .failure(.timedOut(timeoutMessage))
         }
-        return box.get() ?? .failure(.message("Transport operation finished with no result"))
+        return box.get() as? Result<T, WTTransportError>
+            ?? .failure(.message("Transport operation finished with no result"))
     }
 
     nonisolated static func deviceUDID(timeoutSeconds: TimeInterval = 30) -> Result<String, WTTransportError> {
@@ -1681,18 +1682,23 @@ private final class WTSemaphoreBox: @unchecked Sendable {
 }
 
 /// Thread-safe single-result box for the semaphore bridge.
-private final class WTResultBox<T: Sendable>: @unchecked Sendable {
+/// Non-generic on purpose: a generic box (WTResultBox<T>) made
+/// swift-frontend 6.3.3 segfault in the SIL performance inliner
+/// (isCallerAndCalleeLayoutConstraintsCompatible, inlining the
+/// generic deinit) — so the result travels as Any and is cast
+/// back at the single use site in runSync.
+private final class WTResultBox: @unchecked Sendable {
     private let lock = NSLock()
-    private var value: Result<T, WTTransportError>?
+    private var value: Any?
 
     // Non-isolated: lock-guarded, set/get from the detached task.
     nonisolated init() {}
 
-    nonisolated func set(_ result: Result<T, WTTransportError>) {
+    nonisolated func set(_ result: Any) {
         lock.withLock { value = result }
     }
 
-    nonisolated func get() -> Result<T, WTTransportError>? {
+    nonisolated func get() -> Any? {
         lock.withLock { value }
     }
 }
