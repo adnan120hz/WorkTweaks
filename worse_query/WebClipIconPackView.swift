@@ -231,17 +231,10 @@ struct IconPackApplySection: View {
             resultMessage = wtLang.tr(IconPackCredit.premiumOnlyMessage)
             return
         }
-        // UDID first, on the main thread: resolving it
-        // reads @MainActor FullBackupManager, so it must
-        // not happen on the background queue below.
-        let udid: String
-        switch PartialRestoreUDID.resolve() {
-        case .success(let value): udid = value
-        case .failure(let error):
-            resultIsError = true
-            resultMessage = error.message
-            return
-        }
+        // Fresh engine (PartialRestore26): no UDID resolution —
+        // the engine reads the device identity from lockdown itself.
+        // The mappings come from the bundled Beta-pack assets (see
+        // WebClipRestoreRunner26) — the 2.0 pack has no mapping.
         isRunning = true
         resultMessage = nil
         progressText = wtLang.tr("Restoring…")
@@ -249,11 +242,10 @@ struct IconPackApplySection: View {
         let hideNames = hideDisplayNames
         let appClips = asAppClips
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = WebClipRestoreRunner.run(
+            let result = WebClipRestoreRunner26.run(
                 apps: apps,
                 hideDisplayNames: hideNames,
                 asAppClips: appClips,
-                udid: udid,
                 progress: { _, _, filesDone, stage in
                     Task { @MainActor in
                         progressText = stage.isEmpty

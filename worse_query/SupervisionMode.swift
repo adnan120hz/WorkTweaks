@@ -460,10 +460,13 @@ struct ShowSupervisionModeView: View {
             }
 
             WTSectionCard {
+                // Fresh engine (PartialRestore26): merges the
+                // supervision key into the live springboard plist
+                // instead of writing a fresh plist with only it.
                 PartialRestoreApplySection(
                     feature: nil,
                     alertTitleKey: "Show Supervision Mode",
-                    makeTarget: { PartialRestoreTarget.showSupervisionMode() }
+                    makePREFeature: { PREShowSupervisionFeature() }
                 )
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
@@ -585,10 +588,15 @@ struct DisableSupervisionModeView: View {
             }
 
             WTSectionCard {
+                // Fresh engine (PartialRestore26): Disable Supervision
+                // DELETES SBShowSupervisionTextOnLockScreen from the
+                // live springboard plist — it no longer restores the
+                // saved bytes. The supervision backup capture (lock
+                // box) stays as part of the lock flow.
                 PartialRestoreApplySection(
                     feature: nil,
                     alertTitleKey: "Disable Supervision Mode",
-                    makeTarget: { SupervisionBackupStore.revertTarget() }
+                    makePREFeature: { PREDeleteSupervisionFeature() }
                 )
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)

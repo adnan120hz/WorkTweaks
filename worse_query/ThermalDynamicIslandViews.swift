@@ -269,17 +269,25 @@ struct PartialRestoreApplySection: View {
     // be assigned in init (it is already initialized), so
     // the HIGH RISK default lives on the init parameter.
     let alertTitleKey: String
-    let makeTarget: () -> PartialRestoreTarget
+    /// Legacy-engine target (WTPartialRestoreTransport). Nil when
+    /// the menu runs on the fresh engine instead.
+    let makeTarget: (() -> PartialRestoreTarget)?
+    /// Fresh-engine feature (PartialRestore26, PRE*). When set,
+    /// Apply runs on the fresh engine (PartialRestoreRunner26)
+    /// and makeTarget is ignored. Nil = legacy engine — Disable
+    /// Dynamic Island keeps it; the six swapped menus pass this.
+    let makePREFeature: (() -> PREFeature)?
 
     /// Explicit init: the synthesized memberwise init does
     /// not accept `alertTitleKey` at the supervision call
     /// site (Swift 6 / Xcode 26 reports it as an extra
-    /// argument), so the three arguments are spelled out
-    /// here with the HIGH RISK default preserved.
-    init(feature: ThermalDIFreeUse.Action?, alertTitleKey: String = "HIGH RISK", makeTarget: @escaping () -> PartialRestoreTarget) {
+    /// argument), so the arguments are spelled out here with
+    /// the HIGH RISK default preserved.
+    init(feature: ThermalDIFreeUse.Action?, alertTitleKey: String = "HIGH RISK", makeTarget: (() -> PartialRestoreTarget)? = nil, makePREFeature: (() -> PREFeature)? = nil) {
         self.feature = feature
         self.alertTitleKey = alertTitleKey
         self.makeTarget = makeTarget
+        self.makePREFeature = makePREFeature
     }
     @State private var transport = TransportGate.check()
     @State private var showConfirm = false
@@ -342,6 +350,53 @@ struct PartialRestoreApplySection: View {
 
     private func runRestore() {
         guard !isRunning else { return }
+        // Fresh-engine path (PartialRestore26): the six swapped
+        // menus pass makePREFeature. No UDID resolution — the
+        // engine reads the device identity from lockdown itself
+        // and validates the sparse backup against it.
+        if let makePREFeature {
+            isRunning = true
+            resultMessage = nil
+            progressText = wtLang.tr("Restoring…")
+            let preFeature = makePREFeature()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = PartialRestoreRunner26.run(
+                    feature: preFeature,
+                    progress: { _, _, filesDone, stage in
+                        Task { @MainActor in
+                            progressText = stage.isEmpty
+                                ? wtLang.tr("Restoring…")
+                                : "\(wtLang.tr("Restoring…")) \(stage) (\(filesDone))"
+                        }
+                    },
+                    log: { line in
+                        print("[ThermalDI] restore: \(line)")
+                    }
+                )
+                Task { @MainActor in
+                    isRunning = false
+                    progressText = nil
+                    switch result {
+                    case .success:
+                        if let feature { ThermalDIFreeUse.recordSuccess(for: feature) }
+                        resultIsError = false
+                        resultMessage = wtLang.tr("Your iPhone will restart after the restore. Restart it manually.")
+                    case .failure(let error):
+                        resultIsError = true
+                        switch error {
+                        case .message(let message): resultMessage = message
+                        }
+                    }
+                }
+            }
+            return
+        }
+        // Legacy path (unchanged): UDID first, on the main thread.
+        guard let makeTarget else {
+            resultIsError = true
+            resultMessage = "This menu has no restore target configured — please report this as a bug."
+            return
+        }
         // UDID first, on the main thread: resolving it
         // reads @MainActor FullBackupManager, so it must
         // not happen on the background queue below.
@@ -426,9 +481,12 @@ struct DisableThermalView: View {
             }
 
             WTSectionCard {
+                // Fresh engine (PartialRestore26): merges the thermal
+                // key into the live disabled.plist instead of writing
+                // a fresh plist with only that key.
                 PartialRestoreApplySection(
                     feature: .disableThermal,
-                    makeTarget: { PartialRestoreTarget.disableThermal() }
+                    makePREFeature: { PREDisableThermalFeature() }
                 )
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
@@ -484,14 +542,15 @@ struct EnableThermalView: View {
             }
 
             WTSectionCard {
+                // Fresh engine (PartialRestore26): Enable Thermal
+                // DELETES com.apple.thermalmonitord from the live
+                // disabled.plist — it no longer restores the saved
+                // bytes. The thermal backup capture (lock box) stays:
+                // it is part of the lock flow, and the saved state is
+                // still the record of what was on the phone.
                 PartialRestoreApplySection(
                     feature: .enableThermal,
-                    makeTarget: {
-                        if let saved = ThermalBackupStore.savedPlist() {
-                            return PartialRestoreTarget.enableThermalRestoring(savedPlist: saved)
-                        }
-                        return PartialRestoreTarget.enableThermalFallback()
-                    }
+                    makePREFeature: { PREEnableThermalFeature() }
                 )
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)

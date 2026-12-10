@@ -513,10 +513,13 @@ struct DisableOTAView: View {
             }
 
             WTSectionCard {
+                // Fresh engine (PartialRestore26): merges the 7 OTA
+                // keys into the live MobileAsset plist instead of
+                // writing a fresh plist with only those keys.
                 PartialRestoreApplySection(
                     feature: nil,
                     alertTitleKey: "Disable OTA",
-                    makeTarget: { PartialRestoreTarget.disableOTA() }
+                    makePREFeature: { PREBlockOTAFeature() }
                 )
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
