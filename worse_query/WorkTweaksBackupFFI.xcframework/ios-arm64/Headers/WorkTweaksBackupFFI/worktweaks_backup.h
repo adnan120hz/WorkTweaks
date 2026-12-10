@@ -148,29 +148,50 @@ int32_t al_device_udid(const char *pairing_path,
                        char **out_json,
                        char **out_error);
 
-// Mint a legacy lockdown pairing record on-device and write it to
-// `out_path`. BLOCKS — run off the main thread. The input is the
-// existing RemotePairing file (tunnel credentials only); the output
-// is a legacy record with certificates (HostCertificate /
-// HostPrivateKey / RootCertificate / RootPrivateKey /
-// DeviceCertificate / EscrowBag) that the fresh engine can use for
-// its TLS session to lockdownd. The device shows a trust dialog
-// for the legacy Pair — the user must tap Trust on the iPhone;
-// the call gives up after 180s.
-// `host_id` / `system_buid` — identifiers for the new record
-// (Swift reuses the RemotePairing record's identifier for HostID
-// when it has one, else a fresh UUID). Must not be empty.
-// `out_json` — {"host_id","system_buid","has_device_certificate",
-// "has_escrow_bag","session_validated"}; free with wtb_string_free().
-// Returns 0 on success, 1 on error (pairing/tunnel/lockdown failure).
-int32_t al_pairing_legacy_start(const char *pairing_path,
-                                const char *out_path,
-                                const char *host_id,
-                                const char *system_buid,
-                                ALLogCallback log_cb,
-                                void *ctx,
-                                char **out_json,
-                                char **out_error);
+// Partial-restore device I/O over RSD (iOS 17+). The fresh engine's
+// Apply reaches mobilebackup2 through the RemotePairing record's
+// keys — no legacy certificates. See rust-core/src/partial.rs.
+
+// Returns the connected iPhone's identity (lockdown GetValue) as
+// {"udid","device_name","product_type","product_version",
+// "build_version","serial_number"}. Read-only: no backup, no
+// restore, no device write. Free with wtb_string_free(). Returns 0
+// on success, 1 on error (pairing/tunnel/lockdown failure).
+int32_t al_pre_device_info(const char *pairing_path,
+                           char **out_json,
+                           char **out_error);
+
+// Fetch the current on-device contents of one file, via a
+// mobilebackup2 Backup exchange. BLOCKS — run off the main thread.
+// `dest_path` receives the file bytes when present; `out_json` is
+// {"present": true} then, {"present": false} when the backup
+// finished without the file (it does not exist on the device).
+// Returns 0 on success (present or absent), 1 on error (tunnel /
+// DL failure — the caller must refuse to apply, never guess).
+int32_t al_pre_fetch_file(const char *pairing_path,
+                          const char *domain,
+                          const char *relative_path,
+                          const char *dest_path,
+                          char **out_json,
+                          char **out_error);
+
+// Restore a Swift-built sparse backup dir. BLOCKS — run off the main
+// thread. `sparse_backup_dir` is the backup itself (Info.plist /
+// Manifest.db / blobs); its Info.plist GUID is the SourceIdentifier
+// and its Target Identifier must match the connected device.
+// `options_json` takes the same keys as `al_restore_start`
+// (RestoreShouldReboot, RestoreDontCopyBackup, RestorePreserveSettings,
+// RestoreSystemFiles, RemoveItemsNotRestored). `out_json` —
+// {"udid","backup_dir","source_identifier"} on success.
+int32_t al_pre_restore(const char *pairing_path,
+                       const char *sparse_backup_dir,
+                       const char *options_json,
+                       ALLogCallback log_cb,
+                       void *ctx,
+                       ALBackupProgressCb progress_cb,
+                       void *progress_ctx,
+                       char **out_json,
+                       char **out_error);
 
 // Restore the EDITED duplicate (<backup_root>/<UDID>-edited/) to the
 // connected device. BLOCKS — run off the main thread.
