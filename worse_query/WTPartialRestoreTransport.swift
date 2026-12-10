@@ -111,8 +111,12 @@ final class WTIOActivity: @unchecked Sendable {
     private let lock = NSLock()
     private var lastTick = Date()
 
-    func tick() { lock.withLock { lastTick = Date() } }
-    func silentFor() -> TimeInterval {
+    // Non-isolated: lock-guarded, called from the watchdog task and
+    // from progress closures on other executors.
+    nonisolated init() {}
+
+    nonisolated func tick() { lock.withLock { lastTick = Date() } }
+    nonisolated func silentFor() -> TimeInterval {
         lock.withLock { Date().timeIntervalSince(lastTick) }
     }
 }
@@ -126,7 +130,7 @@ nonisolated func wtWithIOWatchdog<T>(
     operation: String,
     stallSeconds: TimeInterval = 300,
     onStall: (@Sendable () async -> Void)? = nil,
-    body: @escaping @Sendable (@Sendable () -> Void) async throws -> T
+    body: @escaping @Sendable (@Sendable @escaping () -> Void) async throws -> T
 ) async throws -> T {
     let activity = WTIOActivity()
     return try await withThrowingTaskGroup(of: T.self) { group in
@@ -224,7 +228,8 @@ private enum WTPKCS12 {
 
     /// Builds an unencrypted, MAC-less PFX holding one private key
     /// (PKCS#8) and one certificate. SecPKCS12Import accepts this shape.
-    static func build(keyPKCS8: Data, certDER: Data) -> Data {
+    /// Non-isolated: pure DER computation, no shared state.
+    nonisolated static func build(keyPKCS8: Data, certDER: Data) -> Data {
         let keyBag = WTDer.sequence([
             WTDer.oid(oidKeyBag),
             WTDer.explicit(0, keyPKCS8),
@@ -302,6 +307,9 @@ private final class WTStreamSocket: @unchecked Sendable {
     private let queue = DispatchQueue(label: "cc.forcequit.worse-query.lockdown.io", qos: .userInitiated)
     private var readStream: CFReadStream?
     private var writeStream: CFWriteStream?
+
+    // Non-isolated: the socket serializes all I/O on its own queue.
+    nonisolated init() {}
 
     private func onIO<T: Sendable>(
         _ body: @Sendable @escaping () throws -> T
@@ -400,7 +408,8 @@ private final class WTStreamSocket: @unchecked Sendable {
         }
     }
 
-    func close() {
+    // Non-isolated: closes the streams on the socket's own queue.
+    nonisolated func close() {
         queue.async {
             if let r = self.readStream { CFReadStreamClose(r) }
             if let w = self.writeStream { CFWriteStreamClose(w) }
@@ -427,7 +436,8 @@ struct WTPairingIdentity: @unchecked Sendable {
     let rootKeyDER: Data?
     /// True when the record carries no certificate material
     /// (RemotePairing shape: identifier/private_key/public_key/alt_irk).
-    var isRemotePairing: Bool { rootCertDER == nil }
+    /// Non-isolated: pure read of one `let`.
+    nonisolated var isRemotePairing: Bool { rootCertDER == nil }
 
     init?(record: [String: Any]) {
         self.record = record
@@ -717,11 +727,31 @@ private enum WTMB2FileCode: UInt8 {
 
 /// All NWConnection access is funneled through one serial queue; the
 /// class is @unchecked Sendable on that basis.
+/// Lock-guarded once-flag for continuation-resume guards: the
+/// stateUpdateHandler closure runs on the connection queue, so a
+/// plain captured `var` is "captured var in concurrently-executing
+/// code" (an error in Swift 6 mode). Non-isolated: lock-guarded.
+private final class WTOnceFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var taken = false
+
+    nonisolated init() {}
+
+    nonisolated func take() -> Bool {
+        lock.withLock {
+            if taken { return false }
+            taken = true
+            return true
+        }
+    }
+}
+
 private final class WTFramedConnection: @unchecked Sendable {
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "cc.forcequit.worse-query.mb2.conn", qos: .userInitiated)
 
-    init(host: String, port: UInt16) {
+    // Non-isolated: creating an NWConnection touches no shared state.
+    nonisolated init(host: String, port: UInt16) {
         connection = NWConnection(
             host: NWEndpoint.Host(host),
             port: NWEndpoint.Port(rawValue: port)!,
@@ -730,17 +760,17 @@ private final class WTFramedConnection: @unchecked Sendable {
 
     func start() async throws {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            var resumed = false
+            let resumed = WTOnceFlag()
             connection.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
-                    guard !resumed else { return }; resumed = true
+                    guard resumed.take() else { return }
                     cont.resume()
                 case .failed(let e):
-                    guard !resumed else { return }; resumed = true
+                    guard resumed.take() else { return }
                     cont.resume(throwing: WTTransportError.connectFailed(e.localizedDescription))
                 case .cancelled:
-                    guard !resumed else { return }; resumed = true
+                    guard resumed.take() else { return }
                     cont.resume(throwing: WTTransportError.connectFailed("cancelled"))
                 default:
                     break
@@ -779,7 +809,8 @@ private final class WTFramedConnection: @unchecked Sendable {
         }
     }
 
-    func cancel() {
+    // Non-isolated: NWConnection.cancel() is thread-safe.
+    nonisolated func cancel() {
         connection.cancel()
     }
 }
@@ -1380,8 +1411,11 @@ actor WTPartialRestoreTransport {
         log("tunnel up (\(VPNTunnelStatus.tunnelAddresses.joined(separator: ", ")))")
     }
 
-    private func loadIdentity(log: WTTransportLog) throws -> WTPairingIdentity {
-        guard PairingStore.hasPairingFile, let identity = WTPairingIdentity.load() else {
+    // load() stays MainActor-isolated: it reads the pairing path via
+    // PairingController.pairingFilePath(), which touches shared
+    // mutable state (custom path) — call it with `await` from here.
+    private func loadIdentity(log: WTTransportLog) async throws -> WTPairingIdentity {
+        guard PairingStore.hasPairingFile, let identity = await WTPairingIdentity.load() else {
             throw WTTransportError.message(
                 "No readable pairing record. Pair this iPhone first " +
                 "(Sandbox → Utilities → Get Pairing File), then re-run Apply.")
@@ -1399,7 +1433,7 @@ actor WTPartialRestoreTransport {
         -> (WTLockdownClient, WTPairingIdentity, String, String)
     {
         try requireTunnel(log: log)
-        let identity = try loadIdentity(log: log)
+        let identity = try await loadIdentity(log: log)
         var lastError: (any Error)?
         for host in Self.dialHosts {
             let lockdown = WTLockdownClient(log: log)
@@ -1641,6 +1675,9 @@ enum WTTransportSync {
 /// Sendable holder so the semaphore can be captured by a detached task.
 private final class WTSemaphoreBox: @unchecked Sendable {
     let semaphore = DispatchSemaphore(value: 0)
+
+    // Non-isolated: creating a semaphore touches no shared state.
+    nonisolated init() {}
 }
 
 /// Thread-safe single-result box for the semaphore bridge.
@@ -1648,11 +1685,14 @@ private final class WTResultBox<T: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Result<T, WTTransportError>?
 
-    func set(_ result: Result<T, WTTransportError>) {
+    // Non-isolated: lock-guarded, set/get from the detached task.
+    nonisolated init() {}
+
+    nonisolated func set(_ result: Result<T, WTTransportError>) {
         lock.withLock { value = result }
     }
 
-    func get() -> Result<T, WTTransportError>? {
+    nonisolated func get() -> Result<T, WTTransportError>? {
         lock.withLock { value }
     }
 }

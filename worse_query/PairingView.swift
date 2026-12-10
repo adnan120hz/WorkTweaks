@@ -29,25 +29,29 @@ import Darwin
 /// The canonical name is worktweaks_pairing.plist; the old
 /// aircard_pairing.plist is still recognised once and migrated to the
 /// new name so an existing pairing is never lost by the rename.
+/// Non-isolated members: pure FileManager reads/writes, no MainActor
+/// state. The transport calls these from its actor. The legacy
+/// migration is idempotent (atomic writes, same content) if two
+/// callers run it at once.
 enum PairingStore {
-    static var documentsURL: URL {
+    nonisolated static var documentsURL: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
     }
 
-    static var primaryURL: URL {
+    nonisolated static var primaryURL: URL {
         documentsURL.appendingPathComponent("worktweaks_pairing.plist")
     }
 
-    static var secondaryURL: URL {
+    nonisolated static var secondaryURL: URL {
         documentsURL.appendingPathComponent("airlift_pairing.plist")
     }
 
-    static var legacyURL: URL {
+    nonisolated static var legacyURL: URL {
         documentsURL.appendingPathComponent("aircard_pairing.plist")
     }
 
     /// Moves a legacy aircard_pairing.plist to the WorkTweaks name once.
-    static func migrateLegacyPairingFile() {
+    nonisolated static func migrateLegacyPairingFile() {
         guard !FileManager.default.fileExists(atPath: primaryURL.path),
               FileManager.default.fileExists(atPath: legacyURL.path) else { return }
         if let data = try? Data(contentsOf: legacyURL), !data.isEmpty {
@@ -58,14 +62,14 @@ enum PairingStore {
     }
 
     /// True when a pairing file is saved in the app.
-    static var hasPairingFile: Bool {
+    nonisolated static var hasPairingFile: Bool {
         migrateLegacyPairingFile()
         return FileManager.default.fileExists(atPath: primaryURL.path)
             || FileManager.default.fileExists(atPath: secondaryURL.path)
     }
 
     /// The saved pairing file's name, if any.
-    static var savedFileName: String? {
+    nonisolated static var savedFileName: String? {
         migrateLegacyPairingFile()
         if FileManager.default.fileExists(atPath: primaryURL.path) {
             return primaryURL.lastPathComponent
@@ -78,7 +82,7 @@ enum PairingStore {
 
     /// Saves an imported pairing file as both canonical copies.
     /// Returns true on success.
-    static func savePairingFile(from url: URL) -> Bool {
+    nonisolated static func savePairingFile(from url: URL) -> Bool {
         guard url.startAccessingSecurityScopedResource() else { return false }
         defer { url.stopAccessingSecurityScopedResource() }
         do {
@@ -92,7 +96,7 @@ enum PairingStore {
     }
 
     /// Removes the saved pairing file(s).
-    static func removePairingFile() {
+    nonisolated static func removePairingFile() {
         try? FileManager.default.removeItem(at: primaryURL)
         try? FileManager.default.removeItem(at: secondaryURL)
         try? FileManager.default.removeItem(at: legacyURL)
@@ -104,7 +108,8 @@ enum PairingStore {
 /// 10.7.x.x (gateway 10.7.0.1).
 enum VPNTunnelStatus {
     /// The utun interface addresses (e.g. 10.7.0.x), if any.
-    static var tunnelAddresses: [String] {
+    /// Non-isolated: pure getifaddrs read, called from the transport.
+    nonisolated static var tunnelAddresses: [String] {
         var addresses: [String] = []
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return [] }
@@ -131,7 +136,7 @@ enum VPNTunnelStatus {
     }
 
     /// True when the built-in WorkTweaks VPN tunnel is up.
-    static var isTunnelUp: Bool { !tunnelAddresses.isEmpty }
+    nonisolated static var isTunnelUp: Bool { !tunnelAddresses.isEmpty }
 }
 
 // MARK: - The page
