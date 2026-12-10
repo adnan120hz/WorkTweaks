@@ -88,8 +88,16 @@ pub fn request_cancel() {
     idevice::notify_dl_read_cancel();
 }
 
-fn cancel_requested() -> bool {
+pub(crate) fn cancel_requested() -> bool {
     BACKUP_CANCEL.load(Ordering::SeqCst)
+}
+
+/// Clear a stale cancel before a new run — the same reset
+/// `backup_run` / `restore_run` do inline. Used by the partial-restore
+/// module (`crate::partial`), which has its own runs.
+pub(crate) fn reset_cancel_for_run() {
+    BACKUP_CANCEL.store(false, Ordering::SeqCst);
+    idevice::reset_dl_read_cancel();
 }
 
 // ---------------------------------------------------------------------------
@@ -103,7 +111,7 @@ const FREE_DISK_SPACE_FALLBACK: u64 = 1 << 40;
 
 /// Available bytes on the volume containing `path`, walking up to the
 /// nearest existing ancestor. Falls back to [`FREE_DISK_SPACE_FALLBACK`].
-pub fn free_disk_space(path: &Path) -> u64 {
+pub(crate) fn free_disk_space(path: &Path) -> u64 {
     let mut cur = Some(path);
     while let Some(p) = cur {
         if let Some(bytes) = statfs_free(p) {
@@ -151,6 +159,12 @@ pub struct WtBackupDelegate {
     progress_ctx: usize,
     stage: &'static str,
     files_done: AtomicU32,
+    /// Files served TO the device during a restore (open_file_read).
+    /// `on_file_received` never fires on the restore path (the device
+    /// downloads, it does not upload), so without this the progress
+    /// callback would report 0 files for a whole restore and the
+    /// caller's served-files guard would fail a good restore.
+    files_served: AtomicU32,
     bytes_done: AtomicU64,
     bytes_total: AtomicU64,
     /// Optional path remap (restore only): any path component equal to
@@ -166,13 +180,14 @@ unsafe impl Send for WtBackupDelegate {}
 unsafe impl Sync for WtBackupDelegate {}
 
 impl WtBackupDelegate {
-    fn new(progress_cb: ALBackupProgressCb, progress_ctx: *mut c_void, stage: &'static str) -> Self {
+    pub(crate) fn new(progress_cb: ALBackupProgressCb, progress_ctx: *mut c_void, stage: &'static str) -> Self {
         Self {
             inner: FsBackupDelegate,
             progress_cb: progress_cb.map(|f| f as usize).unwrap_or(0),
             progress_ctx: progress_ctx as usize,
             stage,
             files_done: AtomicU32::new(0),
+            files_served: AtomicU32::new(0),
             bytes_done: AtomicU64::new(0),
             bytes_total: AtomicU64::new(0),
             remap_from: None,
@@ -183,7 +198,7 @@ impl WtBackupDelegate {
     /// Enable the restore path remap: paths whose backup-dir component is
     /// `from` (the plain UDID) are served from `to` (`<UDID>-edited`).
     /// Only used for restore; backup keeps `None` (no remap).
-    fn with_remap(mut self, from: String, to: String) -> Self {
+    pub(crate) fn with_remap(mut self, from: String, to: String) -> Self {
         self.remap_from = Some(from);
         self.remap_to = Some(to);
         self
@@ -219,11 +234,18 @@ impl WtBackupDelegate {
         let cb: extern "C" fn(*mut c_void, u64, u64, u32, *const c_char) =
             unsafe { std::mem::transmute(self.progress_cb) };
         let stage = CString::new(self.stage).unwrap_or_else(|_| CString::new("backup").unwrap());
+        // files_done is the honest count for the stage: files received
+        // during a backup, files served during a restore.
+        let files = if self.stage == "restore" {
+            self.files_served.load(Ordering::Relaxed)
+        } else {
+            self.files_done.load(Ordering::Relaxed)
+        };
         cb(
             self.progress_ctx as *mut c_void,
             self.bytes_done.load(Ordering::Relaxed),
             self.bytes_total.load(Ordering::Relaxed),
-            self.files_done.load(Ordering::Relaxed),
+            files,
             stage.as_ptr(),
         );
     }
@@ -242,7 +264,22 @@ impl BackupDelegate for WtBackupDelegate {
         // The remapped path is owned by this future: the inner call borrows
         // it only while awaited inside this block, so no temporary escapes.
         let path = self.remap_path(path);
-        Box::pin(async move { self.inner.open_file_read(&path).await })
+        Box::pin(async move {
+            let reader = self.inner.open_file_read(&path).await?;
+            // Restore path only: every successful read here is a file
+            // the device asked for and is about to receive. Count it
+            // (plus its bytes, best-effort) so the progress callback
+            // moves during a restore — on_file_received never fires
+            // there, so without this files_done would stay 0.
+            if self.stage == "restore" {
+                self.files_served.fetch_add(1, Ordering::Relaxed);
+                if let Ok(meta) = std::fs::metadata(&path) {
+                    self.bytes_done.fetch_add(meta.len(), Ordering::Relaxed);
+                }
+                self.emit();
+            }
+            Ok(reader)
+        })
     }
 
     fn create_file_write<'a>(
@@ -520,16 +557,16 @@ pub fn extract_file_local(
 // Device info via lockdown + Info.plist generation
 // ---------------------------------------------------------------------------
 
-struct DeviceInfo {
-    udid: String,
-    device_name: Option<String>,
-    product_type: Option<String>,
-    product_version: Option<String>,
-    serial_number: Option<String>,
-    guid: Option<String>,
-    iccid: Option<String>,
-    imei: Option<String>,
-    meid: Option<String>,
+pub(crate) struct DeviceInfo {
+    pub(crate) udid: String,
+    pub(crate) device_name: Option<String>,
+    pub(crate) product_type: Option<String>,
+    pub(crate) product_version: Option<String>,
+    pub(crate) serial_number: Option<String>,
+    pub(crate) guid: Option<String>,
+    pub(crate) iccid: Option<String>,
+    pub(crate) imei: Option<String>,
+    pub(crate) meid: Option<String>,
 }
 
 /// Best-effort string `GetValue`: `None` if the key is absent, unreadable,
@@ -554,7 +591,7 @@ async fn opt_lockdown_string(
 /// `UniqueDeviceID` lookup just before it proves the lockdown channel is
 /// alive, so a missing value here means the key is absent (encryption off),
 /// not a transport failure.
-async fn gather_device_info(
+pub(crate) async fn gather_device_info(
     tunnel: &mut crate::connect::AppDeviceTunnel,
     logger: &Logger,
 ) -> Result<(DeviceInfo, bool), String> {
@@ -601,7 +638,7 @@ async fn gather_device_info(
 /// from lockdown only. `IC-Info.sidb` / `iTunesPrefs` are NOT written: no
 /// lockdown value in the vendored client supplies them, and placeholders
 /// would be invented data.
-fn build_info_plist(info: &DeviceInfo) -> plist::Dictionary {
+pub(crate) fn build_info_plist(info: &DeviceInfo) -> plist::Dictionary {
     let mut d = plist::Dictionary::new();
     let put = |d: &mut plist::Dictionary, k: &str, v: &Option<String>| {
         if let Some(s) = v {
@@ -646,7 +683,7 @@ fn write_info_plist(
 // Async device flows
 // ---------------------------------------------------------------------------
 
-async fn connect_mobilebackup2(
+pub(crate) async fn connect_mobilebackup2(
     tunnel: &mut crate::connect::AppDeviceTunnel,
     udid: &str,
     logger: &Logger,
@@ -665,7 +702,7 @@ async fn connect_mobilebackup2(
 
 /// Check the final response dict the device sent at the end of the DL loop.
 /// A non-zero `ErrorCode` is a device-reported failure.
-fn check_final_dict(dict: Option<plist::Dictionary>) -> Result<(), String> {
+pub(crate) fn check_final_dict(dict: Option<plist::Dictionary>) -> Result<(), String> {
     if let Some(d) = dict {
         if let Some(code) = d.get("ErrorCode").and_then(|v| v.as_unsigned_integer()) {
             if code != 0 {
@@ -777,7 +814,7 @@ async fn backup_run(
     .map_err(|e| format!("encode result JSON: {e}"))
 }
 
-fn parse_restore_options(json: &str) -> Result<RestoreOptions, String> {
+pub(crate) fn parse_restore_options(json: &str) -> Result<RestoreOptions, String> {
     if json.trim().is_empty() {
         return Ok(RestoreOptions::default());
     }

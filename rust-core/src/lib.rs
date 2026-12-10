@@ -14,9 +14,12 @@
 //!   al_backup_extract_file — copy one blob out of a backup (local only)
 //!   al_backup_will_encrypt — lockdown WillEncrypt pre-check
 //!   al_device_udid         — lockdown UniqueDeviceID (read-only UDID lookup)
-//!   al_pairing_legacy_start — mint a legacy lockdown pairing record
-//!                             on-device (iOS 27 fix: the RPPairing record
-//!                             carries no certificates for TLS)
+//!   al_pre_device_info     — lockdown identity for the partial-restore
+//!                             engine (RSD path; RemotePairing keys only)
+//!   al_pre_fetch_file      — current on-device contents of one file
+//!                             (mobilebackup2 Backup exchange, RSD path)
+//!   al_pre_restore         — restore a Swift-built sparse backup dir
+//!                             (mobilebackup2 Restore exchange, RSD path)
 //!   al_restore_start       — restore a backup (blocks; HARD-GATED OFF
 //!                             in Swift until the unmodified-restore
 //!                             device test passes)
@@ -49,7 +52,7 @@ pub mod backup;
 pub mod connect;
 pub mod ffi_util;
 pub mod logging;
-pub mod pairing;
+pub mod partial;
 pub mod runtime;
 pub mod tunnel;
 
@@ -329,43 +332,89 @@ pub unsafe extern "C" fn al_device_udid(
     }
 }
 
-/// Mint a legacy lockdown pairing record on-device and write it to
-/// `out_path`. BLOCKS — run off the main thread. See
-/// `pairing::pairing_legacy_start` for the full contract: the input
-/// is the existing RemotePairing file (tunnel credentials only);
-/// the output is a legacy record with certificates
-/// (HostCertificate / HostPrivateKey / RootCertificate /
-/// RootPrivateKey / DeviceCertificate / EscrowBag) that the fresh
-/// engine can use for its TLS session to lockdownd. The device
-/// shows a trust dialog for the legacy Pair — the user must tap
-/// Trust on the iPhone; the call gives up after 180s.
-/// `out_json` — {"host_id","system_buid","has_device_certificate",
-/// "has_escrow_bag","session_validated"}; free with wtb_string_free().
-/// Returns 0 on success, 1 on error (pairing/tunnel/lockdown failure).
+/// Partial-restore device I/O over RSD (iOS 17+). The fresh engine's
+/// Apply reaches mobilebackup2 through the RemotePairing record's
+/// keys — no legacy certificates. See `partial.rs` for the design.
 ///
 /// # Safety
 /// All pointer arguments must be null or valid for their documented use.
 #[no_mangle]
-pub unsafe extern "C" fn al_pairing_legacy_start(
+pub unsafe extern "C" fn al_pre_device_info(
     pairing_path: *const c_char,
-    out_path: *const c_char,
-    host_id: *const c_char,
-    system_buid: *const c_char,
-    log_cb: connect::ALLogCallback,
-    ctx: *mut c_void,
     out_json: *mut *mut c_char,
     out_error: *mut *mut c_char,
 ) -> i32 {
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        pairing::pairing_legacy_start(
-            pairing_path, out_path, host_id, system_buid, log_cb, ctx, out_json, out_error,
-        )
+        partial::device_info_start(pairing_path, out_json, out_error)
     }));
     match res {
         Ok(rc) => rc,
         Err(e) => {
             if !out_error.is_null() {
-                *out_error = ffi_util::cstr(format!("Rust panic in al_pairing_legacy_start: {e:?}"));
+                *out_error = ffi_util::cstr(format!("Rust panic in al_pre_device_info: {e:?}"));
+            }
+            1
+        }
+    }
+}
+
+/// Fetch the current on-device contents of one file. BLOCKS — run off
+/// the main thread. `dest_path` receives the file bytes when present;
+/// `out_json` is `{"present": true}` then, `{"present": false}` when
+/// the backup finished without the file. Returns 0 on success, 1 on
+/// error (tunnel / DL failure — the caller must refuse to apply).
+///
+/// # Safety
+/// All pointer arguments must be null or valid for their documented use.
+#[no_mangle]
+pub unsafe extern "C" fn al_pre_fetch_file(
+    pairing_path: *const c_char,
+    domain: *const c_char,
+    relative_path: *const c_char,
+    dest_path: *const c_char,
+    out_json: *mut *mut c_char,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        partial::fetch_file_start(pairing_path, domain, relative_path, dest_path, out_json, out_error)
+    }));
+    match res {
+        Ok(rc) => rc,
+        Err(e) => {
+            if !out_error.is_null() {
+                *out_error = ffi_util::cstr(format!("Rust panic in al_pre_fetch_file: {e:?}"));
+            }
+            1
+        }
+    }
+}
+
+/// Restore a Swift-built sparse backup dir. BLOCKS — run off the main
+/// thread. `options_json` takes the same keys as `al_restore_start`.
+/// `out_json` — `{"udid","backup_dir","source_identifier"}` on success.
+///
+/// # Safety
+/// All pointer arguments must be null or valid for their documented use.
+#[no_mangle]
+pub unsafe extern "C" fn al_pre_restore(
+    pairing_path: *const c_char,
+    sparse_backup_dir: *const c_char,
+    options_json: *const c_char,
+    log_cb: connect::ALLogCallback,
+    ctx: *mut c_void,
+    progress_cb: ALBackupProgressCb,
+    progress_ctx: *mut c_void,
+    out_json: *mut *mut c_char,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        partial::restore_partial_start(pairing_path, sparse_backup_dir, options_json, log_cb, ctx, progress_cb, progress_ctx, out_json, out_error)
+    }));
+    match res {
+        Ok(rc) => rc,
+        Err(e) => {
+            if !out_error.is_null() {
+                *out_error = ffi_util::cstr(format!("Rust panic in al_pre_restore: {e:?}"));
             }
             1
         }
