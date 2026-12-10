@@ -161,20 +161,6 @@ int32_t al_pre_device_info(const char *pairing_path,
                            char **out_json,
                            char **out_error);
 
-// Fetch the current on-device contents of one file, via a
-// mobilebackup2 Backup exchange. BLOCKS — run off the main thread.
-// `dest_path` receives the file bytes when present; `out_json` is
-// {"present": true} then, {"present": false} when the backup
-// finished without the file (it does not exist on the device).
-// Returns 0 on success (present or absent), 1 on error (tunnel /
-// DL failure — the caller must refuse to apply, never guess).
-int32_t al_pre_fetch_file(const char *pairing_path,
-                          const char *domain,
-                          const char *relative_path,
-                          const char *dest_path,
-                          char **out_json,
-                          char **out_error);
-
 // Restore a Swift-built sparse backup dir. BLOCKS — run off the main
 // thread. `sparse_backup_dir` is the backup itself (Info.plist /
 // Manifest.db / blobs); its Info.plist GUID is the SourceIdentifier
