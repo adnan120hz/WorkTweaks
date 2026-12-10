@@ -416,7 +416,12 @@ struct SandboxView: View {
                             DisableThermalView()
                         }
                         Divider().padding(.leading, 14)
-                        utilityRow(lang.tr("Enable Thermal"), systemImage: "arrow.uturn.backward") {
+                        // Fix round 6, addition: Enable Thermal
+                        // gets the HIGH RISK badge too, after
+                        // the name like every other v8.0 Feature
+                        // row (round 4, item 3) — until now it
+                        // was the one row without a badge.
+                        highRiskUtilityRow(lang.tr("Enable Thermal"), systemImage: "arrow.uturn.backward") {
                             EnableThermalView()
                         }
                         Divider().padding(.leading, 14)
