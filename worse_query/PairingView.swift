@@ -97,6 +97,10 @@ enum PairingStore {
         try? FileManager.default.removeItem(at: primaryURL)
         try? FileManager.default.removeItem(at: secondaryURL)
         try? FileManager.default.removeItem(at: legacyURL)
+        // The strengthened legacy record goes with the rest: a
+        // stale legacy record must never outlive the pairing it
+        // was minted from.
+        try? FileManager.default.removeItem(atPath: PairingStrengthener.legacyPairingFilePath)
     }
 }
 
@@ -144,6 +148,16 @@ struct PairingView: View {
     @State private var statusMessage: String?
     @State private var showPairingImporter = false
     @State private var hasPairing = PairingStore.hasPairingFile
+    @State private var recordKind: RecordKind = .none
+    @State private var isStrengthening = false
+    @State private var tunnelUp = VPNTunnelStatus.isTunnelUp
+
+    /// What the effective pairing record is: a legacy record
+    /// carries the certificates a restore's TLS session needs;
+    /// a RemotePairing record carries keys only.
+    private enum RecordKind {
+        case none, remotePairing, legacy
+    }
 
     var body: some View {
         WTGlassPage {
@@ -199,6 +213,45 @@ struct PairingView: View {
 
     private func refresh() {
         hasPairing = PairingStore.hasPairingFile
+        tunnelUp = VPNTunnelStatus.isTunnelUp
+        if PairingStrengthener.hasLegacyPairingFile, WTPairingIdentity.loadLegacy() != nil {
+            recordKind = .legacy
+        } else if hasPairing, let identity = WTPairingIdentity.load(), identity.isRemotePairing {
+            recordKind = .remotePairing
+        } else if hasPairing {
+            recordKind = .legacy
+        } else {
+            recordKind = .none
+        }
+    }
+
+    /// Mint a legacy pairing record (with certificates) from the
+    /// current RemotePairing record. Blocks in Rust for up to ~180s
+    /// while the user answers the trust dialog — runs off the main
+    /// thread, like the restore runners.
+    private func strengthenPairing() {
+        SoundEffects.playTap()
+        guard !isStrengthening else { return }
+        isStrengthening = true
+        statusMessage = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = PairingStrengthener.strengthen()
+            Task { @MainActor in
+                isStrengthening = false
+                switch result {
+                case .success(let strengthened):
+                    statusMessage = wtLang.tr(
+                        "Legacy pairing saved — certificates ready for restore. (Escrow bag: %@, session validated: %@)",
+                        strengthened.hasEscrowBag ? "yes" : "no",
+                        strengthened.sessionValidated ? "yes" : "no")
+                case .failure(let error):
+                    switch error {
+                    case .message(let message): statusMessage = message
+                    }
+                }
+                refresh()
+            }
+        }
     }
 
     /// Imports a pairing file (.plist) picked by the user:
@@ -270,6 +323,20 @@ struct PairingView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                // Record type: the user can see what he has — a
+                // legacy record carries the certificates a
+                // restore's TLS session needs; RemotePairing
+                // (keys only) does not, and needs strengthening.
+                HStack(spacing: 10) {
+                    statusDot(isReady: recordKind == .legacy)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(wtLang.tr("Pairing type"))
+                            .font(.subheadline.weight(.semibold))
+                        Text(recordKindText)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 if pairing.running {
                     Text(pairing.pairingStatus)
                         .font(.subheadline)
@@ -301,6 +368,35 @@ struct PairingView: View {
                         showPairingImporter = true
                     }
                     .buttonStyle(.bordered)
+                    // iOS 27 fix: the in-app pair produces a
+                    // RemotePairing record (keys only, no
+                    // certificates), so a restore's TLS session
+                    // cannot start. Strengthening mints a legacy
+                    // record with certificates on this iPhone.
+                    if recordKind == .remotePairing {
+                        if isStrengthening {
+                            Text(wtLang.tr("Minting legacy pairing… If your iPhone asks, tap Trust."))
+                                .font(.subheadline)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Button(wtLang.tr("Strengthen Pairing")) {
+                                strengthenPairing()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!tunnelUp)
+                            if tunnelUp {
+                                Text(wtLang.tr("Mints a legacy pairing record with certificates on this iPhone, so restores can open their TLS session. Your iPhone may ask you to tap Trust."))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } else {
+                                Text(wtLang.tr("Connect your VPN app first — strengthening needs the tunnel."))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
                     if hasPairing {
                         Button(wtLang.tr("Remove Pairing File"), role: .destructive) {
                             SoundEffects.playTap()
@@ -319,6 +415,17 @@ struct PairingView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
+        }
+    }
+
+    private var recordKindText: String {
+        switch recordKind {
+        case .legacy:
+            return wtLang.tr("Legacy — has certificates for restore.")
+        case .remotePairing:
+            return wtLang.tr("RemotePairing — keys only, no certificates for restore.")
+        case .none:
+            return wtLang.tr("No pairing file saved yet.")
         }
     }
 

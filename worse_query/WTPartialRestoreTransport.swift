@@ -475,10 +475,14 @@ struct WTPairingIdentity: @unchecked Sendable {
         return r
     }
 
-    /// Loads WorkTweaks' pairing file (worktweaks_pairing.plist,
-    /// falling back to airlift_pairing.plist — the same path the
-    /// Rust FFI uses via PairingController.pairingFilePath()).
+    /// Loads WorkTweaks' pairing file. A strengthened legacy
+    /// record wins when one exists: it carries the certificates
+    /// the TLS session needs. Otherwise the canonical file
+    /// (worktweaks_pairing.plist, falling back to
+    /// airlift_pairing.plist — the same path the Rust FFI uses
+    /// via PairingController.pairingFilePath()).
     static func load() -> WTPairingIdentity? {
+        if let legacy = loadLegacy() { return legacy }
         let path = PairingController.pairingFilePath()
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return nil }
         var fmt = PropertyListSerialization.PropertyListFormat.xml
@@ -486,6 +490,23 @@ struct WTPairingIdentity: @unchecked Sendable {
               let dict = obj as? [String: Any]
         else { return nil }
         return WTPairingIdentity(record: dict)
+    }
+
+    /// Loads the strengthened legacy record
+    /// (worktweaks_pairing_legacy.plist) when one exists and is a
+    /// real legacy record (carries certificate material). Returns
+    /// nil for a missing, unreadable, or RemotePairing-shaped
+    /// file, so load() falls back to the canonical file.
+    static func loadLegacy() -> WTPairingIdentity? {
+        let path = PairingStrengthener.legacyPairingFilePath
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return nil }
+        var fmt = PropertyListSerialization.PropertyListFormat.xml
+        guard let obj = try? PropertyListSerialization.propertyList(from: data, options: [], format: &fmt),
+              let dict = obj as? [String: Any],
+              let identity = WTPairingIdentity(record: dict),
+              !identity.isRemotePairing
+        else { return nil }
+        return identity
     }
 }
 
@@ -672,7 +693,8 @@ actor WTLockdownClient {
                 "for the TLS session upgrade — and that upgrade path is unverified. " +
                 "Workaround: export a legacy lockdown pairing file instead " +
                 "(pair with idevicepair or Jitterbug on a computer, then import " +
-                "the .plist here) and re-run Apply.")
+                "the .plist here) and re-run Apply. You can also mint one on " +
+                "this iPhone: Sandbox → Utilities → Get Pairing File → Strengthen Pairing.")
         }
         let pfx = WTPKCS12.build(keyPKCS8: keyPKCS8, certDER: certDER)
         var items: CFArray?

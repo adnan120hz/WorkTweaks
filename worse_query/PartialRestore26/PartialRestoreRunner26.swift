@@ -68,6 +68,11 @@ enum PartialRestoreRunner26 {
         // so this check is safe off the main thread.
         let transport = TransportGate.check()
         guard transport.isReady else {
+            // Logging-gap fix: a refused Apply must leave a line in
+            // the app Log, not just a message in the UI — the
+            // 2026-12-10 device test exported a Log with zero Apply
+            // lines because this return never logged.
+            log("Apply refused: transport not ready (pairing file: \(transport.hasPairing ? "saved" : "missing"), VPN tunnel: \(transport.vpnUp ? "up" : "down"))")
             return .failure(.message("Pairing file and VPN tunnel are required before a restore. Go to Sandbox → Utilities → Get Pairing File and connect your VPN app."))
         }
         // KeepAlive is @MainActor but this runner blocks on a
@@ -115,9 +120,14 @@ enum PartialRestoreRunner26 {
             log("Partial restore finished — device confirmed, \(servedBox.value) file(s) served, reboot expected.")
             return .success("Restore finished — \(servedBox.value) file(s) served to the device.")
         case .failure(let error):
+            // Logging-gap fix (same as the gate above): the failure
+            // must reach the app Log. The pairing error that failed
+            // the 2026-12-10 device test never appeared in the Log
+            // because this branch returned without logging.
             // PREError is CustomStringConvertible, not LocalizedError:
             // "\(error)" carries the step that failed; localizedDescription
             // would only say the operation could not be completed.
+            log("Apply failed: \(error)")
             return .failure(.message("\(error)"))
         }
     }
@@ -146,6 +156,7 @@ enum WebClipRestoreRunner26 {
         log: @escaping (String) -> Void
     ) -> Result<String, RunError> {
         guard !apps.isEmpty else {
+            log("Apply failed: no apps selected for the icon pack")
             return .failure(.message("Select at least one app to theme."))
         }
         // Dedupe by bundle ID (same rule as the legacy builder):
@@ -164,6 +175,7 @@ enum WebClipRestoreRunner26 {
         var mappings: [(mapping: PREIconMapping, iconData: Data)] = []
         for app in deduped {
             guard let icon = WebClipIconPack.iconPNGData(for: app) else {
+                log("Apply failed: iOS 18 icon for \(app.displayName) is missing from the app bundle (imageset \(app.imagesetName))")
                 return .failure(.message("The iOS 18 icon for \(app.displayName) is missing from the app bundle (imageset \(app.imagesetName))."))
             }
             mappings.append((

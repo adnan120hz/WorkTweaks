@@ -176,7 +176,8 @@ enum PREWorkTweaksBridge {
                 "the pairing file is an iOS 17+ RemotePairing record " +
                 "(identifier/private_key/public_key), which carries no certificate " +
                 "for the TLS session — export a legacy lockdown pairing file instead " +
-                "(pair with idevicepair or Jitterbug on a computer, then import the .plist here)")
+                "(pair with idevicepair or Jitterbug on a computer, then import the .plist here), " +
+                "or mint one on this iPhone: Sandbox → Utilities → Get Pairing File → Strengthen Pairing")
         }
         let record = identity.record
         let hostCertData = record["HostCertificate"] as? Data
