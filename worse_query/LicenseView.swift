@@ -238,6 +238,31 @@ struct LicenseView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 7)
+                    Divider()
+                        .padding(.leading, 14)
+                    // Fix round 7, item 5: beta testers added
+                    // 2026-12-10. Names are shown exactly as
+                    // given, no links (none were given).
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("alfndv1")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text(wtLang.tr("Beta Tester"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    Divider()
+                        .padding(.leading, 14)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Ahmad Wira")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text(wtLang.tr("Beta Tester"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
                 }
                 .padding(.vertical, 4)
             }

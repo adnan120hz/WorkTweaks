@@ -342,6 +342,21 @@ struct PairingView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                // Fix round 7, item 6: Apple removed Local Dev
+                // VPN from the App Store on 10 December 2026.
+                // No drop-in replacement exists on the App
+                // Store — the name above is NOT renamed to a
+                // VPN that cannot do this job (WireGuard is
+                // too hard to set up, Stos VPN is gone too).
+                // The tunnel still works for anyone who
+                // already has the app; new users redownload
+                // it from their purchases or build it from
+                // GitHub (paid Apple Developer account
+                // needed for the VPN entitlement).
+                Text(wtLang.tr("Local Dev VPN was removed from the App Store on 10 December 2026. If you downloaded it before, redownload it from your purchases. Otherwise, build it yourself from GitHub — that needs a paid Apple Developer account."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)

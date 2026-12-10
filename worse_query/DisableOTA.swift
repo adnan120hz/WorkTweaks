@@ -79,9 +79,12 @@ import Combine
 //     revert can only write an empty plist (no override
 //     keys), losing other MobileAsset entries — the same
 //     fallback limitation as Enable Thermal.
-//   * The iOS 27 all-caps warnings + restore-mode image
-//     ARE shown: the risk is a property of partial restore
-//     on iOS 27 (Nugget README:11), not of the tweak.
+//   * The iOS 27 all-caps warnings ARE shown: the risk
+//     is a property of partial restore on iOS 27 (Nugget
+//     README:11), not of the tweak. The restore-mode
+//     photo is NOT shown in this menu (fix round 7,
+//     item 3): it was the old bare notch photo, and this
+//     menu shows only the Before/After photos.
 //     The HIGH RISK badge is NOT shown (not specified).
 //   * No "Enable OTA" revert menu ships in this round:
 //     OTABackupStore.revertTarget() exists so a future
@@ -458,10 +461,11 @@ struct DisableOTAView: View {
                         Text(wtLang.tr("ON IOS 27 YOUR IPHONE WILL ENTER A GREY LOCK SCREEN. SWIPE UP, ENTER YOUR PASSCODE, AND YOUR IPHONE WILL ENTER RESTORE MODE AS SHOWN IN THE PICTURE."))
                             .font(.subheadline.weight(.bold))
                             .fixedSize(horizontal: false, vertical: true)
-                        Image("RestoreMode")
-                            .resizable()
-                            .scaledToFit()
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        // Fix round 7, item 3: NO restore-mode
+                        // photo in this menu — it showed the
+                        // old bare notch photo, and this menu
+                        // shows only the Before/After photos
+                        // below. The warnings above stay.
                     } else {
                         Divider()
                         Text(wtLang.tr("On iOS 17, iOS 18 and iOS 26 you do not need to back up your photos and videos."))

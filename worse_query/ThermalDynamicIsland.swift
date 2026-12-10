@@ -641,16 +641,16 @@ enum MinimalBackupBuilder {
 //   1. Newest local full backup (FullBackupManager — its
 //      UDID comes from that backup's Info.plist
 //      TargetIdentifier). Works today.
-//   2. The pairing file plist, keys "DeviceID" /
-//      "UniqueDeviceID" if present — UNVERIFIED: no
-//      pairing file on this machine has been inspected
-//      for those keys. The value is only accepted when it
-//      is 40 hex characters (a UDID's shape).
-//   3. Fail honestly. The proper fix is a tiny new FFI
-//      (see PATCHES-A.md §6): al_device_udid, returning
-//      lockdown UniqueDeviceID over the existing tunnel —
-//      rust-core already runs exactly that query in
-//      gather_device_info (backup.rs).
+//   2. Live lockdown query over the pairing tunnel
+//      (al_device_udid, PATCHES-A.md §6, fix round 7):
+//      the UDID straight from the connected iPhone.
+//      NO full backup is needed — Apply works freely
+//      without one. This REPLACES the old pairing-file
+//      DeviceID / UniqueDeviceID key guess, which was
+//      never verified against a real pairing file.
+//   3. Fail honestly — with no mention of a full backup:
+//      the UDID lookup needs only the pairing file and
+//      the VPN tunnel.
 enum PartialRestoreUDID {
     @MainActor
     static func resolve() -> Result<String, MessageError> {
@@ -661,17 +661,31 @@ enum PartialRestoreUDID {
         if let newest = FullBackupManager.shared.backups.first, !newest.udid.isEmpty {
             return .success(newest.udid)
         }
-        let pairingPath = PairingController.pairingFilePath()
-        if let data = try? Data(contentsOf: URL(fileURLWithPath: pairingPath)),
-           let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
-           let dict = plist as? [String: Any] {
-            for key in ["DeviceID", "UniqueDeviceID"] {
-                if let value = dict[key] as? String, isUDIDShape(value) {
-                    return .success(value)
-                }
+        // Step 2 — live lookup. Skipped when the transport
+        // is down: the tunnel connect would only time out,
+        // so fail fast with the honest error instead of
+        // blocking the main thread on a dead tunnel. When
+        // the tunnel is up (the normal Apply path — the
+        // button is disabled otherwise), the lockdown
+        // query itself is fast.
+        if TransportGate.check().isReady {
+            let pairingPath = PairingController.pairingFilePath()
+            var outJSON: UnsafeMutablePointer<CChar>? = nil
+            var outError: UnsafeMutablePointer<CChar>? = nil
+            let rc = pairingPath.withCString { pairC in
+                al_device_udid(pairC, &outJSON, &outError)
+            }
+            let jsonStr = outJSON.flatMap { String(validatingUTF8: $0) }
+            if let p = outJSON { wtb_string_free(p) }
+            if let p = outError { wtb_string_free(p) }
+            if rc == 0, let jsonStr,
+               let data = jsonStr.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let udid = obj["udid"] as? String, isUDIDShape(udid) {
+                return .success(udid)
             }
         }
-        return .failure(MessageError(message: "Could not find this iPhone's UDID: no full backup exists yet and the pairing file has no device ID. Make a full backup first, or wait for the device-ID lookup (see build notes)."))
+        return .failure(MessageError(message: "Could not find this iPhone's UDID. Make sure the pairing file is installed and the VPN tunnel is connected, then try again."))
     }
 
     /// A UDID is 40 lowercase hex characters.

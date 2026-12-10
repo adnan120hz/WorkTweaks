@@ -456,9 +456,6 @@ struct ShowSupervisionModeView: View {
                     .padding(.vertical, 10)
                 }
                 SupervisionLockBoxesView(lockStore: lockStore)
-                // Fix round 4, item 5: website first + TikTok
-                // below the backup boxes — links, not a lock.
-                WTWebsiteTikTokCard()
             }
 
             WTSectionCard {
@@ -583,9 +580,6 @@ struct DisableSupervisionModeView: View {
                     .padding(.vertical, 10)
                 }
                 SupervisionLockBoxesView(lockStore: lockStore)
-                // Fix round 4, item 5: website first + TikTok
-                // below the backup boxes — links, not a lock.
-                WTWebsiteTikTokCard()
             }
 
             WTSectionCard {

@@ -22,13 +22,16 @@ import SwiftUI
 // §9.4) — the menu says so honestly instead of shipping a
 // remove button that guesses at deletion behaviour.
 //
-// iOS 27 warnings: the same all-caps warnings + restore-mode
-// image as the Thermal menus are shown, because the risk
-// belongs to partial restore on iOS 27, not to the icons.
-// There are NO photo/thermal backup lock boxes for this
-// feature — none were ordered; the warnings stand on their
-// own. The HIGH RISK label is shown for the same reason
-// (partial restore on iOS 27 can wipe data — Nugget README).
+// iOS 27 warnings: the same all-caps warnings as the
+// Thermal menus are shown, because the risk belongs to
+// partial restore on iOS 27, not to the icons. The
+// restore-mode image is NOT shown in this menu (fix
+// round 7, item 4): it shows only the Before/After
+// photos. There are NO photo/thermal backup lock boxes
+// for this feature — none were ordered; the warnings
+// stand on their own. The HIGH RISK label is shown for
+// the same reason (partial restore on iOS 27 can wipe
+// data — Nugget README).
 //
 // BLOCKED — device test required before shipping (see
 // BUILD-NOTES-WEBCLIP.md): the WebClip mechanism is
@@ -39,10 +42,10 @@ import SwiftUI
 
 /// Credit (catwithabaloon icons + Cowabunga Lite method,
 /// both GPL-3.0), iOS support, partial-restore + Find My
-/// caveats, and the iOS 27 block (both all-caps warnings +
-/// the RestoreMode image). Mirrors ThermalDIWarningCard's
-/// iOS 27 block exactly — same keys, same image — but with
-/// this feature's own credits, NOT Nugget's.
+/// caveats, and the iOS 27 block (both all-caps warnings).
+/// Mirrors ThermalDIWarningCard's iOS 27 block exactly —
+/// same keys, minus the image (fix round 7, item 4) —
+/// but with this feature's own credits, NOT Nugget's.
 struct IconPackWarningCard: View {
     @EnvironmentObject private var wtLang: WTLangStore
 
@@ -91,19 +94,10 @@ struct IconPackWarningCard: View {
                     Text(wtLang.tr("ON IOS 27 YOUR IPHONE WILL ENTER A GREY LOCK SCREEN. SWIPE UP, ENTER YOUR PASSCODE, AND YOUR IPHONE WILL ENTER RESTORE MODE AS SHOWN IN THE PICTURE."))
                         .font(.subheadline.weight(.bold))
                         .fixedSize(horizontal: false, vertical: true)
-                    // Fix round 3, item 25: the restore screen
-                    // inside a Dynamic Island phone frame —
-                    // the RestoreMode photo itself is a notch
-                    // iPhone, so its screen is cropped out of
-                    // the photo and shown under a Dynamic
-                    // Island pill (see
-                    // DynamicIslandPhoneFrame.swift).
-                    // Displayed small (180pt wide, aspect
-                    // kept) so the warning card stays
-                    // compact — fix round 3 item 23.
-                    RestoreModeInDynamicIslandFrame()
-                        .frame(maxWidth: 180)
-                        .frame(maxWidth: .infinity, alignment: .center)
+                    // Fix round 7, item 4: NO restore-mode
+                    // photo in this menu — it shows only
+                    // the Before/After photos above. The
+                    // warnings above stay.
                 } else {
                     Divider()
                     Text(wtLang.tr("No photo or video backup is needed for this feature."))
