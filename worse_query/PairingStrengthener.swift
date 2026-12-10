@@ -38,6 +38,20 @@ enum PairingStrengthener {
             .appendingPathComponent(legacyFileName).path
     }
 
+    /// Path of the current pairing file (the tunnel credential).
+    /// Mirrors PairingController.pairingFilePath() — worktweaks
+    /// file first, airlift file as fallback — but computed here
+    /// so this nonisolated enum never has to call the
+    /// @MainActor-isolated PairingController from a synchronous
+    /// context (the FFI call below blocks and must stay sync).
+    nonisolated static var canonicalPairingFilePath: String {
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let worktweaks = dir.appendingPathComponent("worktweaks_pairing.plist")
+        let airlift = dir.appendingPathComponent("airlift_pairing.plist")
+        if FileManager.default.fileExists(atPath: worktweaks.path) { return worktweaks.path }
+        return airlift.path
+    }
+
     /// True when a non-empty legacy record is saved.
     nonisolated static var hasLegacyPairingFile: Bool {
         let path = legacyPairingFilePath
@@ -60,9 +74,9 @@ enum PairingStrengthener {
     /// one (keeps one host identity across both records), else
     /// a fresh UUID. Never empty.
     nonisolated static func hostIDForLegacyRecord() -> String {
-        let path = PairingController.pairingFilePath()
+        let path = canonicalPairingFilePath
+        var fmt = PropertyListSerialization.PropertyListFormat.xml
         if let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
-           var fmt = PropertyListSerialization.PropertyListFormat.xml,
            let obj = try? PropertyListSerialization.propertyList(from: data, options: [], format: &fmt),
            let dict = obj as? [String: Any],
            let id = dict["identifier"] as? String, !id.isEmpty {
@@ -79,7 +93,7 @@ enum PairingStrengthener {
     nonisolated static func strengthen(
         log: @escaping (String) -> Void = { line in print("[Pairing] \(line)") }
     ) -> Result<StrengthenResult, StrengthenError> {
-        let pairingPath = PairingController.pairingFilePath()
+        let pairingPath = canonicalPairingFilePath
         let outPath = legacyPairingFilePath
         let hostID = hostIDForLegacyRecord()
         let systemBUID = UUID().uuidString.uppercased()
