@@ -158,7 +158,7 @@ struct AirliftWalletView: View {
                         .foregroundStyle(.orange)
                 }
                 if !engine.hasVPN {
-                    Text(wtLang.tr("VPN tunnel is off. Connect WorkTweaks VPN in Sandbox → Utilities → WorkTweaks VPN — flashing needs it."))
+                    Text(wtLang.tr("VPN tunnel is off. Connect your VPN app (e.g. Local Dev VPN) — flashing needs it."))
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
@@ -351,7 +351,7 @@ struct AirliftWalletView: View {
                         .font(.caption)
                         .foregroundStyle(.orange)
                 } else if !engine.hasVPN {
-                    Text(wtLang.tr("Flashing needs the VPN tunnel. Connect WorkTweaks VPN first."))
+                    Text(wtLang.tr("Flashing needs the VPN tunnel. Connect your VPN app first."))
                         .font(.caption)
                         .foregroundStyle(.orange)
                 } else if !engine.cards.contains(where: { $0.isSelected && ($0.skinImage != nil || $0.skinData != nil) }) {

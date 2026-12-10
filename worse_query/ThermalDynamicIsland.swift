@@ -76,7 +76,7 @@ import WorkTweaksBackupFFI
 //     Fix round 8, item 1: the pure-Swift transport in
 //     WTPartialRestoreTransport.swift (ported from
 //     WorkSlop-Mobile-New's RestoreEngine) over the
-//     built-in WorkTweaks VPN + pairing file, target host
+//     VPN tunnel (external VPN app) + pairing file, target host
 //     10.7.0.1 (127.0.0.1 fallback). The transport
 //     REQUIRES the backup at <backup_root>/<UDID>-edited/
 //     with an Info.plist, so the minimal backup is built
@@ -764,7 +764,7 @@ enum PartialRestoreRunner {
         // so this check is safe off the main thread.
         let transport = TransportGate.check()
         guard transport.isReady else {
-            return .failure(.message("Pairing file and VPN tunnel are required before a restore. Go to Sandbox → Utilities → Get Pairing File and WorkTweaks VPN."))
+            return .failure(.message("Pairing file and VPN tunnel are required before a restore. Go to Sandbox → Utilities → Get Pairing File and connect your VPN app."))
         }
         let backupDir: URL
         switch MinimalBackupBuilder.build(target: target, udid: udid) {

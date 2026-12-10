@@ -208,14 +208,14 @@ struct LicenseView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     creditRow(
                         title: "Aircard",
-                        detail: wtLang.tr("Get Pairing File + WorkTweaks VPN tunnel — the on-device pairing Airlift uses to reach the device."),
+                        detail: wtLang.tr("Get Pairing File + VPN tunnel — the on-device pairing Airlift uses to reach the device."),
                         url: "https://github.com/adnan120hz/aircard-ios"
                     )
                     Divider()
                         .padding(.leading, 14)
                     creditRow(
                         title: "LocalDevVPN — by jkcoxson / SideStore Team",
-                        detail: wtLang.tr("The loopback packet-tunnel reflector the built-in WorkTweaks VPN is based on."),
+                        detail: wtLang.tr("The loopback packet-tunnel VPN app the transport tunnels through."),
                         url: "https://github.com/jkcoxson/LocalDevVPN"
                     )
                 }
@@ -360,11 +360,6 @@ struct LicenseView: View {
                     Divider()
                         .padding(.leading, 14)
                     LabeledContent("Cowabunga Lite — leminlimez", value: "GPL-3.0")
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                    Divider()
-                        .padding(.leading, 14)
-                    LabeledContent("LocalDevVPN — jkcoxson / SideStore Team", value: "StosVPN License")
                         .padding(.horizontal, 14)
                         .padding(.vertical, 9)
                 }

@@ -16,12 +16,11 @@ import Darwin
 //     with WorkTweaks; or Import Pairing File, a manual .plist
 //     import from the computer. Gray when none.
 //
-// Fix round 9, item 3: this page is pairing ONLY now. The
-// VPN menu (Connect/Disconnect) and the VPN status display
-// moved to their own page, WorkTweaks VPN (VPNView.swift) —
-// the user ordered the VPN menu and the VPN status kept
-// separate. The photo backup/restore does NOT need either
-// of these — it is local only.
+// Fix round 10, item 1: the built-in VPN menu is deleted —
+// it needed a paid Apple Developer account. This page is
+// pairing ONLY. The VPN tunnel comes from the user's own VPN
+// app (e.g. Local Dev VPN). The photo backup/restore does
+// NOT need either of these — it is local only.
 
 /// Where the pairing file lives (Documents, both canonical copies).
 /// The canonical name is worktweaks_pairing.plist; the old
@@ -101,9 +100,9 @@ enum PairingStore {
     }
 }
 
-/// The built-in WorkTweaks VPN tunnel detection via the
-/// network interfaces. The tunnel is a utun interface on
-/// 10.7.x.x (gateway 10.7.0.1).
+/// The VPN tunnel detection via the network interfaces
+/// (external VPN app, e.g. Local Dev VPN). The tunnel is a
+/// utun interface on 10.7.x.x (gateway 10.7.0.1).
 enum VPNTunnelStatus {
     /// The utun interface addresses (e.g. 10.7.0.x), if any.
     /// Non-isolated: pure getifaddrs read, called from the transport.
@@ -133,7 +132,7 @@ enum VPNTunnelStatus {
         return addresses
     }
 
-    /// True when the built-in WorkTweaks VPN tunnel is up.
+    /// True when the VPN tunnel (external VPN app) is up.
     nonisolated static var isTunnelUp: Bool { !tunnelAddresses.isEmpty }
 }
 
@@ -244,7 +243,7 @@ struct PairingView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(wtLang.tr("Get Pairing File"))
                     .font(.headline)
-                Text(wtLang.tr("The pairing file is the transport Airlift uses to reach the device. Green = ready, gray = not ready. The VPN tunnel lives on its own page, WorkTweaks VPN."))
+                Text(wtLang.tr("The pairing file is the transport Airlift uses to reach the device. Green = ready, gray = not ready. The VPN tunnel comes from your VPN app (e.g. Local Dev VPN)."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -324,8 +323,8 @@ struct PairingView: View {
     }
 
     /// Green dot = ready, gray dot = not ready.
-    /// Shared with VPNView (same file's neighbour page):
-    /// the status dot reads the same way on both pages.
+    /// (Fix round 10, item 1: the second page that shared
+    /// this dot was the deleted VPN page.)
     static func statusDot(isReady: Bool) -> some View {
         Circle()
             .fill(isReady ? Color.green : Color.gray.opacity(0.5))

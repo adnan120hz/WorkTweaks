@@ -144,18 +144,11 @@ struct WTGlassPage<Content: View>: View {
     /// trailing-closure calls (`WTGlassPage { ... }`)
     /// keep compiling.
     var scrollScaleEffect: Bool = false
-    /// Mascots at the top and bottom edges of the menu
-    /// (fix round 9, item 8): a full strip of eight friends
-    /// above the first card and below the last card, in
-    /// their own reserved rows — they never overlap text or
-    /// content and are never clipped. True by default: every
-    /// menu gets them; a page that is not a menu (an editor
-    /// sheet) can pass false. The rows render nothing at
-    /// all while mascots are off (WTCardMascotRow hides
-    /// itself), so pages are byte-identical until the user
-    /// turns mascots on. Declared before `content` for the
-    /// same trailing-closure reason as scrollScaleEffect.
-    var edgeMascots: Bool = true
+    /// Edge mascots REMOVED (fix round 10, item 3): the
+    /// round-9 top/bottom eight-friend strips on every menu
+    /// page are gone — the user said they are ugly at the
+    /// edges of the boxes. No edgeMascots parameter anymore;
+    /// pages render their cards only.
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @ViewBuilder let content: () -> Content
@@ -163,22 +156,7 @@ struct WTGlassPage<Content: View>: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                // Fix round 9, item 8: mascots at the TOP
-                // edge of the menu — eight friends in their
-                // own reserved row above the first card.
-                if edgeMascots {
-                    WTCardMascotRow(variant: 1)
-                }
-
                 content()
-
-                // Fix round 9, item 8: mascots at the BOTTOM
-                // edge of the menu — eight friends in their
-                // own reserved row below the last card, above
-                // the tab-bar clearance.
-                if edgeMascots {
-                    WTCardMascotRow(variant: 3)
-                }
 
                 // Bottom clearance so the last card is never
                 // hidden behind the floating tab bar — taller

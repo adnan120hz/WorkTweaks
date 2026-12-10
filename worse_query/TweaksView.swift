@@ -233,18 +233,22 @@ struct TweaksView: View {
             // snapping (v8.0 menu motion).
             .animation(.wtMenu, value: tweaksEnabled)
             .animation(.wtMenu, value: uiVersionRaw)
-            .navigationTitle("WorkTweaks")
-            // New UI / Simple UI: always inline — the New UI
-            // carries its own header block (kicker + big
-            // title), so a large navigation title would
-            // duplicate it, and the Simple UI is a plain List
-            // with its own sections. Aesthetic UI (v7.0):
-            // the large title, like v7.0 (inline only at
-            // Large Text, where the large title overlaps the
-            // first cards).
-            .navigationBarTitleDisplayMode(
-                uiVersion == .aesthetic && !dynamicTypeSize.wtIsLargeText ? .large : .inline
-            )
+            // Fix round 10, item 2: always inline, no large
+            // title for any UI now. The Aesthetic UI kept the
+            // v7.0 large title, but the device screenshot
+            // (2026-12-10) proves it overlaps the first cards
+            // at DEFAULT text size too — the two-column HStack
+            // is not a ScrollView, so the large title has
+            // nothing to inset against and floats over the
+            // cards. The big "WorkTweaks" title now lives in
+            // the content instead (aestheticTwoColumnView),
+            // like the New UI's own header block. The
+            // navigation bar keeps the toolbar (search /
+            // refresh / tutorials / license) only; the
+            // Aesthetic title is empty so it never duplicates
+            // the in-content title.
+            .navigationTitle(uiVersion == .aesthetic ? "" : "WorkTweaks")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 // Search is a New/Aesthetic UI feature — the
                 // Simple UI (v1) never had it (v7.0 rule).
@@ -682,7 +686,9 @@ struct TweaksView: View {
     private var aestheticSingleColumnView: some View {
         ScrollView {
             VStack(spacing: 12) {
-                identityMiniCard
+                // Fix round 10, item 5: the same top-only
+                // gravity drop-in as the New UI's header.
+                identityMiniCard.wtMenuTopDropIn()
                 sectionsCard
                 menusCard
 
@@ -713,50 +719,81 @@ struct TweaksView: View {
     }
 
     private var aestheticTwoColumnView: some View {
-        HStack(alignment: .top, spacing: 12) {
-            ScrollView {
-                VStack(spacing: 12) {
-                    statusCard
+        // Fix round 10, item 2: the big title lives in the
+        // content now (the large navigation title overlapped
+        // the first cards — see body). Title first, then the
+        // two columns below it, so both columns start clear
+        // of the title at every text size.
+        VStack(alignment: .leading, spacing: 12) {
+            Text("WorkTweaks")
+                .font(.system(size: 34, weight: .bold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Fix round 10, item 5: the same top-only
+                // gravity drop-in the New UI's header has —
+                // offset/opacity/blur/scale, top-anchored,
+                // replays on appearance. Top only, never the
+                // scroll.
+                .wtMenuTopDropIn()
+            GeometryReader { proxy in
+                HStack(alignment: .top, spacing: 12) {
+                    ScrollView {
+                        VStack(spacing: 12) {
+                            statusCard
 
-                    if manager.isEmpty || !manager.isValid {
-                        warningCard
+                            if manager.isEmpty || !manager.isValid {
+                                warningCard
+                            }
+
+                            if aestheticSelectedSection == .applyRevert {
+                                actionsBlock
+                                    .transition(.opacity)
+                            } else {
+                                sectionCards(for: aestheticSelectedSection)
+                                    .transition(.opacity)
+                            }
+
+                            footerLinks
+
+                            Color.clear.frame(height: 32)
+                        }
+                        .padding(.vertical, 16)
+                        .animation(.easeInOut(duration: 0.25), value: aestheticSelectedSection)
                     }
+                    .scrollIndicators(.hidden)
 
-                    if aestheticSelectedSection == .applyRevert {
-                        actionsBlock
-                            .transition(.opacity)
-                    } else {
-                        sectionCards(for: aestheticSelectedSection)
-                            .transition(.opacity)
+                    // The right column is filled top-to-bottom:
+                    // a mini identity card at the top, the
+                    // Sections card held in the middle by
+                    // spacers, and a Menus quick-access card at
+                    // the bottom. Fix round 10, item 2: the
+                    // column is a ScrollView now — at its old
+                    // fixed height the Menus card's "Backup" row
+                    // slid behind the floating tab bar and could
+                    // never be reached. The minHeight keeps the
+                    // spread when the cards fit, and the bottom
+                    // clearance lets the last row scroll above
+                    // the tab bar when they don't.
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            identityMiniCard
+                            Spacer(minLength: 12)
+                            sectionsCard
+                            Spacer(minLength: 12)
+                            menusCard
+                            Color.clear.frame(height: WTTabBarClearance.height(verticalSizeClass: verticalSizeClass, dynamicTypeSize: dynamicTypeSize, portrait: 96))
+                        }
+                        .padding(.vertical, 16)
+                        .frame(minHeight: proxy.size.height - 96)
                     }
-
-                    footerLinks
-
-                    Color.clear.frame(height: 32)
+                    .scrollIndicators(.hidden)
+                    .frame(width: 150)
                 }
-                .padding(.vertical, 16)
-                .animation(.easeInOut(duration: 0.25), value: aestheticSelectedSection)
             }
-            .scrollIndicators(.hidden)
-
-            // The right column is filled top-to-bottom: a mini
-            // identity card at the top, the Sections card held in
-            // the middle by spacers, and a Menus quick-access card
-            // at the bottom. The column spans the full height of
-            // the row (driven by the ScrollView beside it) while
-            // the left column scrolls.
-            VStack(spacing: 0) {
-                identityMiniCard
-                Spacer(minLength: 0)
-                sectionsCard
-                Spacer(minLength: 0)
-                menusCard
-            }
-            .frame(width: 150)
-            .frame(maxHeight: .infinity)
-            .padding(.vertical, 16)
         }
         .padding(.horizontal, 16)
+        .padding(.vertical, 16)
         .background(Color(.systemGroupedBackground))
     }
 

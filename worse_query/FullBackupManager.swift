@@ -6,7 +6,7 @@ import WorkTweaksBackupFFI
 // MARK: - Full device backup manager (Phase 1 + Phase 2)
 //
 // Creates a full backup of this iPhone over the existing
-// pairing + WorkTweaks VPN transport (the Airlift tunnel),
+// pairing + VPN tunnel transport (the Airlift tunnel),
 // lists the backups under Documents/FullBackups, and owns
 // the copy-on-write edited duplicate that Phase 2 edits
 // happen in.
@@ -461,7 +461,7 @@ final class FullBackupManager: ObservableObject {
             return
         }
         guard isTransportReady else {
-            startRefusal = "Pairing file and VPN tunnel are required before a full backup. Go to Sandbox → Utilities → Get Pairing File and WorkTweaks VPN."
+            startRefusal = "Pairing file and VPN tunnel are required before a full backup. Go to Sandbox → Utilities → Get Pairing File and connect your VPN app."
             print("[FullBackup] start refused (transport not ready)")
             return
         }
@@ -485,7 +485,7 @@ final class FullBackupManager: ObservableObject {
 
         let pairingPath = PairingController.pairingFilePath()
         let root = backupRoot.path
-        // Point the backup Rust core at the WorkTweaks VPN gateway,
+        // Point the backup Rust core at the VPN gateway (10.7.0.1),
         // the same target every other Airlift feature uses.
         "10.7.0.1".withCString { _ = wtb_set_target_host($0) }
 
@@ -657,7 +657,7 @@ final class FullBackupManager: ObservableObject {
             return
         }
         guard isTransportReady else {
-            restoreError = "Pairing file and VPN tunnel are required before a restore. Go to Sandbox → Utilities → Get Pairing File and WorkTweaks VPN."
+            restoreError = "Pairing file and VPN tunnel are required before a restore. Go to Sandbox → Utilities → Get Pairing File and connect your VPN app."
             print("[FullBackup] restore refused (transport not ready)")
             return
         }

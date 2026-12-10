@@ -2,8 +2,8 @@ import SwiftUI
 
 /// The pairing + VPN transport the Airlift features need. Both
 /// must be ready or the menu is blocked: a pairing file
-/// (Sandbox → Utilities → Get Pairing File) AND the WorkTweaks VPN
-/// tunnel up (utun 10.7.x.x).
+/// (Sandbox → Utilities → Get Pairing File) AND the VPN tunnel
+/// up (utun 10.7.x.x) — from your VPN app (e.g. Local Dev VPN).
 enum TransportGate {
     struct Status {
         let hasPairing: Bool
@@ -36,9 +36,9 @@ struct TransportGateCard: View {
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     gateRow(ready: status.hasPairing, label: "Pairing file", detail: status.hasPairing ? "Saved" : "Not found — pair this iPhone first")
-                    gateRow(ready: status.vpnUp, label: "VPN tunnel", detail: status.vpnUp ? "Connected" : "Not on — connect WorkTweaks VPN in Sandbox → Utilities → WorkTweaks VPN")
+                    gateRow(ready: status.vpnUp, label: "VPN tunnel", detail: status.vpnUp ? "Connected" : "Not on — connect your VPN app (e.g. Local Dev VPN) so the tunnel is up")
                 }
-                Text("Go to Sandbox → Utilities → Get Pairing File and WorkTweaks VPN to fix both, then come back and tap Refresh.")
+                Text("Go to Sandbox → Utilities → Get Pairing File, then connect your VPN app to fix both, then come back and tap Refresh.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

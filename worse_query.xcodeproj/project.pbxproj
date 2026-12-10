@@ -10,41 +10,17 @@
 		3657C2D9303730E800908AE2 /* worse_query.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = worse_query.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		D3A243CE36F84FEDACB5046F /* AirliftFFI.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = worse_query/AirliftFFI.xcframework; sourceTree = "<group>"; };
 		4A6B3A02EDD36BBEE91928BE /* WorkTweaksBackupFFI.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = worse_query/WorkTweaksBackupFFI.xcframework; sourceTree = "<group>"; };
-		9F8E7D6C5B4A000000000001 /* WorkTweaksVPN.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = WorkTweaksVPN.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		9F8E7D6C5B4A000000000002 /* PacketTunnelProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PacketTunnelProvider.swift; sourceTree = "<group>"; };
-		9F8E7D6C5B4A000000000003 /* WorkTweaksVPN-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = WorkTweaksVPN-Info.plist; sourceTree = "<group>"; };
-		9F8E7D6C5B4A000000000004 /* WorkTweaksVPN.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = WorkTweaksVPN.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXBuildFile section */
 		029B5ED6420541498F75A3FF /* AirliftFFI.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = D3A243CE36F84FEDACB5046F /* AirliftFFI.xcframework */; };
 		4947995CD09026D6248FC49E /* WorkTweaksBackupFFI.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4A6B3A02EDD36BBEE91928BE /* WorkTweaksBackupFFI.xcframework */; };
-		9F8E7D6C5B4A000000000005 /* PacketTunnelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F8E7D6C5B4A000000000002 /* PacketTunnelProvider.swift */; };
-		9F8E7D6C5B4A000000000006 /* WorkTweaksVPN.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 9F8E7D6C5B4A000000000001 /* WorkTweaksVPN.appex */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
-		9F8E7D6C5B4A00000000000D /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = 3657C2D1303730E800908AE2 /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = 9F8E7D6C5B4A00000000000B;
-			remoteInfo = WorkTweaksVPN;
-		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
-		9F8E7D6C5B4A00000000000A /* Embed App Extensions */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
-			dstPath = "";
-			dstSubfolderSpec = 13;
-			files = (
-				9F8E7D6C5B4A000000000006 /* WorkTweaksVPN.appex in Embed App Extensions */,
-			);
-			name = "Embed App Extensions";
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -83,7 +59,6 @@
 			isa = PBXGroup;
 			children = (
 				3657C2DB303730E800908AE2 /* worse_query */,
-				9F8E7D6C5B4A000000000007 /* WorkTweaksVPN */,
 			3657C2DA303730E800908AE2 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -92,19 +67,8 @@
 			isa = PBXGroup;
 			children = (
 				3657C2D9303730E800908AE2 /* worse_query.app */,
-			9F8E7D6C5B4A000000000001 /* WorkTweaksVPN.appex */,
 			);
 			name = Products;
-			sourceTree = "<group>";
-		};
-		9F8E7D6C5B4A000000000007 /* WorkTweaksVPN */ = {
-			isa = PBXGroup;
-			children = (
-				9F8E7D6C5B4A000000000002 /* PacketTunnelProvider.swift */,
-				9F8E7D6C5B4A000000000003 /* WorkTweaksVPN-Info.plist */,
-				9F8E7D6C5B4A000000000004 /* WorkTweaksVPN.entitlements */,
-			);
-			path = WorkTweaksVPN;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -117,12 +81,10 @@
 				3657C2D5303730E800908AE2 /* Sources */,
 				3657C2D6303730E800908AE2 /* Frameworks */,
 				3657C2D7303730E800908AE2 /* Resources */,
-				9F8E7D6C5B4A00000000000A /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
-				9F8E7D6C5B4A00000000000C /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				3657C2DB303730E800908AE2 /* worse_query */,
@@ -131,22 +93,6 @@
 			productName = worse_query;
 			productReference = 3657C2D9303730E800908AE2 /* worse_query.app */;
 			productType = "com.apple.product-type.application";
-		};
-		9F8E7D6C5B4A00000000000B /* WorkTweaksVPN */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = 9F8E7D6C5B4A000000000010 /* Build configuration list for PBXNativeTarget "WorkTweaksVPN" */;
-			buildPhases = (
-				9F8E7D6C5B4A000000000008 /* Sources */,
-				9F8E7D6C5B4A000000000009 /* Resources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-			);
-			name = WorkTweaksVPN;
-			productName = WorkTweaksVPN;
-			productReference = 9F8E7D6C5B4A000000000001 /* WorkTweaksVPN.appex */;
-			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -159,10 +105,6 @@
 				LastUpgradeCheck = 2700;
 				TargetAttributes = {
 					3657C2D8303730E800908AE2 = {
-						CreatedOnToolsVersion = 27.0;
-						LastSwiftMigration = 2700;
-					};
-					9F8E7D6C5B4A00000000000B = {
 						CreatedOnToolsVersion = 27.0;
 						LastSwiftMigration = 2700;
 					};
@@ -183,18 +125,12 @@
 			projectRoot = "";
 			targets = (
 				3657C2D8303730E800908AE2 /* worse_query */,
-				9F8E7D6C5B4A00000000000B /* WorkTweaksVPN */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		3657C2D7303730E800908AE2 /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			files = (
-			);
-		};
-		9F8E7D6C5B4A000000000009 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
 			);
@@ -207,20 +143,9 @@
 			files = (
 			);
 		};
-		9F8E7D6C5B4A000000000008 /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			files = (
-				9F8E7D6C5B4A000000000005 /* PacketTunnelProvider.swift in Sources */,
-			);
-		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
-		9F8E7D6C5B4A00000000000C /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = 9F8E7D6C5B4A00000000000B /* WorkTweaksVPN */;
-			targetProxy = 9F8E7D6C5B4A00000000000D /* PBXContainerItemProxy */;
-		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -476,56 +401,6 @@
 			};
 			name = Release;
 		};
-		9F8E7D6C5B4A00000000000E /* Debug configuration for PBXNativeTarget "WorkTweaksVPN" */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = YES;
-				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
-				CLANG_ENABLE_MODULES = YES;
-				CODE_SIGN_ENTITLEMENTS = WorkTweaksVPN/WorkTweaksVPN.entitlements;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = K976G5HK7K;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = WorkTweaksVPN/WorkTweaksVPN-Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 8.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "cc.forcequit.worse-query.vpn";
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SKIP_INSTALL = YES;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SWIFT_VERSION = 5.0;
-				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Debug;
-		};
-		9F8E7D6C5B4A00000000000F /* Release configuration for PBXNativeTarget "WorkTweaksVPN" */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = YES;
-				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
-				CLANG_ENABLE_MODULES = YES;
-				CODE_SIGN_ENTITLEMENTS = WorkTweaksVPN/WorkTweaksVPN.entitlements;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = K976G5HK7K;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = WorkTweaksVPN/WorkTweaksVPN-Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 8.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "cc.forcequit.worse-query.vpn";
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SKIP_INSTALL = YES;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SWIFT_VERSION = 5.0;
-				SWIFT_COMPILATION_MODE = wholemodule;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Release;
-		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -542,14 +417,6 @@
 			buildConfigurations = (
 				3657C2E5303730E900908AE2 /* Debug configuration for PBXNativeTarget "worse_query" */,
 				3657C2E6303730E900908AE2 /* Release configuration for PBXNativeTarget "worse_query" */,
-			);
-			defaultConfigurationName = Release;
-		};
-		9F8E7D6C5B4A000000000010 /* Build configuration list for PBXNativeTarget "WorkTweaksVPN" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				9F8E7D6C5B4A00000000000E /* Debug configuration for PBXNativeTarget "WorkTweaksVPN" */,
-				9F8E7D6C5B4A00000000000F /* Release configuration for PBXNativeTarget "WorkTweaksVPN" */,
 			);
 			defaultConfigurationName = Release;
 		};

@@ -62,7 +62,12 @@ struct OldTweaksView: View {
 
     var body: some View {
         List {
-            statusSection
+            // Fix round 10, item 5: the same top-only gravity
+            // drop-in the New UI's header has (offset/opacity/
+            // blur/scale, top-anchored, replays on appearance).
+            // The top section only — the rest of the list and
+            // the scroll are untouched.
+            statusSection.wtMenuTopDropIn()
 
             if manager.isEmpty || !manager.isValid {
                 warningSection

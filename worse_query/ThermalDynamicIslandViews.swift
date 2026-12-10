@@ -51,7 +51,7 @@ struct ThermalDIWarningCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(wtLang.tr("This feature uses a partial restore. Your iPhone needs a pairing file and WorkTweaks VPN."))
+                Text(wtLang.tr("This feature uses a partial restore. Your iPhone needs a pairing file and a VPN tunnel (from your VPN app)."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -336,7 +336,7 @@ struct PartialRestoreApplySection: View {
             Button(wtLang.tr("Cancel"), role: .cancel) {}
             Button(wtLang.tr("Apply"), role: .destructive) { runRestore() }
         } message: {
-            Text(wtLang.tr("This feature uses a partial restore. Your iPhone needs a pairing file and WorkTweaks VPN."))
+            Text(wtLang.tr("This feature uses a partial restore. Your iPhone needs a pairing file and a VPN tunnel (from your VPN app)."))
         }
     }
 

@@ -184,7 +184,7 @@ struct AirliftPasscodeView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(wtLang.tr("Blocked — pairing / VPN not ready"))
                         .font(.subheadline.weight(.semibold))
-                    Text(wtLang.tr("Flashing needs a pairing file and the VPN tunnel. Pair first and connect the VPN in Sandbox → Utilities → Get Pairing File and WorkTweaks VPN, then come back here."))
+                    Text(wtLang.tr("Flashing needs a pairing file and the VPN tunnel. Pair first (Sandbox → Utilities → Get Pairing File) and connect your VPN app, then come back here."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

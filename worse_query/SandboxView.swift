@@ -80,24 +80,18 @@ struct SandboxView: View {
     /// Sandbox-local header: mirrors WTPageHeader exactly
     /// (same layout and fonts: 13pt semibold kicker with
     /// 1.5 tracking in the accent color, 34pt bold title,
-    /// 15pt secondary subtitle, mascot friends at BOTH
-    /// sides — fix round 9, item 8: .tweaky leading,
-    /// .rocket trailing, shown only when mascots are on).
-    /// The ONLY difference: the title row is an HStack with the
-    /// pill-shaped button sitting tight beside the big
-    /// title (v8.0 fix round 2: no wide gap between title
-    /// and pill). The pill shows "Premium" (with a
-    /// checkmark seal) when unlocked, otherwise "Get
-    /// Subscriptions", and opens the same subscriptions
+    /// 15pt secondary subtitle). The header mascots are
+    /// GONE (fix round 10, item 3 — the user said they are
+    /// ugly here). The ONLY difference: the title row is an
+    /// HStack with the pill-shaped button sitting tight
+    /// beside the big title (v8.0 fix round 2: no wide gap
+    /// between title and pill). The pill shows "Premium"
+    /// (with a checkmark seal) when unlocked, otherwise
+    /// "Get Subscriptions", and opens the same subscriptions
     /// sheet. Sandbox-only — nothing in SharedUI.swift
     /// changes, so no other tab's header is affected.
     private var sandboxHeader: some View {
         HStack(alignment: .top, spacing: 12) {
-            if mascotsEnabled {
-                MascotFriendView(kind: .tweaky, size: 30)
-                    .padding(.top, 4)
-                    .allowsHitTesting(false)
-            }
             VStack(alignment: .leading, spacing: 6) {
                 Text("WORKTWEAKS • SANDBOX")
                     .font(.system(size: 13, weight: .semibold))
@@ -106,7 +100,14 @@ struct SandboxView: View {
                 HStack(spacing: 8) {
                     Text("Sandbox")
                         .font(.system(size: 34, weight: .bold))
-                        .fixedSize(horizontal: false, vertical: true)
+                        // Fix round 10, item 3: one line, always —
+                        // the pill beside it used to squeeze the
+                        // title until it wrapped as "Sandbo" /
+                        // "X". Shrinks slightly instead of
+                        // wrapping (same pattern as the identity
+                        // card's name row).
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                     Button {
                         SoundEffects.playTap()
                         showSubscriptions = true
@@ -130,12 +131,6 @@ struct SandboxView: View {
                     .font(.system(size: 15))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-            if mascotsEnabled {
-                MascotFriendView(kind: .rocket, size: 30)
-                    .padding(.top, 4)
-                    .allowsHitTesting(false)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -310,16 +305,13 @@ struct SandboxView: View {
                         .buttonStyle(.plain)
                         .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
 
-                        Divider()
-                            .padding(.leading, 14)
-
-                        // Tweaky and his friends in their own
-                        // row below the Language row (fix round
-                        // 6, item 3): the old corner overlay
-                        // sat the friends ON the app icon and
-                        // the Language row text. A row in
-                        // reserved space never overlaps anything.
-                        WTCardMascotRow(variant: 2)
+                        // Mascot row REMOVED (fix round 10,
+                        // item 3): the eight friends below the
+                        // Language row are gone from this card —
+                        // no mascots on the Sandbox tab at all.
+                        // (The Divider that separated the row
+                        // goes with it — no stray line at the
+                        // bottom of the card.)
                     }
                 }
                 .sheet(isPresented: $showLanguagePicker) {
@@ -562,19 +554,13 @@ struct SandboxView: View {
 
                 WTSectionCard(header: lang.tr("Pairing & Airlift"), headerIcon: "airplane") {
                     VStack(alignment: .leading, spacing: 0) {
-                        // Fix round 9, item 3: the pairing file
-                        // and the VPN are separate menus now —
-                        // the VPN menu (controls) and the VPN
-                        // status (readout) live on their own
-                        // page, WorkTweaks VPN, instead of
-                        // sharing one combined page with the
-                        // pairing file.
+                        // Fix round 10, item 1: the built-in VPN
+                        // menu is deleted — it needed a paid
+                        // Apple Developer account. The pairing
+                        // file row stays; the VPN tunnel comes
+                        // from the user's own VPN app.
                         utilityRow(lang.tr("Get Pairing File"), systemImage: "key.fill") {
                             PairingView()
-                        }
-                        Divider().padding(.leading, 14)
-                        utilityRow(lang.tr("WorkTweaks VPN"), systemImage: "network") {
-                            VPNView()
                         }
                         Divider().padding(.leading, 14)
                         utilityRow("Airlift", systemImage: "airplane") {

@@ -47,7 +47,7 @@ enum FullBackupRestore {
         case .success:
             break
         }
-        // Point the backup Rust core at the WorkTweaks VPN gateway,
+        // Point the backup Rust core at the VPN gateway (10.7.0.1),
         // the same target every other Airlift feature uses.
         "10.7.0.1".withCString { _ = wtb_set_target_host($0) }
         let options = restoreOptionsJSON()
