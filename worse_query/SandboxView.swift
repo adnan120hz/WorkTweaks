@@ -183,7 +183,14 @@ struct SandboxView: View {
                                     .font(.title3.weight(.semibold))
                                 + Text(" v\(appVersion)")
                                     .font(.system(size: 34, weight: .bold))
-                                    .foregroundStyle(lang.theme.accent)
+                                    // foregroundColor (not
+                                    // foregroundStyle) so the
+                                    // concatenation stays a Text —
+                                    // foregroundStyle returns a
+                                    // View, and then lineLimit /
+                                    // minimumScaleFactor below
+                                    // cannot type-check as Text.
+                                    .foregroundColor(lang.theme.accent)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                                 Text(lang.language.versionLabel)

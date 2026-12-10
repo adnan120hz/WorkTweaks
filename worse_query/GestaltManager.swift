@@ -1152,7 +1152,7 @@ final class GestaltManager: ObservableObject {
                 // Backup tab's original snapshot — unless the caller
                 // asked not to (the intro gating's "+" step, item 20).
                 if seedOriginalSnapshot {
-                    seedOriginalSnapshotIfNeeded()
+                    self.seedOriginalSnapshotIfNeeded()
                 }
 
                 DispatchQueue.main.async {
