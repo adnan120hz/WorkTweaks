@@ -19,7 +19,7 @@ so. Until then its grade is code/CI — never present it as working.
 | Engine core (backup builder, fileIDs, Manifest.db) | `CI` | Logic validated against Python oracles locally; compiles on CI. |
 | RSD device identity (`al_pre_device_info`) | `code` | Read-only lockdown GetValue over the RSD tunnel; needs Step 2 below. |
 | MobileBackup2 restore (`al_pre_restore`) | `code` | Via the vendored `idevice` crate (same client as the full restore); needs Step 4. |
-| Merge base (saved copy / absent record) | `code` | Fetch deleted 2026-12-11 after the 2026-12-10 device test failed it (MBErrorDomain/105); Apply refuses without a saved copy or an absence record. |
+| Merge base (saved copy / absent / unreadable) | `code` | Fetch deleted 2026-12-11 after the 2026-12-10 device test failed it (MBErrorDomain/105). 2026-12-11: "unknown" no longer refuses — Apply builds from empty (fresh file, legacy/Nugget behavior) and logs it; only a never-attempted Backup step refuses. |
 | 1. Disable Thermal | `code` | Payload logic done; needs Apply + reboot + check. |
 | 2. Enable Thermal | `code` | Reverse of #1; needs Apply + reboot + check. |
 | 3. Show supervision text | `code` | Needs Apply + reboot + Lock Screen check. |
@@ -64,12 +64,14 @@ so. Until then its grade is code/CI — never present it as working.
 ## Step 3 — Merge base (no fetch)
 
 - [ ] Run the Backup step for the feature (e.g. Backup Thermal).
-      Check the Log / backup metadata: it must record a saved copy
-      (`escape` / `fullBackup`) or a proven-absent state — never
-      "unknown". The engine never fetches from the device any more.
-- [ ] If the backup records "unknown", Apply refuses honestly with a
-      message naming the backup step — that is the safety rule
-      working, not a bug. Send the Log.
+      Check the Log / backup metadata: a saved copy (`escape` /
+      `fullBackup`), a proven-absent state, or "unknown" (state
+      could not be read — the escape grant does not cover /var/db
+      on the test phone). The engine never fetches from the device
+      any more.
+- [ ] If the backup records "unknown", Apply builds from empty and
+      logs "state unreadable — no saved copy; feature builds from
+      empty". Only a never-attempted Backup step refuses. Send the Log.
 
 ## Step 4 — Per-feature Apply (one at a time, in order)
 

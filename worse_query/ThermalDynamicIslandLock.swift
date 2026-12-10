@@ -137,10 +137,15 @@ final class ThermalDILockStore: ObservableObject {
 //      (FullBackupManifestReader).
 //   3. Unknown-state marker: no source had the file.
 //      The lock still counts the backup as done (the user
-//      did the step), but Enable Thermal can then only
-//      write {com.apple.thermalmonitord: false} — it cannot
-//      restore other disabled-daemon entries it never saw.
-//      The metadata says so explicitly.
+//      did the step), and Apply proceeds by building from
+//      empty — a fresh file with only the feature's keys,
+//      exactly like the legacy engine and Nugget. That
+//      cannot restore other disabled-daemon entries it
+//      never saw, and the Log + box say so explicitly.
+//      (Before the 2026-12-11 fix, unknown made Apply
+//      refuse with "do the Backup Thermal step first"
+//      while the box already said "Backup done" — the
+//      app contradicted itself. Unknown no longer refuses.)
 /// One capture attempt's outcome. `.failed` proves nothing (the
 /// merge base stays unknown); `.absent` proves the file does not
 /// exist on the device. Shared by the thermal / supervision / OTA
@@ -229,7 +234,9 @@ enum ThermalBackupStore {
             return .failure(MessageError(message: "Could not create the ThermalBackup folder (\(error.localizedDescription))."))
         }
         // 1. Live file via the sandbox escape.
-        switch readLiveDisabledPlist() {
+        let live = readLiveDisabledPlist()
+        print("[ThermalBackup] live read: \(live)")
+        switch live {
         case .found(let live):
             return save(plist: live, source: .escape)
         case .absent:
@@ -240,7 +247,9 @@ enum ThermalBackupStore {
             break
         }
         // 2. Newest local full backup.
-        switch readFromNewestFullBackup(backups: backups) {
+        let fromBackup = readFromNewestFullBackup(backups: backups)
+        print("[ThermalBackup] full-backup read: \(fromBackup)")
+        switch fromBackup {
         case .found(let fromBackup):
             return save(plist: fromBackup, source: .fullBackup)
         case .absent:
@@ -250,8 +259,12 @@ enum ThermalBackupStore {
         case .failed:
             break
         }
-        // 3. Unknown state — record it honestly. Apply must
-        // refuse without a merge base (no fetch fallback exists).
+        // 3. Unknown state — record it honestly. Apply builds
+        // from empty for an unknown state (fresh file, only the
+        // feature's keys — the legacy engine and Nugget do the
+        // same), and the Log says so; the box no longer claims
+        // a backup was saved.
+        print("[ThermalBackup] state unreadable — recording unknown")
         let meta = Metadata(
             savedAt: ISO8601DateFormatter().string(from: Date()),
             source: Source.unknown.rawValue,

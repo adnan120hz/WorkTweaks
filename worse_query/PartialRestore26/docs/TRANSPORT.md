@@ -125,8 +125,12 @@ has run on a device yet:
    capturing a real copy (or a proven-absent record) for every touched
    file. Unverified: whether the sandbox-escape grant covers /var/db
    and /var/Managed Preferences on iOS 27 — the next device test's
-   backup-step outcome shows it. If capture records "unknown", Apply
-   refuses honestly with a message naming the backup step.
+   backup-step outcome shows it. (2026-12-11 device test: the
+   escape grant does NOT cover /var/db on the test phone, so
+   capture records "unknown". Apply no longer refuses on
+   "unknown" — it builds from empty, like the legacy engine
+   and Nugget, and logs that the file is written fresh. Only
+   a never-attempted Backup step refuses.)
 3. **Sparse restore acceptance.** Whether the device accepts the
    crate's `restore_from_path` of a Swift-built sparse backup with
    the GUID remap, and reboots. The served-files guard (>0) is the

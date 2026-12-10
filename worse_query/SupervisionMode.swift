@@ -515,14 +515,17 @@ struct ShowSupervisionModeView: View {
                 }
             }
             // The backup boxes show on every iOS version: Apply
-            // needs the saved copy as its merge base even where the
-            // menu is not locked (iOS 17/18), or it refuses.
+            // needs the Backup step attempted even where the
+            // menu is not locked (iOS 17/18). A state the step
+            // could not read builds from empty (fresh file) —
+            // only a never-attempted step refuses.
             SupervisionLockBoxesView(lockStore: lockStore)
 
             WTSectionCard {
                 // Fresh engine (PartialRestore26): merges the
-                // supervision key into the live springboard plist
-                // instead of writing a fresh plist with only it.
+                // supervision key into the saved springboard plist
+                // when one was captured; an unreadable state
+                // builds from empty (fresh file, only this key).
                 PartialRestoreApplySection(
                     feature: nil,
                     alertTitleKey: "Show Supervision Mode",
@@ -646,8 +649,10 @@ struct DisableSupervisionModeView: View {
                 }
             }
             // The backup boxes show on every iOS version: Apply
-            // needs the saved copy as its merge base even where the
-            // menu is not locked (iOS 17/18), or it refuses.
+            // needs the Backup step attempted even where the
+            // menu is not locked (iOS 17/18). A state the step
+            // could not read builds from empty (fresh file) —
+            // only a never-attempted step refuses.
             SupervisionLockBoxesView(lockStore: lockStore)
 
             WTSectionCard {

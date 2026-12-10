@@ -155,10 +155,18 @@ final class PREEngine {
     ///     app's Backup step).
     ///   - absentPaths: relative paths recorded as absent on the
     ///     device (the feature builds from empty for those).
-    ///   A touched path in neither refuses the Apply before any
-    ///   tunnel is dialed — the engine never fetches from the device.
+    ///   - unknownPaths: relative paths whose on-device state the
+    ///     Backup step could NOT read (escape grant refused, no
+    ///     local full backup). The feature builds from empty for
+    ///     those too — the legacy engine and Nugget both write a
+    ///     fresh file in this case — and the Log says so plainly.
+    ///     A touched path in none of the three still refuses the
+    ///     Apply before any tunnel is dialed: that means the Backup
+    ///     step was never attempted at all. The engine never
+    ///     fetches from the device.
     func apply(feature: PREFeature, options: PRERestoreOptions = PRERestoreOptions(),
-               savedFiles: [String: Data], absentPaths: Set<String>) throws -> PREApplyResult {
+               savedFiles: [String: Data], absentPaths: Set<String>,
+               unknownPaths: Set<String> = []) throws -> PREApplyResult {
         log("applying \(feature.id) (\(feature.displayName))")
 
         // 1. Device identity (read-only, over the RSD tunnel).
@@ -167,9 +175,15 @@ final class PREEngine {
 
         // 2. Merge base from the caller — no fetch, ever.
         //    SAFETY RULE: a touched path with neither a saved copy
-        //    nor an absence record refuses the Apply. The engine
-        //    will never overwrite a plist blindly and silently
-        //    delete keys it has not seen.
+        //    nor an absence record refuses the Apply — unless the
+        //    Backup step ran and recorded the state as unreadable
+        //    (unknownPaths): then the feature builds from empty,
+        //    exactly like the legacy engine and Nugget, and the
+        //    Log records that the file is written fresh. The
+        //    engine will never overwrite a plist blindly and
+        //    silently delete keys it has not seen — except in
+        //    that logged unknown case, where there is nothing to
+        //    merge into because the state could not be read.
         var currentFiles: [String: Data] = [:]
         for path in feature.touchedPaths {
             if let data = savedFiles[path.relativePath] {
@@ -177,6 +191,8 @@ final class PREEngine {
                 currentFiles[path.relativePath] = data
             } else if absentPaths.contains(path.relativePath) {
                 log("merge base for \(path.relativePath): recorded absent — feature builds from empty")
+            } else if unknownPaths.contains(path.relativePath) {
+                log("merge base for \(path.relativePath): state unreadable — no saved copy; feature builds from empty (fresh file, only this feature's keys; any other entries in the original file will be lost)")
             } else {
                 throw PREError.restoreAborted(
                     "no saved copy of \(path.relativePath) — do the backup step first, then try again")

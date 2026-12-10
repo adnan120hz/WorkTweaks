@@ -568,14 +568,17 @@ struct DisableOTAView: View {
                 }
             }
             // The backup boxes show on every iOS version: Apply
-            // needs the saved copy as its merge base even where the
-            // menu is not locked (iOS 17/18), or it refuses.
+            // needs the Backup step attempted even where the
+            // menu is not locked (iOS 17/18). A state the step
+            // could not read builds from empty (fresh file) —
+            // only a never-attempted step refuses.
             OTALockBoxesView(lockStore: lockStore)
 
             WTSectionCard {
                 // Fresh engine (PartialRestore26): merges the 7 OTA
-                // keys into the live MobileAsset plist instead of
-                // writing a fresh plist with only those keys.
+                // keys into the saved MobileAsset plist when one
+                // was captured; an unreadable state builds from
+                // empty (fresh file, only those keys).
                 PartialRestoreApplySection(
                     feature: nil,
                     alertTitleKey: "Disable OTA",

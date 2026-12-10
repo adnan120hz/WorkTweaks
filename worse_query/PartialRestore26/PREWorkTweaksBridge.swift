@@ -83,14 +83,18 @@ enum PREWorkTweaksBridge {
                 // Merge base FIRST: a missing saved copy refuses the
                 // Apply here, before any tunnel is dialed — and
                 // without starting a mobilebackup2 Backup exchange
-                // (no fetch exists any more).
-                let (savedFiles, absentPaths) = try mergeBase(for: feature)
+                // (no fetch exists any more). An unreadable state
+                // (Backup step ran, state could not be read) does
+                // NOT refuse: the feature builds from empty, like
+                // the legacy engine and Nugget, and the engine logs
+                // that the file is written fresh.
+                let (savedFiles, absentPaths, unknownPaths) = try mergeBase(for: feature)
                 let pairingPath = try pairingFilePath()
                 let engine = PREEngine(pairingPath: pairingPath, workDirectory: workDirectory)
                 engine.log = log
                 engine.onProgress = onProgress
                 engine.onFilesServed = onFilesServed
-                let result = try engine.apply(feature: feature, savedFiles: savedFiles, absentPaths: absentPaths)
+                let result = try engine.apply(feature: feature, savedFiles: savedFiles, absentPaths: absentPaths, unknownPaths: unknownPaths)
                 return .success(result)
             } catch {
                 return .failure(error)
@@ -102,52 +106,95 @@ enum PREWorkTweaksBridge {
 
     /// The merge base for one feature: saved copies of its touched
     /// files, keyed by relative path, plus the paths recorded as
-    /// absent on the device. The engine refuses to Apply when a
-    /// touched path has neither — the message names the backup
-    /// step that produces the copy, so the failure is actionable.
-    /// The backup step is mandatory on iOS 26/27 before Apply, so
-    /// the copy exists in the normal flow.
-    nonisolated static func mergeBase(for feature: PREFeature) throws -> (savedFiles: [String: Data], absentPaths: Set<String>) {
+    /// absent on the device and the paths whose state the Backup
+    /// step could not read. The engine refuses to Apply only when
+    /// a touched path has none of the three — i.e. the Backup step
+    /// was never attempted. The backup step is mandatory on
+    /// iOS 26/27 before Apply, so one of the three exists in the
+    /// normal flow.
+    nonisolated static func mergeBase(for feature: PREFeature) throws -> (savedFiles: [String: Data], absentPaths: Set<String>, unknownPaths: Set<String>) {
         var savedFiles: [String: Data] = [:]
         var absentPaths: Set<String> = []
+        var unknownPaths: Set<String> = []
         for path in feature.touchedPaths {
-            let (saved, absent, backupStep) = savedCopy(for: feature, relativePath: path.relativePath)
-            if let saved {
-                savedFiles[path.relativePath] = saved
-            } else if absent {
+            let (state, backupStep) = savedCopy(for: feature, relativePath: path.relativePath)
+            switch state {
+            case .saved(let data):
+                savedFiles[path.relativePath] = data
+            case .absent:
                 absentPaths.insert(path.relativePath)
-            } else {
+            case .unknown:
+                unknownPaths.insert(path.relativePath)
+            case .missing:
                 throw PREError.restoreAborted(
                     "no saved copy of \(path.relativePath) — do the \(backupStep) step first, then try again")
             }
         }
-        return (savedFiles, absentPaths)
+        return (savedFiles, absentPaths, unknownPaths)
     }
 
-    /// One touched path's saved state: (bytes, recorded-absent,
-    /// backup-step name). The Icon Pack touches no plist (webclips
-    /// are new files), so its list is empty and this is never called
-    /// for it.
-    private nonisolated static func savedCopy(for feature: PREFeature, relativePath: String) -> (Data?, Bool, String) {
+    /// What the Backup step recorded for one touched path.
+    /// - saved: bytes were captured (the merge base).
+    /// - absent: the Backup step proved the file does not exist
+    ///   on the device (build from empty).
+    /// - unknown: the Backup step ran but could not read the
+    ///   state (escape grant refused, no local full backup).
+    ///   Build from empty, like the legacy engine and Nugget,
+    ///   and say so in the Log — never silently pretend the
+    ///   state was read.
+    /// - missing: no Backup-step record at all (the step was
+    ///   never attempted) — Apply refuses.
+    private enum SavedState {
+        case saved(Data)
+        case absent
+        case unknown
+        case missing
+    }
+
+    /// One touched path's saved state, plus the backup-step name
+    /// for the refusal message. The Icon Pack touches no plist
+    /// (webclips are new files), so its list is empty and this
+    /// is never called for it.
+    private nonisolated static func savedCopy(for feature: PREFeature, relativePath: String) -> (SavedState, String) {
         switch feature.id {
         case "disable-thermal", "enable-thermal":
-            if ThermalBackupStore.metadata()?.source == ThermalBackupStore.Source.absent.rawValue {
-                return (nil, true, "Backup Thermal")
-            }
-            return (ThermalBackupStore.savedPlist(), false, "Backup Thermal")
+            return (thermalSavedState(), "Backup Thermal")
         case "show-supervision", "delete-supervision":
-            if SupervisionBackupStore.metadata()?.source == SupervisionBackupStore.Source.absent.rawValue {
-                return (nil, true, "Backup Supervision State")
-            }
-            return (SupervisionBackupStore.savedPlist(), false, "Backup Supervision State")
+            return (supervisionSavedState(), "Backup Supervision State")
         case "block-ota":
-            if OTABackupStore.metadata()?.source == OTABackupStore.Source.absent.rawValue {
-                return (nil, true, "Backup OTA State")
-            }
-            return (OTABackupStore.savedPlist(), false, "Backup OTA State")
+            return (otaSavedState(), "Backup OTA State")
         default:
-            return (nil, false, "Backup")
+            return (.missing, "Backup")
         }
+    }
+
+    /// Thermal state: absent / saved bytes / unreadable / never
+    /// attempted. A metadata record with source "unknown" means
+    /// the capture ran and both read paths failed — that is
+    /// .unknown, not .missing: re-doing the step would fail the
+    /// same way, so Apply must not tell the user to redo it.
+    private nonisolated static func thermalSavedState() -> SavedState {
+        guard let meta = ThermalBackupStore.metadata() else { return .missing }
+        if meta.source == ThermalBackupStore.Source.absent.rawValue { return .absent }
+        if let data = ThermalBackupStore.savedPlist() { return .saved(data) }
+        if meta.source == ThermalBackupStore.Source.unknown.rawValue { return .unknown }
+        return .missing
+    }
+
+    private nonisolated static func supervisionSavedState() -> SavedState {
+        guard let meta = SupervisionBackupStore.metadata() else { return .missing }
+        if meta.source == SupervisionBackupStore.Source.absent.rawValue { return .absent }
+        if let data = SupervisionBackupStore.savedPlist() { return .saved(data) }
+        if meta.source == SupervisionBackupStore.Source.unknown.rawValue { return .unknown }
+        return .missing
+    }
+
+    private nonisolated static func otaSavedState() -> SavedState {
+        guard let meta = OTABackupStore.metadata() else { return .missing }
+        if meta.source == OTABackupStore.Source.absent.rawValue { return .absent }
+        if let data = OTABackupStore.savedPlist() { return .saved(data) }
+        if meta.source == OTABackupStore.Source.unknown.rawValue { return .unknown }
+        return .missing
     }
 
     /// After a successful Apply, record the exact bytes the engine

@@ -156,7 +156,9 @@ struct ThermalDILockBoxesView: View {
                     systemImage: "thermometer",
                     state: ThermalDILock.thermalBoxState,
                     detail: ThermalDILock.thermalBackupDone
-                        ? wtLang.tr("Thermal backup complete")
+                        ? (thermalStateUnreadable
+                            ? wtLang.tr("Thermal state unreadable — Apply writes a fresh file")
+                            : wtLang.tr("Thermal backup complete"))
                         : ThermalDILock.requiresThermalBackup
                             ? wtLang.tr("Thermal backup required to unlock")
                             : wtLang.tr("Back up before Apply")
@@ -240,13 +242,27 @@ struct ThermalDILockBoxesView: View {
         ThermalBackupStore.capture { result in
             isCapturingThermal = false
             switch result {
-            case .success:
-                thermalMessage = wtLang.tr("Thermal backup complete")
+            case .success(let meta):
+                // "Done" with an unreadable state is not a real
+                // backup: say so instead of "Thermal backup
+                // complete" — Apply will write a fresh file.
+                thermalMessage = meta.source == ThermalBackupStore.Source.unknown.rawValue
+                    ? wtLang.tr("Thermal state unreadable — Apply writes a fresh file")
+                    : wtLang.tr("Thermal backup complete")
                 lockStore.refresh()
             case .failure(let error):
                 thermalMessage = error.message
             }
         }
+    }
+
+    /// True when a Backup Thermal step completed but the current
+    /// thermal state could not be read (escape grant refused,
+    /// no local full backup). The box still counts as done —
+    /// Apply proceeds by writing a fresh file — but the detail
+    /// line must not claim a backup was saved.
+    private var thermalStateUnreadable: Bool {
+        ThermalBackupStore.metadata()?.source == ThermalBackupStore.Source.unknown.rawValue
     }
 }
 
@@ -481,14 +497,17 @@ struct DisableThermalView: View {
                 }
             }
             // The backup boxes show on every iOS version: Apply
-            // needs the saved copy as its merge base even where the
-            // menu is not locked (iOS 17/18), or it refuses.
+            // needs the Backup step attempted even where the
+            // menu is not locked (iOS 17/18). A state the step
+            // could not read builds from empty (fresh file) —
+            // only a never-attempted step refuses.
             ThermalDILockBoxesView(lockStore: lockStore)
 
             WTSectionCard {
                 // Fresh engine (PartialRestore26): merges the thermal
-                // key into the live disabled.plist instead of writing
-                // a fresh plist with only that key.
+                // key into the saved disabled.plist when one was
+                // captured; an unreadable state builds from empty
+                // (fresh file, only that key).
                 PartialRestoreApplySection(
                     feature: .disableThermal,
                     makePREFeature: { PREDisableThermalFeature() }
