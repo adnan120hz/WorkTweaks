@@ -405,7 +405,7 @@ struct DisableThermalView: View {
                 wtLang.tr("Disabling thermal protection can make your iPhone overheat. Use it at your own risk."),
                 wtLang.tr("Overheating is bad for the IC (the chip) and can damage it permanently."),
                 wtLang.tr("After disabling thermal protection, battery may show as an unknown part in Settings."),
-            ]
+            ])
 
             if ThermalDILock.requiresPhotoBackup || ThermalDILock.requiresThermalBackup {
                 WTSectionCard {
@@ -459,7 +459,7 @@ struct EnableThermalView: View {
         WTGlassPage {
             ThermalDIWarningCard(extraCaveats: [
                 wtLang.tr("Thermal backup saves your current thermal state so Enable Thermal can restore it later."),
-            ]
+            ])
 
             WTSectionCard {
                 VStack(alignment: .leading, spacing: 6) {
