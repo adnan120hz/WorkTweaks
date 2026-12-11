@@ -18,7 +18,10 @@
 import Foundation
 import SQLite3
 
-private let WS_SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+/// `SQLITE_TRANSIENT` is a C macro, so the module never sees it. It is `-1`:
+/// the value tells SQLite to copy the bound value. Module-internal so
+/// WSManifestStore can use the same constant.
+let WS_SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 /// Backup-root helpers for the six-feature engine.
 enum WSPaths {

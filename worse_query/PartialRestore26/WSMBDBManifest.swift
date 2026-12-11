@@ -12,6 +12,7 @@
 // Every record is a sequence of length-prefixed byte strings and
 // big-endian integers.
 
+import CryptoKit
 import Foundation
 
 /// A legacy manifest record. Every number is written big-endian.

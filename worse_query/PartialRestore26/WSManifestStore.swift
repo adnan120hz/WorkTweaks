@@ -15,6 +15,7 @@
 // one. A reader that fails with "no such table: Files" is holding
 // the placeholder, not the device's database.
 
+import CryptoKit
 import Foundation
 import SQLite3
 

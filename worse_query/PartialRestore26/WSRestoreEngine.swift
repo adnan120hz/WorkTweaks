@@ -49,6 +49,7 @@
 // TLS, no Strengthen step.
 
 import Foundation
+import UIKit
 import WorkTweaksBackupFFI
 
 /// One engine error, carrying the step that failed.
