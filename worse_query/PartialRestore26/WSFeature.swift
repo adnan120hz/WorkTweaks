@@ -159,7 +159,7 @@ struct WSDisableThermalFeature: WSFeature {
         return [WSTweakPayload(
             domain: WSThermalFeature.domain,
             relativePath: WSThermalFeature.relativePath,
-            data: try WSPlistFile.data(from: dict),
+            contents: try WSPlistFile.data(from: dict),
             owner: (0, 0)
         )]
     }
@@ -190,7 +190,7 @@ struct WSEnableThermalFeature: WSFeature {
         return [WSTweakPayload(
             domain: WSThermalFeature.domain,
             relativePath: WSThermalFeature.relativePath,
-            data: try WSPlistFile.data(from: dict),
+            contents: try WSPlistFile.data(from: dict),
             owner: (0, 0)
         )]
     }

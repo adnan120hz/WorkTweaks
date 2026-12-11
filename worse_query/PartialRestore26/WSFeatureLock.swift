@@ -15,6 +15,7 @@
 // boxes) — it still runs on the legacy engine.
 
 import SwiftUI
+import Combine
 
 /// The six-feature lock: photo/video backup on iOS 27, nothing else.
 enum WSFeatureLock {
