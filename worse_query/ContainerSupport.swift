@@ -72,6 +72,23 @@ func wtPathleakChildren(_ root: String) -> [String]? {
 /// (consumeExtension, the fork's argument pattern), read the
 /// "com.apple.containermanager.identifier" xattr, release.
 /// Returns nil when the grant is refused or the xattr is absent.
+///
+/// Fallback (2026-12-12, App Data / Deploy report): when the
+/// xattr comes back empty, read the container's metadata plist
+/// under the SAME grant — key MCMMetadataIdentifier — the exact
+/// pattern PosterBoardManager.metadataIdentifier already uses.
+/// On iOS 17/18/26.0–27.3 beta 1 (except 27.0.1, where the
+/// xattr works) the xattr read fails for every container even
+/// though the grant itself works — the scan proves it: item
+/// counts read fine under the grant, but every row is a bare
+/// UUID, so Deploy can never match its target bundle ID and
+/// falls into a minutes-long re-enumeration that fails the
+/// same way ("stuck di pencarian container"). File reads under
+/// the grant work on those versions, so the plist resolves
+/// what the xattr cannot. xattr stays first, so 27.0.1
+/// behaviour is unchanged; the plist is only tried when the
+/// xattr is nil, and a success is logged so a device test can
+/// prove which path resolved each container.
 func wtContainerIdentifier(atPath path: String) -> String? {
     let handle = consumeExtension(path)
     guard handle > 0 else { return nil }
@@ -79,8 +96,20 @@ func wtContainerIdentifier(atPath path: String) -> String? {
 
     var buf = [CChar](repeating: 0, count: 512)
     let len = getxattr(path, "com.apple.containermanager.identifier", &buf, 511, 0, 0)
-    guard len > 0 else { return nil }
-    return String(cString: buf)
+    if len > 0 { return String(cString: buf) }
+
+    for name in [".com.apple.mobile_container_manager.metadata.plist",
+                 "com.apple.mobile_container_manager.metadata.plist"] {
+        let url = URL(fileURLWithPath: (path as NSString).appendingPathComponent(name))
+        guard let data = try? Data(contentsOf: url),
+              let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+              let identifier = plist["MCMMetadataIdentifier"] as? String else {
+            continue
+        }
+        print("[containers] \(path) identifier via metadata plist: \(identifier)")
+        return identifier
+    }
+    return nil
 }
 
 /// Human-friendly byte size for container/file rows.
