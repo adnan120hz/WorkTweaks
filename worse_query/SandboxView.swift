@@ -27,11 +27,12 @@ struct SandboxView: View {
     @State private var groupText = AppGroupResolver.configuredGroup
     /// Language picker sheet (v7.0 flag-themed UI).
     @State private var showLanguagePicker = false
-    /// Get Subscriptions sheet (v8.0 Premium).
+    /// Get Subscriptions sheet (Plus / Pro).
     @State private var showSubscriptions = false
-    /// Premium state, observed so the header pill
-    /// shows the unlocked state.
-    @AppStorage("wt.premiumUnlocked") private var isPremium = false
+    /// Subscription tier, observed so the header pill
+    /// shows the active tier ("Plus" / "Pro") or
+    /// "Get Subscriptions" when not subscribed.
+    @AppStorage("wt.subscriptionTier") private var subscriptionTierRaw = ""
 
     /// Master switch for the Tweaks tab (v2.0): the Tweaks tab
     /// stays locked until this is turned on. Shared with the
@@ -85,11 +86,12 @@ struct SandboxView: View {
     /// ugly here). The ONLY difference: the title row is an
     /// HStack with the pill-shaped button sitting tight
     /// beside the big title (v8.0 fix round 2: no wide gap
-    /// between title and pill). The pill shows "Premium"
-    /// (with a checkmark seal) when unlocked, otherwise
-    /// "Get Subscriptions", and opens the same subscriptions
-    /// sheet. Sandbox-only — nothing in SharedUI.swift
-    /// changes, so no other tab's header is affected.
+    /// between title and pill). The pill shows the active
+    /// tier ("Plus" / "Pro", with a checkmark seal) when
+    /// subscribed, otherwise "Get Subscriptions", and opens
+    /// the same subscriptions sheet. Sandbox-only — nothing
+    /// in SharedUI.swift changes, so no other tab's header
+    /// is affected.
     private var sandboxHeader: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
@@ -113,10 +115,12 @@ struct SandboxView: View {
                         showSubscriptions = true
                     } label: {
                         HStack(spacing: 4) {
-                            if isPremium {
+                            if SubscriptionStore.hasSubscription {
                                 Image(systemName: "checkmark.seal.fill")
                             }
-                            Text(isPremium ? lang.tr("Premium") : lang.tr("Get Subscriptions"))
+                            Text(SubscriptionStore.hasSubscription
+                                ? (SubscriptionTier(rawValue: subscriptionTierRaw) ?? .none).displayName
+                                : lang.tr("Get Subscriptions"))
                         }
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Color.accentColor)
@@ -148,11 +152,11 @@ struct SandboxView: View {
                 // subtitle, replacing the large navigation title.
                 // The subtitle reuses the support line, so the
                 // header adds no new translation keys.
-                // Sandbox-local header (v8.0 Premium pill):
+                // Sandbox-local header (subscription pill):
                 // mirrors WTPageHeader exactly — kicker + big
                 // title + subtitle, .rocket friend at
                 // top-trailing when mascots are on — except
-                // the title row carries the Premium / Get
+                // the title row carries the tier / Get
                 // Subscriptions pill on the same line as the
                 // title. Sandbox-only; WTPageHeader in
                 // SharedUI.swift is untouched.
@@ -479,19 +483,11 @@ struct SandboxView: View {
                             DisableDynamicIslandView()
                         }
                         Divider().padding(.leading, 14)
-                        highRiskUtilityRow(lang.tr("Show Supervision Mode"), systemImage: "eye") {
-                            ShowSupervisionModeView()
-                        }
-                        Divider().padding(.leading, 14)
-                        highRiskUtilityRow(lang.tr("Disable Supervision Mode"), systemImage: "eye.slash") {
-                            DisableSupervisionModeView()
-                        }
-                        Divider().padding(.leading, 14)
                         highRiskUtilityRow(lang.tr("Disable OTA"), systemImage: "arrow.down.circle") {
                             DisableOTAView()
                         }
                         Divider().padding(.leading, 14)
-                        if isPremium {
+                        if SubscriptionStore.hasSubscription {
                             highRiskUtilityRow(lang.tr("iOS 18 Icon Pack"), systemImage: "square.grid.2x2") {
                                 IconPackView()
                             }
@@ -681,8 +677,7 @@ struct SandboxView: View {
     /// AFTER the row label (v8.0 fix round 4, item 2):
     /// "Name [HIGH RISK]" — the feature name stays in
     /// front, the badge goes at the back. Used for
-    /// Disable Thermal, Disable Dynamic Island, Show
-    /// Supervision Mode, Disable Supervision Mode,
+    /// Disable Thermal, Disable Dynamic Island,
     /// iOS 18 Icon Pack, and Disable OTA (fix round 4,
     /// item 3). The icon is RowIcon, like every other
     /// Sandbox row, so the label starts at the same

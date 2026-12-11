@@ -148,7 +148,7 @@ final class ThermalDILockStore: ObservableObject {
 //      app contradicted itself. Unknown no longer refuses.)
 /// One capture attempt's outcome. `.failed` proves nothing (the
 /// merge base stays unknown); `.absent` proves the file does not
-/// exist on the device. Shared by the thermal / supervision / OTA
+/// exist on the device. Shared by the thermal / OTA
 /// backup stores — the Apply engine builds from empty for an
 /// absent file, and refuses to Apply when the state is unknown.
 enum CaptureRead {

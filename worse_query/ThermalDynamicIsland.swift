@@ -22,15 +22,15 @@ import WorkTweaksBackupFFI
 //     are NOT written here.
 //
 //   Disable Dynamic Island
-//     Nugget: BasicPlistTweak(FileLocation.springboard,
-//     "SBSuppressDynamicIslandCompletely") — default value
-//     true, owner/group 501 (the BasicPlistTweak defaults)
-//     — tweak_loader.py (~line 278, TweakID.HideDICompletely);
-//     basic_plist_locations.py:12
-//     ("/var/Managed Preferences/mobile/com.apple.springboard.plist").
-//     device_manager.py get_domain_for_path maps
-//     "/var/Managed Preferences/" -> "ManagedPreferencesDomain",
-//     relative path "mobile/com.apple.springboard.plist".
+//     Same Nugget location as above
+//     ("SBSuppressDynamicIslandCompletely", owner/group 501,
+//     ManagedPreferencesDomain,
+//     "mobile/com.apple.springboard.plist") — but it NO LONGER
+//     runs on this file's legacy minimal-backup path. It runs
+//     on the GN engine as WSDisableDynamicIslandFeature
+//     (PartialRestore26/WSFeature.swift): XML plist payload,
+//     primary + HomeDomain mirror on iOS 27, device identity
+//     from the engine — never al_device_udid.
 //
 //   Fix round 8, item 2 — WorkSlop cross-check
 //     (WorkSlop-Mobile-New, NuggetCore/TweakDomainMap.swift
@@ -42,14 +42,11 @@ import WorkTweaksBackupFFI
 //         `in-disable-thermal`: DatabaseDomain,
 //         /var/db/com.apple.xpc.launchd/disabled.plist,
 //         com.apple.thermalmonitord=true.
-//       Supervision: MATCH — WorkSlop `sb-supervision-text`:
-//         ManagedPreferencesDomain,
-//         mobile/com.apple.springboard.plist,
-//         SBShowSupervisionTextOnLockScreen=true.
 //       Dynamic Island: ABSENT in WorkSlop —
 //         SBSuppressDynamicIslandCompletely appears nowhere
 //         in its NuggetCore/PayloadSpec, so Nugget's
-//         location above stands as-is.
+//         location above stands as-is (now shipped via the
+//         GN engine as WSDisableDynamicIslandFeature).
 //       Disable OTA: MISMATCH — WorkSlop has no Nugget
 //         DisableOTAFile 7-key spec; its `dm-ota` is the
 //         DAEMON mechanism (disabled.plist
@@ -86,7 +83,11 @@ import WorkTweaksBackupFFI
 //     modifications; this path builds its own one-file
 //     backup instead. The Rust al_restore_start path is
 //     no longer used by partial restore (it stays for the
-//     full restore in FullBackupRestore).
+//     full restore in FullBackupRestore). Disable Dynamic
+//     Island no longer uses this path either — it runs on
+//     the GN engine; the minimal-backup builder below
+//     remains only because WebClipBackupBuilder shares its
+//     editedDir helper.
 //
 //   Restore flags — sent by WTBackup2Client.runPartialRestore
 //   (see its doc comment): SystemFiles true / ShouldReboot
@@ -125,7 +126,7 @@ struct PartialRestoreTarget {
     /// name (FullBackupHash.fileID).
     var fileID: String { FullBackupHash.fileID(domain: domain, relativePath: relativePath) }
 
-    // MARK: - The two verified targets
+    // MARK: - The verified targets (legacy minimal-backup shape)
 
     /// Nugget thermal target: DatabaseDomain,
     /// com.apple.xpc.launchd/disabled.plist, owner 0/0.
@@ -172,132 +173,6 @@ struct PartialRestoreTarget {
             plistData: savedPlist,
             userID: .number(0),
             groupID: .number(0)
-        )
-    }
-
-    /// Nugget Dynamic Island target:
-    /// ManagedPreferencesDomain,
-    /// mobile/com.apple.springboard.plist, owner 501/501
-    /// (BasicPlistTweak defaults). GroupID "mobile" is the
-    /// STRING form real backups store (fixture row for
-    /// com.apple.springboard.plist: UserID 501,
-    /// GroupID "mobile").
-    ///
-    /// Correction chain (2026-12-09): a 19:27 instruction
-    /// briefly locked DI to PC-only; a 19:29 correction
-    /// re-assigned that full lock to Disable Liquid Glass
-    /// instead. DI keeps the original rules — shared
-    /// lock/backup flow, free 1x, mobile partial restore.
-    static func disableDynamicIsland() -> PartialRestoreTarget {
-        let plist: [String: Any] = ["SBSuppressDynamicIslandCompletely": true]
-        let data = (try? PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)) ?? Data()
-        return PartialRestoreTarget(
-            titleKey: "Disable Dynamic Island",
-            domain: "ManagedPreferencesDomain",
-            relativePath: "mobile/com.apple.springboard.plist",
-            plistData: data,
-            userID: .number(501),
-            groupID: .string("mobile")
-        )
-    }
-
-    /// Show Supervision Mode — VERIFIED from Nugget:
-    /// BasicPlistTweak(FileLocation.springboard,
-    /// "SBShowSupervisionTextOnLockScreen") — default value
-    /// true, owner/group 501 — tweak_loader.py:261-264
-    /// (load_springboard, called for every version by
-    /// load_all_tweaks); basic_plist_locations.py:12
-    /// ("/var/Managed Preferences/mobile/com.apple.springboard.plist");
-    /// device_manager.py get_domain_for_path maps
-    /// "/var/Managed Preferences/" ->
-    /// "ManagedPreferencesDomain", relative path
-    /// "mobile/com.apple.springboard.plist". Nugget's UI
-    /// label: "Show Supervision Text on Lock Screen"
-    /// (gui/pages/tools/springboard.py:24).
-    /// GroupID "mobile" is the STRING form real backups
-    /// store (fixture row for com.apple.springboard.plist).
-    /// Honest scope: this key only makes SpringBoard SHOW
-    /// the supervision text on the Lock Screen. It does
-    /// NOT put the iPhone into supervised mode — that
-    /// needs a supervision identity (Configurator / DEP),
-    /// which no plist key creates.
-    static func showSupervisionMode() -> PartialRestoreTarget {
-        let plist: [String: Any] = ["SBShowSupervisionTextOnLockScreen": true]
-        let data = (try? PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)) ?? Data()
-        return PartialRestoreTarget(
-            titleKey: "Show Supervision Mode",
-            domain: "ManagedPreferencesDomain",
-            relativePath: "mobile/com.apple.springboard.plist",
-            plistData: data,
-            userID: .number(501),
-            groupID: .string("mobile")
-        )
-    }
-
-    /// Hide Supervision Mode from a saved original-state
-    /// backup: the exact saved com.apple.springboard.plist
-    /// bytes, so the phone goes back to its previous
-    /// Lock Screen state byte for byte.
-    static func hideSupervisionModeRestoring(savedPlist: Data) -> PartialRestoreTarget {
-        PartialRestoreTarget(
-            titleKey: "Show Supervision Mode",
-            domain: "ManagedPreferencesDomain",
-            relativePath: "mobile/com.apple.springboard.plist",
-            plistData: savedPlist,
-            userID: .number(501),
-            groupID: .string("mobile")
-        )
-    }
-
-    /// Hide Supervision Mode with no saved backup: a plist
-    /// that explicitly turns the key off. Same limitation
-    /// as the thermal fallback — other springboard entries
-    /// the phone may have had are NOT restored.
-    static func hideSupervisionModeFallback() -> PartialRestoreTarget {
-        let plist: [String: Any] = ["SBShowSupervisionTextOnLockScreen": false]
-        let data = (try? PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)) ?? Data()
-        return PartialRestoreTarget(
-            titleKey: "Show Supervision Mode",
-            domain: "ManagedPreferencesDomain",
-            relativePath: "mobile/com.apple.springboard.plist",
-            plistData: data,
-            userID: .number(501),
-            groupID: .string("mobile")
-        )
-    }
-
-    /// Disable Supervision Mode from a saved original-state
-    /// backup: the exact saved com.apple.springboard.plist
-    /// bytes, so the phone goes back to its previous
-    /// Lock Screen state byte for byte. Same target as
-    /// hideSupervisionModeRestoring, under the menu's own
-    /// title.
-    static func disableSupervisionModeRestoring(savedPlist: Data) -> PartialRestoreTarget {
-        PartialRestoreTarget(
-            titleKey: "Disable Supervision Mode",
-            domain: "ManagedPreferencesDomain",
-            relativePath: "mobile/com.apple.springboard.plist",
-            plistData: savedPlist,
-            userID: .number(501),
-            groupID: .string("mobile")
-        )
-    }
-
-    /// Disable Supervision Mode with no saved backup: a
-    /// plist that explicitly turns the key off. Same
-    /// limitation as the thermal fallback — other
-    /// springboard entries the phone may have had are NOT
-    /// restored.
-    static func disableSupervisionModeFallback() -> PartialRestoreTarget {
-        let plist: [String: Any] = ["SBShowSupervisionTextOnLockScreen": false]
-        let data = (try? PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)) ?? Data()
-        return PartialRestoreTarget(
-            titleKey: "Disable Supervision Mode",
-            domain: "ManagedPreferencesDomain",
-            relativePath: "mobile/com.apple.springboard.plist",
-            plistData: data,
-            userID: .number(501),
-            groupID: .string("mobile")
         )
     }
 
@@ -626,109 +501,6 @@ enum MinimalBackupBuilder {
     }
 }
 
-// MARK: - Device UDID resolution (Swift side)
-//
-// MUST be called on the main thread: FullBackupManager is
-// @MainActor, and resolve() reads its backups list. The
-// view resolves the UDID first (main thread), then hands
-// it to PartialRestoreRunner.run on a background thread.
-// The Rust restore derives the UDID from lockdown itself,
-// but Swift must name the <UDID>-edited dir BEFORE calling
-// it — and no Swift API returns the connected device's
-// UDID today. Cascade, most reliable first:
-//   1. Newest local full backup (FullBackupManager — its
-//      UDID comes from that backup's Info.plist
-//      TargetIdentifier). Works today.
-//   2. Live lockdown query over the pairing tunnel — first via
-//      the pure-Swift transport (WTPartialRestoreTransport,
-//      fix round 8 item 1, ported from WorkSlop), then via the
-//      Rust FFI (al_device_udid, PATCHES-A.md §6, fix round 7):
-//      the UDID straight from the connected iPhone.
-//      NO full backup is needed — Apply works freely
-//      without one. This REPLACES the old pairing-file
-//      DeviceID / UniqueDeviceID key guess, which was
-//      never verified against a real pairing file.
-//   3. Fail honestly — with no mention of a full backup:
-//      the UDID lookup needs only the pairing file and
-//      the VPN tunnel.
-//
-// Fix round 8 observability: every step logs its outcome
-// with a "[UDID]" prefix (the Rust steps also log via the
-// global subscriber installed by WTRustLog), and the FFI
-// error string is READ before it is freed — round 7 freed
-// outError without ever reading it, so the Rust reason was
-// thrown away and the failure was unobservable. The final
-// UI message carries the specific reason, not just the
-// generic sentence.
-enum PartialRestoreUDID {
-    @MainActor
-    static func resolve() -> Result<String, MessageError> {
-        // refreshBackups loads async; the list read below
-        // is the last-known one, which is enough — a UDID
-        // only changes when a different iPhone is backed up.
-        FullBackupManager.shared.refreshBackups()
-        if let newest = FullBackupManager.shared.backups.first, !newest.udid.isEmpty {
-            print("[UDID] using UDID from newest local full backup")
-            return .success(newest.udid)
-        }
-        // Steps 2–3 need the transport. Fail fast when it is
-        // down, naming exactly which part is missing — a
-        // tunnel connect would only time out, and blocking
-        // the main thread on a dead tunnel helps nobody.
-        let gate = TransportGate.check()
-        guard gate.isReady else {
-            let missing = [
-                gate.hasPairing ? nil : "pairing file",
-                gate.vpnUp ? nil : "VPN tunnel",
-            ].compactMap { $0 }.joined(separator: " and ")
-            print("[UDID] transport not ready — missing: \(missing)")
-            return .failure(MessageError(message: "Could not find this iPhone's UDID — the \(missing) is missing. Install the pairing file and connect the VPN tunnel, then try again."))
-        }
-        // Step 2 — Swift transport (WorkSlop port). 30s backstop;
-        // a timeout leaves the detached task running, but it only
-        // reads a UDID and writes nothing.
-        switch WTTransportSync.deviceUDID(timeoutSeconds: 30) {
-        case .success(let udid):
-            guard isUDIDShape(udid) else {
-                print("[UDID] Swift transport returned a malformed UDID (\(udid.count) chars) — falling through to the FFI")
-                break
-            }
-            print("[UDID] resolved via Swift transport")
-            return .success(udid)
-        case .failure(let error):
-            print("[UDID] Swift transport failed: \(error.localizedDescription) — falling through to the FFI")
-        }
-        // Step 3 — Rust FFI fallback. The outError string is
-        // captured BEFORE freeing, so the Rust reason survives
-        // into the Log and the UI message.
-        let pairingPath = PairingController.pairingFilePath()
-        var outJSON: UnsafeMutablePointer<CChar>? = nil
-        var outError: UnsafeMutablePointer<CChar>? = nil
-        let rc = pairingPath.withCString { pairC in
-            al_device_udid(pairC, &outJSON, &outError)
-        }
-        let jsonStr = outJSON.flatMap { String(validatingUTF8: $0) }
-        let errStr = outError.flatMap { String(validatingUTF8: $0) }
-        if let p = outJSON { wtb_string_free(p) }
-        if let p = outError { wtb_string_free(p) }
-        if rc == 0, let jsonStr,
-           let data = jsonStr.data(using: .utf8),
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let udid = obj["udid"] as? String, isUDIDShape(udid) {
-            print("[UDID] resolved via Rust FFI (al_device_udid)")
-            return .success(udid)
-        }
-        let reason = errStr?.isEmpty == false ? errStr! : "al_device_udid returned rc=\(rc) with no error string"
-        print("[UDID] al_device_udid failed: \(reason)")
-        return .failure(MessageError(message: "Could not find this iPhone's UDID. \(reason) Make sure the pairing file is installed and the VPN tunnel is connected, then try again."))
-    }
-
-    /// A UDID is 40 lowercase hex characters.
-    static func isUDIDShape(_ value: String) -> Bool {
-        value.count == 40 && value.allSatisfy { $0.isHexDigit }
-    }
-}
-
 /// A plain-text error: the failure value is just a
 /// human-readable message. Swift's `Result` requires
 /// `Failure: Error`, and `String` is not one — so the
@@ -736,137 +508,4 @@ enum PartialRestoreUDID {
 /// this instead of `Result<_, String>`.
 struct MessageError: Error {
     let message: String
-}
-
-// MARK: - Partial restore runner
-
-/// Runs one partial restore off the main thread: resolve
-/// the UDID, build the minimal backup, push it over the
-/// pure-Swift transport (WTPartialRestoreTransport, fix
-/// round 8 item 1 — ported from WorkSlop), keep the app
-/// alive (audio keep-alive + background task, same
-/// pattern as FullBackupManager). Blocks; call off the
-/// main thread. The device does NOT reboot at the end
-/// — the caller tells the user to restart manually.
-enum PartialRestoreRunner {
-
-    enum RunError: Error {
-        case message(String)
-    }
-
-    /// Progress callback: bytes/files done, stage string.
-    /// Mirrors FullBackupManager.handleRestoreProgress.
-    /// `udid` comes from the caller (resolved on the main
-    /// thread via PartialRestoreUDID.resolve() — this
-    /// function runs on a background thread and must not
-    /// touch @MainActor FullBackupManager).
-    nonisolated static func run(
-        target: PartialRestoreTarget,
-        udid: String,
-        progress: @escaping (UInt64, UInt64, UInt32, String) -> Void,
-        log: @escaping (String) -> Void
-    ) -> Result<String, RunError> {
-        // Transport first — same gate as every other
-        // Airlift feature (TransportGate.check()).
-        // PairingStore / VPNTunnelStatus are plain enums,
-        // so this check is safe off the main thread.
-        let transport = TransportGate.check()
-        guard transport.isReady else {
-            return .failure(.message("Pairing file and VPN tunnel are required before a restore. Go to Sandbox → Utilities → Get Pairing File and connect your VPN app."))
-        }
-        let backupDir: URL
-        switch MinimalBackupBuilder.build(target: target, udid: udid) {
-        case .success(let dir): backupDir = dir
-        case .failure(let error):
-            switch error {
-            case .message(let message): return .failure(.message(message))
-            }
-        }
-        // Sanity: the minimal backup must read back as a
-        // device-shaped manifest before any transport call runs.
-        do {
-            let entries = try FullBackupManifestReader.listFiles(backupDir: backupDir)
-            guard entries.contains(where: { $0.fileID == target.fileID && $0.flags == 1 }) else {
-                return .failure(.message("The minimal backup has no file row for \(target.domain)/\(target.relativePath) — refusing to restore."))
-            }
-        } catch {
-            return .failure(.message("The minimal backup's Manifest.db could not be read (\(error)) — refusing to restore."))
-        }
-        // KeepAlive is @MainActor but this runner blocks on a
-        // background thread: create + start it on the main
-        // queue. Both call sites run this off the main thread
-        // (DispatchQueue.global), so main.sync cannot deadlock.
-        let keepAlive: KeepAlive = DispatchQueue.main.sync {
-            MainActor.assumeIsolated {
-                let keepAlive = KeepAlive()
-                keepAlive.startAudio()
-                return keepAlive
-            }
-        }
-        var backgroundTask: UIBackgroundTaskIdentifier = .invalid
-        backgroundTask = UIApplication.shared.beginBackgroundTask {
-            UIApplication.shared.endBackgroundTask(backgroundTask)
-            backgroundTask = .invalid
-        }
-        defer {
-            DispatchQueue.main.sync {
-                MainActor.assumeIsolated { keepAlive.stopAudio() }
-            }
-            if backgroundTask != .invalid {
-                UIApplication.shared.endBackgroundTask(backgroundTask)
-            }
-        }
-        // Fix round 8, item 1: the restore itself now runs on
-        // the pure-Swift WorkSlop-ported transport
-        // (WTPartialRestoreTransport), not the Rust
-        // al_restore_start path. The Swift transport loads
-        // the pairing file itself, dials the lockdown service
-        // over the tunnel (10.7.0.1 first, 127.0.0.1
-        // fallback), serves the minimal backup's files on
-        // demand, and requires the device to confirm
-        // (DLMessageProcessMessage ErrorCode 0) AND at least
-        // one file served — otherwise it fails honestly.
-        // The runner is synchronous, so the async transport
-        // is bridged with a semaphore (10-minute backstop).
-        let fileCount: Int = {
-            (try? FullBackupManifestReader.listFiles(backupDir: backupDir).count) ?? 1
-        }()
-        let transportProgress: @Sendable (Double, String) -> Void = { fraction, stage in
-            let clamped = min(max(fraction, 0), 1)
-            progress(
-                UInt64(clamped * 100), 100,
-                UInt32(Int(clamped * Double(max(fileCount, 1)))),
-                stage
-            )
-        }
-        let servedResult = WTTransportSync.pushPartialRestore(
-            from: backupDir, udid: udid,
-            progress: transportProgress, log: log)
-        let served: Int
-        switch servedResult {
-        case .success(let count): served = count
-        case .failure(let error):
-            return .failure(.message(error.localizedDescription))
-        }
-        guard served > 0 else {
-            return .failure(.message("The device confirmed the restore but requested no files — the tweak was not applied."))
-        }
-        // Post-restore state check: a fresh lockdown +
-        // mobilebackup2 connection asks the device whether
-        // it is still restoring. A transport error here only
-        // means the re-check could not run (the in-exchange
-        // confirmation already happened), so it is logged,
-        // not failed on. A device state of "still restoring"
-        // IS failed on — the restore is not confirmed.
-        switch WTTransportSync.verifyRestore() {
-        case .success(let confirmed):
-            guard confirmed else {
-                return .failure(.message("The device did not confirm the restore finished — it still reports restoring. Check the Log; the files may still be applying."))
-            }
-        case .failure(let error):
-            log("Post-restore state check could not run (\(error.localizedDescription)) — proceeding on the in-exchange confirmation.")
-        }
-        log("Partial restore finished — device confirmed, \(served) file(s) served.")
-        return .success("Restore finished — \(served) file(s) served to the device.")
-    }
 }

@@ -1,16 +1,27 @@
 import SwiftUI
 
-// MARK: - Deploy Package File Subscriptions (v8.0)
+// MARK: - Deploy Package File Subscriptions (Plus / Pro)
 //
-// A standalone Premium-only menu for Deploy packages that do
-// NOT exist in the Adnan.120hz Repository: new game and camera
-// tweak packages, subscription-exclusive. Non-premium users
+// A standalone subscription-only menu for Deploy packages
+// that do NOT exist in the Adnan.120hz Repository: new game
+// and camera tweak packages, subscription-exclusive. Non-subscribers
 // see the packages listed as locked, with a prompt to
 // subscribe; tapping a locked row opens Get Subscriptions
-// instead of the package detail. Premium users open the
+// instead of the package detail. Subscribers open the
 // normal Repository detail (DeployPreviewSection install,
 // same as the Repository), so resolve, backup, receipt and
 // Deploy History behave exactly like any other package.
+//
+// TIER REPOS — Plus sees the Plus repo, Pro sees both
+// repos (Pro includes everything Plus has):
+//   Plus repo: 20 Deploy packages (SubscriptionStore.plusRepoURL)
+//   Pro repo:  50 Deploy packages (SubscriptionStore.proRepoURL)
+// TODO (needs the user's decision — NOT VERIFIED): neither
+// repo has been verified to exist yet — the URLs are
+// placeholders in the expected shape. Until Adnan confirms
+// / creates them, the 28 bundled zips below stay available
+// to ANY subscriber (both tiers), and the repo cards just
+// link out to the repo pages.
 //
 // The registry below was EMPTY until fix round 4 (2026-12-10):
 // the 3105 sweep found zero new game/camera packages, and the
@@ -33,13 +44,13 @@ import SwiftUI
 // decodable patch and it is verified as a new game/camera
 // package in the .deploy format first.
 //
-// Gating reuses the existing Premium system exactly
-// (PremiumRedeem.swift): PremiumStore.isPremium,
-// UserDefaults "wt.premiumUnlocked", unlocked by a
-// WT-XXXXXX-XXXXXX redeem code. No new payment system, no
-// new counter. The Airlift 2-free-use gate inside
+// Gating reuses the subscription tier store
+// (WSSubscription.swift): SubscriptionStore.tier, stored in
+// UserDefaults "wt.subscriptionTier". No new payment system,
+// no new counter. The Airlift 2-free-use gate inside
 // DeployPreviewSection is untouched — it still applies to
-// the Airlift method exactly as for Repository packages.
+// the Airlift method exactly as for Repository packages
+// (free uses first, then the tier quota).
 
 // MARK: - Registry
 
@@ -117,26 +128,34 @@ enum SubscriptionPackageStore {
     }
 }
 
-// MARK: - List (Premium-gated)
+// MARK: - List (subscription-gated)
 
 struct DeployPackageFileSubscriptionsView: View {
     @EnvironmentObject private var wtLang: WTLangStore
-    @AppStorage("wt.premiumUnlocked") private var isPremium = false
+    /// Active tier, observed so the list unlocks the moment
+    /// a code redeems in the sheet.
+    @AppStorage("wt.subscriptionTier") private var subscriptionTierRaw = ""
     @State private var entries: [RepositoryStore.Entry] = []
     @State private var installedBundleIDs: Set<String> = []
     @State private var showSubscriptions = false
 
+    private var tier: SubscriptionTier {
+        SubscriptionTier(rawValue: subscriptionTierRaw) ?? .none
+    }
+
     /// The paywall message for a locked subscription
-    /// package. Shown by GetSubscriptionsView once
-    /// PATCHES-C §1b (the paywallMessageKey property) has
-    /// landed; until then the sheet opens with paywall: true
-    /// and the Airlift line (see the sheet below).
-    static let paywallMessageKey = "Deploy Package File Subscriptions are for Premium subscribers only."
+    /// package, shown by GetSubscriptionsView.
+    static let paywallMessageKey = "Deploy Package File Subscriptions are for Plus and Pro subscribers only."
+
+    /// Which tier repos this install may open: Plus sees
+    /// the Plus repo, Pro sees both repos.
+    private var canOpenPlusRepo: Bool { tier == .plus || tier == .pro }
+    private var canOpenProRepo: Bool { tier == .pro }
 
     var body: some View {
         WTGlassPage {
             WTSectionCard {
-                Text(wtLang.tr("Premium-only Deploy packages — game and camera tweaks. Subscribers can install them."))
+                Text(wtLang.tr("Subscription-only Deploy packages — game and camera tweaks. Subscribers can install them."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -145,10 +164,23 @@ struct DeployPackageFileSubscriptionsView: View {
             }
             .wtMenuTopDropIn()
 
-            if !isPremium {
+            // Tier repos: Plus sees the Plus repo, Pro sees
+            // both. A locked repo opens Get Subscriptions.
+            repoCard(
+                titleKey: "Plus-only repo — 20 Deploy packages",
+                url: SubscriptionStore.plusRepoURL,
+                canOpen: canOpenPlusRepo
+            )
+            repoCard(
+                titleKey: "Pro-only repo — 50 Deploy packages",
+                url: SubscriptionStore.proRepoURL,
+                canOpen: canOpenProRepo
+            )
+
+            if tier == .none {
                 WTSectionCard {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(wtLang.tr("These packages are for Premium subscribers only. Get a subscription to install them."))
+                        Text(wtLang.tr("These packages are for Plus and Pro subscribers only. Get a subscription to install them."))
                             .font(.subheadline.weight(.semibold))
                             .fixedSize(horizontal: false, vertical: true)
                         Button {
@@ -185,13 +217,13 @@ struct DeployPackageFileSubscriptionsView: View {
                                     .padding(.leading, 14)
                             }
                             // The gate lives on the row tap, not
-                            // by hiding the row: non-premium users
+                            // by hiding the row: non-subscribers
                             // see the locked row and get the
-                            // paywall; Premium users get the
+                            // paywall; subscribers get the
                             // normal install detail. Same pattern
                             // as DeployView's Airlift Apply button.
                             Group {
-                                if isPremium {
+                                if tier != .none {
                                     NavigationLink {
                                         RepositoryDetailView(entry: entry)
                                     } label: {
@@ -227,8 +259,50 @@ struct DeployPackageFileSubscriptionsView: View {
         }
     }
 
+    /// One tier repo card: the repo name + package count,
+    /// and a link that opens it. Locked repos show a lock
+    /// badge instead of the link; tapping one opens Get
+    /// Subscriptions. The repo URLs live in
+    /// SubscriptionStore and are NOT VERIFIED to exist yet
+    /// (see the TODO there) — the cards link out, they do
+    /// not claim the repos are confirmed.
+    private func repoCard(titleKey: String, url: URL, canOpen: Bool) -> some View {
+        WTSectionCard {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Text(wtLang.tr(titleKey))
+                        .font(.subheadline.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !canOpen {
+                        HStack(spacing: 3) {
+                            Image(systemName: "lock.fill")
+                            Text(wtLang.tr("Subscription"))
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.secondary.opacity(0.15), in: Capsule())
+                    }
+                }
+                if canOpen {
+                    Link(wtLang.tr("Open the repo"), destination: url)
+                        .font(.subheadline.weight(.semibold))
+                } else {
+                    Button(wtLang.tr("Get Subscriptions")) {
+                        SoundEffects.playTap()
+                        showSubscriptions = true
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+        }
+    }
+
     /// One package row: name, Installed badge when it was
-    /// deployed before, Premium lock badge while the user is
+    /// deployed before, Subscription lock badge while the user is
     /// not premium, bundle ID, file count and zip size.
     /// Same row shape as RepositoryView.
     @ViewBuilder
@@ -247,10 +321,10 @@ struct DeployPackageFileSubscriptionsView: View {
                             .padding(.vertical, 2)
                             .background(Color.green.opacity(0.15), in: Capsule())
                     }
-                    if !isPremium {
+                    if tier == .none {
                         HStack(spacing: 3) {
                             Image(systemName: "lock.fill")
-                            Text(wtLang.tr("Premium"))
+                            Text(wtLang.tr("Subscription"))
                         }
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)

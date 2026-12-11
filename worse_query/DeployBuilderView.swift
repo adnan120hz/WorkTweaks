@@ -50,12 +50,6 @@ struct DeployBuilderView: View {
     @State private var showContainerPicker = false
     @State private var saveError: String?
     @State private var addError: String?
-    @State private var exportItem: BuilderExportItem?
-
-    private struct BuilderExportItem: Identifiable {
-        let url: URL
-        var id: String { url.path }
-    }
 
     init(appDataManager: AppDataManager, session: DeployEditorSession) {
         _appDataManager = ObservedObject(wrappedValue: appDataManager)
@@ -312,9 +306,6 @@ struct DeployBuilderView: View {
                     addError = error.localizedDescription
                 }
             }
-            .sheet(item: $exportItem) { item in
-                DeployShareSheet(items: [item.url])
-            }
             .sheet(isPresented: $showContainerPicker) {
                 DeployContainerPickerView(appDataManager: appDataManager) { picked in
                     bundleIDText = picked
@@ -398,7 +389,11 @@ struct DeployBuilderView: View {
         case .success(let saved):
             saveError = nil
             if let url = DeployManager.exportZipURL(for: saved) {
-                exportItem = BuilderExportItem(url: url)
+                // UIKit presentation, not a SwiftUI `.sheet`:
+                // a `.sheet` wrapping a UIActivityViewController
+                // never appears on device (see
+                // DeploySharePresenter).
+                DeploySharePresenter.present(items: [url])
             } else {
                 saveError = wtLang.tr("The package could not be exported.")
             }
@@ -564,6 +559,52 @@ struct PackageBuilderView: View {
 }
 
 // MARK: - Share sheet (package export)
+//
+// The SwiftUI `.sheet` wrapping a UIActivityViewController
+// never appears on device — diagnosed in LogView (fix
+// round 5) for Share Log and the same failure for every
+// other `.sheet` + DeployShareSheet call site (Repository
+// Save to Files, builder Export ZIP). Present the activity
+// controller through UIKit instead, from the key window's
+// topmost view controller, on the next runloop so any
+// in-flight dismissal has settled. The popover anchor is
+// for iPad, which presents the activity controller in a
+// popover and crashes without one; iPhone ignores it.
+// DeployShareSheet stays for the one call site this task
+// may not touch (DeployView's store export).
+
+enum DeploySharePresenter {
+    static func present(items: [Any]) {
+        DispatchQueue.main.async {
+            guard let scene = UIApplication.shared.connectedScenes
+                .first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene,
+                  let window = scene.windows.first(where: { $0.isKeyWindow }),
+                  let presenter = topmostViewController(of: window.rootViewController)
+            else { return }
+            let activity = UIActivityViewController(activityItems: items, applicationActivities: nil)
+            if let popover = activity.popoverPresentationController {
+                popover.sourceView = presenter.view
+                popover.sourceRect = CGRect(
+                    x: presenter.view.bounds.midX,
+                    y: presenter.view.bounds.midY,
+                    width: 0, height: 0)
+                popover.permittedArrowDirections = []
+            }
+            presenter.present(activity, animated: true)
+        }
+    }
+
+    /// The topmost presented view controller starting from
+    /// `root`, so the share sheet presents above whatever is
+    /// currently on screen.
+    private static func topmostViewController(of root: UIViewController?) -> UIViewController? {
+        var top = root
+        while let presented = top?.presentedViewController {
+            top = presented
+        }
+        return top
+    }
+}
 
 struct DeployShareSheet: UIViewControllerRepresentable {
     let items: [Any]

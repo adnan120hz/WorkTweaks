@@ -24,10 +24,12 @@ struct AppDataView: View {
     @State private var transportStatus = TransportGate.check()
     @State private var airliftBundleID = ""
     @State private var historyBundleIDs: [String] = []
-    /// Premium state, observed so the Airlift menu row shows
+    /// Subscription state, observed so the Airlift menu row shows
     /// the free uses left and opens the paywall once they are
-    /// spent.
-    @AppStorage("wt.premiumUnlocked") private var isPremium = false
+    /// spent. The tier is read from "wt.subscriptionTier"
+    /// (SubscriptionStore) — the old "wt.premiumUnlocked"
+    /// flag is gone.
+    @AppStorage("wt.subscriptionTier") private var subscriptionTierRaw = ""
     @AppStorage("wt.airliftDeployCount") private var airliftDeployCount = 0
     @State private var showAirliftDeploy = false
     @State private var showSubscriptions = false
@@ -271,14 +273,14 @@ struct AppDataView: View {
                         Label(wtLang.tr("Deploy History"), systemImage: "clock.arrow.circlepath")
                     }
                     // Deploy via Airlift is free for 2 uses per
-                    // install, then needs Premium: with free
-                    // uses left this opens the Airlift deploy
-                    // page; spent, it opens Get Subscriptions
+                    // install, then needs a subscription: with free
+                    // uses / tier quota left this opens the Airlift
+                    // deploy page; spent, it opens Get Subscriptions
                     // instead. The row shows the free uses left
-                    // while the user is not premium.
+                    // while the user is not subscribed.
                     Button {
                         SoundEffects.playTap()
-                        if PremiumStore.canUseAirliftDeploy {
+                        if SubscriptionStore.canUseAirliftDeploy {
                             showAirliftDeploy = true
                         } else {
                             showSubscriptions = true
@@ -286,8 +288,8 @@ struct AppDataView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Label(wtLang.tr("Deploy Package via Airlift…"), systemImage: "paperplane")
-                            if !isPremium {
-                                Text(wtLang.tr("Free Airlift deploys left: %d of 2", PremiumStore.freeUsesLeft))
+                            if (SubscriptionTier(rawValue: subscriptionTierRaw) ?? .none) == .none {
+                                Text(wtLang.tr("Free Airlift deploys left: %d of 2", max(0, SubscriptionStore.freeAirliftUses - airliftDeployCount)))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }

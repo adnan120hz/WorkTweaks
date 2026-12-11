@@ -1,31 +1,43 @@
 import SwiftUI
 
-// MARK: - Get Subscriptions (v8.0 Premium)
+// MARK: - Get Subscriptions (Plus / Pro)
 //
-// The Premium sheet: what Premium unlocks, the Rp 5,000
-// price (≈ $0.27), manual payment via QRIS, the 4-step
-// WhatsApp flow, and the redeem-code field. Opened from the
-// Sandbox "Get Subscriptions" row and from the Airlift
-// paywall (when the 2 free Deploy-via-Airlift uses are spent
-// — paywall: true shows the "you've used your 2 free uses"
-// line at the top).
+// The subscription sheet: Plus (Rp 5.000) and Pro
+// (Rp 10.000) cards, manual payment via QRIS, Adnan
+// verifying the payment photo himself (max 1x24 jam),
+// Google Sign-In with the Gmail the buyer paid with, and
+// the Gmail-bound redeem-code field (WSSubscription.swift,
+// spec v2 — a code only validates for the Gmail it was
+// issued to). The app never takes payment itself and holds
+// no account. A valid code activates its tier in
+// UserDefaults ("wt.subscriptionTier"), so it survives
+// restarts. Google login lives ONLY here — never an
+// app-wide gate.
 //
-// Payment is MANUAL: the user chats Adnan on WhatsApp, pays
-// via QRIS, and gets a redeem code back. The app never takes
-// payment itself and holds no account. Redeem codes are
-// verified offline (PremiumRedeem.swift, HMAC-SHA256 spec
-// v1); a valid code unlocks Premium in UserDefaults
-// (wt.premiumUnlocked), so it survives restarts.
+// Opened from the Sandbox "Get Subscriptions" pill, from
+// the subscription intro (tapping a plan card), and from
+// paywalls (paywall: true shows the "you've used your
+// free uses" line at the top; paywallMessageKey overrides
+// that line, e.g. for a spent Thermal / Dynamic Island
+// free use).
+//
+// Perk strings use the EXACT same English keys as the
+// subscription intro screen (SubscriptionIntroView.swift),
+// so the two screens never drift. All UI strings go
+// through wtLang.tr (English is the fallback in languages
+// without a translation yet — no WTLang files are touched
+// here).
 
 struct GetSubscriptionsView: View {
     @EnvironmentObject private var wtLang: WTLangStore
     @Environment(\.dismiss) private var dismiss
 
-    /// Premium state, observed so the sheet flips to the
-    /// unlocked state the moment a code redeems.
-    @AppStorage("wt.premiumUnlocked") private var isPremium = false
+    /// Active tier, observed so the sheet flips to the
+    /// subscribed state the moment a code redeems.
+    @AppStorage("wt.subscriptionTier") private var tierRaw = ""
+    @ObservedObject private var googleSignIn = WSGoogleSignIn.shared
 
-    /// True when opened from the Airlift paywall.
+    /// True when opened from a paywall.
     var paywall: Bool = false
 
     /// Optional paywall message key, set by callers that open this
@@ -34,26 +46,58 @@ struct GetSubscriptionsView: View {
     var paywallMessageKey: String? = nil
 
     @State private var code = ""
-    @State private var showInvalid = false
+    @State private var redeemMessage: String?
+    @State private var redeemIsError = false
+    @State private var showSubscriptionIntro = false
 
-    /// The exact WhatsApp link Adnan gave — never altered.
+    /// The exact WhatsApp / Telegram links Adnan gave —
+    /// never altered.
     private let whatsAppURL = URL(string: "https://wa.me/message/BXRJINLRDEXDI1")!
+    private let telegramURL = URL(string: "https://t.me/adnan120hzz")!
+
+    private var tier: SubscriptionTier {
+        SubscriptionTier(rawValue: tierRaw) ?? .none
+    }
+
+    /// The Plus perks — the EXACT English keys used by the
+    /// subscription intro screen. Do not reword them here.
+    private var plusPerks: [String] {
+        [
+            "10× Deploy Package via Airlift",
+            "20× Deploy Package via normal",
+            "3× Disable Thermal",
+            "3× iOS 18 Icon",
+            "Plus-only repo — 20 Deploy packages",
+        ]
+    }
+
+    /// The Pro perks — the EXACT English keys used by the
+    /// subscription intro screen. Do not reword them here.
+    private var proPerks: [String] {
+        [
+            "Unlimited Deploy Package via Airlift",
+            "Unlimited Deploy Package via normal",
+            "Unlimited Disable Thermal",
+            "Unlimited iOS 18 Icon",
+            "Pro-only repo — 50 Deploy packages",
+        ]
+    }
 
     private var steps: [String] {
         [
-            "1. Chat Adnan on WhatsApp.",
-            "2. Pay Rp 5,000 via QRIS.",
-            "3. He sends you a redeem code.",
-            "4. Enter the code below to unlock Premium.",
+            "1. Chat Adnan on WhatsApp or Telegram.",
+            "2. Pay via QRIS (or ask him for another payment method).",
+            "3. He verifies your payment and sends you a code (max 1x24 hours).",
+            "4. Sign in with Google using the Gmail you paid with, then enter the code below.",
         ]
     }
 
     var body: some View {
         NavigationStack {
             WTGlassPage {
-                if paywall && !isPremium {
+                if paywall && tier == .none {
                     WTSectionCard {
-                        Text(wtLang.tr(paywallMessageKey ?? "You've used your 2 free Deploy via Airlift uses — get Premium to keep deploying."))
+                        Text(wtLang.tr(paywallMessageKey ?? "You've used your 2 free Deploy via Airlift uses — get a subscription to keep deploying."))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
@@ -62,31 +106,75 @@ struct GetSubscriptionsView: View {
                     }
                 }
 
-                WTSectionCard(header: wtLang.tr("Premium")) {
+                // MARK: Current status
+                WTSectionCard(header: wtLang.tr("Your subscription")) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(wtLang.tr("Premium unlocks unlimited Deploy Package via Airlift — deploy as many times as you want."))
+                        if tier == .none {
+                            Label(wtLang.tr("You are not subscribed yet."), systemImage: "person.crop.circle.badge.questionmark")
+                                .font(.subheadline.weight(.semibold))
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Label(wtLang.tr("%@ active — thank you!", tier.displayName), systemImage: "checkmark.seal.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.green)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let bound = SubscriptionStore.boundEmail {
+                                Text(wtLang.tr("Code bound to %@", bound))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if let left = SubscriptionStore.airliftUsesLeft {
+                                Text(wtLang.tr("Airlift deploys left: %d", left))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        Button(wtLang.tr("View the subscription intro again")) {
+                            SoundEffects.playTap()
+                            showSubscriptionIntro = true
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Color.accentColor)
+                        .font(.subheadline)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+
+                // MARK: Plus card
+                planCard(
+                    name: "Plus",
+                    price: "Rp 5.000",
+                    usdNote: "≈ $0.27",
+                    perks: plusPerks,
+                    isActive: tier == .plus,
+                    ctaKey: "Get Plus"
+                )
+
+                // MARK: Pro card
+                planCard(
+                    name: "Pro",
+                    price: "Rp 10.000",
+                    usdNote: "≈ $0.54",
+                    perks: proPerks,
+                    isActive: tier == .pro,
+                    ctaKey: "Get Pro"
+                )
+
+                // MARK: Payment
+                WTSectionCard(header: wtLang.tr("Payment")) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(wtLang.tr("Payment is manual via QRIS — Indonesia's national QR payment, also accepted in Thailand, Malaysia, Singapore, Japan, South Korea, and China."))
                             .font(.subheadline)
                             .fixedSize(horizontal: false, vertical: true)
-                        Text(wtLang.tr(ThermalDIFreeUse.Action.disableThermal.limitMessageKey))
+                        Text(wtLang.tr("Adnan verifies your payment himself — max 1x24 hours — then sends you 1 code."))
                             .font(.subheadline)
                             .fixedSize(horizontal: false, vertical: true)
-                        Text(wtLang.tr(ThermalDIFreeUse.Action.enableThermal.limitMessageKey))
+                        Text(wtLang.tr("Outside those countries, contact Adnan on WhatsApp or Telegram to arrange payment."))
                             .font(.subheadline)
                             .fixedSize(horizontal: false, vertical: true)
-                        Text(wtLang.tr(ThermalDIFreeUse.Action.disableDynamicIsland.limitMessageKey))
-                            .font(.subheadline)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(wtLang.tr("The iOS 18 icon pack is Premium only — there is no free use."))
-                            .font(.subheadline)
-                            .fixedSize(horizontal: false, vertical: true)
-                        // The price stays exactly "Rp 5,000
-                        // (≈ $0.27)" in every language — a
-                        // number, not a translated sentence.
-                        Text(wtLang.tr("Deploy Package File Subscriptions are Premium-only — subscribers get every new game and camera package."))
-                            .font(.subheadline)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text("Rp 5,000 (≈ $0.27)")
-                            .font(.title2.weight(.bold))
                         Text(wtLang.tr("The US dollar price is approximate — 1 USD ≈ Rp 18,360 (December 2026)."))
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -96,19 +184,7 @@ struct GetSubscriptionsView: View {
                     .padding(.vertical, 10)
                 }
 
-                WTSectionCard(header: wtLang.tr("Payment")) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(wtLang.tr("Payment is manual via QRIS — Indonesia's national QR payment, also accepted in Thailand, Malaysia, Singapore, Japan, South Korea, and China."))
-                            .font(.subheadline)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(wtLang.tr("Outside those countries, contact Adnan on WhatsApp to arrange payment."))
-                            .font(.subheadline)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                }
-
+                // MARK: How it works
                 WTSectionCard(header: wtLang.tr("How it works")) {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
@@ -116,6 +192,135 @@ struct GetSubscriptionsView: View {
                                 .font(.subheadline)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+
+                // MARK: Already paid?
+                WTSectionCard(header: wtLang.tr("Already paid?")) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(wtLang.tr("Send your transfer proof and sender name to Adnan — he will send your code."))
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 16) {
+                            Link(wtLang.tr("Telegram"), destination: telegramURL)
+                            Link(wtLang.tr("WhatsApp"), destination: whatsAppURL)
+                        }
+                        .font(.subheadline.weight(.semibold))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+
+                // MARK: Google Sign-In (subscription only)
+                WTSectionCard(header: wtLang.tr("Google Sign-In")) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(wtLang.tr("Sign in with the Gmail you paid with — your code is bound to that Gmail."))
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if googleSignIn.isSignedIn, let gmail = googleSignIn.email {
+                            HStack(spacing: 8) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(.green)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(wtLang.tr("Signed in as"))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Text(gmail)
+                                        .font(.subheadline.weight(.semibold))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: 0)
+                                Button(wtLang.tr("Sign out")) {
+                                    SoundEffects.playTap()
+                                    googleSignIn.signOut()
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(Color.accentColor)
+                                .font(.subheadline)
+                            }
+                        } else {
+                            Button {
+                                SoundEffects.playTap()
+                                googleSignIn.signIn()
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Text("G")
+                                        .font(.headline.weight(.bold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 28, height: 28)
+                                        .background(Color.black, in: Circle())
+                                    Text(wtLang.tr("Sign in with Google"))
+                                        .fontWeight(.semibold)
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+                            .disabled(googleSignIn.isBusy)
+                            if googleSignIn.isBusy {
+                                ProgressView()
+                            }
+                        }
+                        if let error = googleSignIn.errorMessage {
+                            Text(wtLang.tr(error))
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+
+                // MARK: Redeem code (Gmail-bound, spec v2)
+                WTSectionCard(header: wtLang.tr("Redeem code")) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        TextField("WT-XXXXXX-XXXXXX", text: $code)
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled(true)
+                            .font(.system(.body, design: .monospaced))
+                            .textFieldStyle(.roundedBorder)
+                        Button {
+                            SoundEffects.playTap()
+                            redeemTapped()
+                        } label: {
+                            Text(wtLang.tr("Redeem"))
+                                .fontWeight(.semibold)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || googleSignIn.isBusy)
+                        if googleSignIn.email == nil {
+                            Text(wtLang.tr("Sign in with Google first — the code only works for the Gmail it was issued to."))
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let redeemMessage {
+                            Text(redeemMessage)
+                                .font(.caption)
+                                .foregroundStyle(redeemIsError ? .red : .green)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+
+                // MARK: Not Work? Chat here
+                WTSectionCard(header: wtLang.tr("Not Work? Chat here")) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(wtLang.tr("If the code does not work, or payment is stuck, chat Adnan — send your Gmail and transfer proof."))
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 16) {
+                            Link(wtLang.tr("Telegram"), destination: telegramURL)
+                            Link(wtLang.tr("WhatsApp"), destination: whatsAppURL)
+                        }
+                        .font(.subheadline.weight(.semibold))
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
@@ -129,47 +334,6 @@ struct GetSubscriptionsView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-
-                WTSectionCard(header: wtLang.tr("Redeem code")) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        if isPremium {
-                            Label(wtLang.tr("Premium unlocked — thank you! Deploy via Airlift is now unlimited."), systemImage: "checkmark.seal.fill")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.green)
-                                .fixedSize(horizontal: false, vertical: true)
-                        } else {
-                            TextField("WT-XXXXXX-XXXXXX", text: $code)
-                                .textInputAutocapitalization(.characters)
-                                .autocorrectionDisabled(true)
-                                .font(.system(.body, design: .monospaced))
-                                .textFieldStyle(.roundedBorder)
-                            Button {
-                                SoundEffects.playTap()
-                                if PremiumStore.redeem(code: code) {
-                                    showInvalid = false
-                                    code = ""
-                                } else {
-                                    showInvalid = true
-                                }
-                            } label: {
-                                Text(wtLang.tr("Redeem"))
-                                    .fontWeight(.semibold)
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.large)
-                            .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            if showInvalid {
-                                Text(wtLang.tr("Invalid redeem code — check the code and try again."))
-                                    .font(.caption)
-                                    .foregroundStyle(.red)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                }
             }
             .navigationTitle(wtLang.tr("Get Subscriptions"))
             .navigationBarTitleDisplayMode(.inline)
@@ -178,6 +342,83 @@ struct GetSubscriptionsView: View {
                     Button(wtLang.tr("Done")) { dismiss() }
                 }
             }
+            .sheet(isPresented: $showSubscriptionIntro) {
+                SubscriptionIntroView { showSubscriptionIntro = false }
+            }
+            .onAppear {
+                googleSignIn.restorePreviousSignIn()
+            }
+        }
+    }
+
+    // MARK: - Plan card
+
+    private func planCard(name: String, price: String, usdNote: String, perks: [String], isActive: Bool, ctaKey: String) -> some View {
+        WTSectionCard(header: wtLang.tr(name)) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Text(price)
+                        .font(.title2.weight(.bold))
+                    Text(usdNote)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    if isActive {
+                        Label(wtLang.tr("Active"), systemImage: "checkmark.seal.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.green)
+                    }
+                }
+                ForEach(perks, id: \.self) { perk in
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "checkmark")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.top, 3)
+                        Text(wtLang.tr(perk))
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Link(destination: whatsAppURL) {
+                    Text(wtLang.tr(ctaKey))
+                        .fontWeight(.semibold)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .padding(.top, 4)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+        }
+    }
+
+    // MARK: - Redeem
+
+    /// redeemMessage always holds the final display text
+    /// (already passed through wtLang.tr at tap time), so
+    /// the view shows it as-is.
+    private func redeemTapped() {
+        guard let gmail = googleSignIn.email, !gmail.isEmpty else {
+            redeemIsError = true
+            redeemMessage = wtLang.tr("Sign in with Google first — the code only works for the Gmail it was issued to.")
+            return
+        }
+        switch SubscriptionStore.redeem(code: code, email: gmail) {
+        case .success(let newTier):
+            redeemIsError = false
+            redeemMessage = wtLang.tr("%@ activated — thank you!", newTier.displayName)
+            code = ""
+        case .invalid:
+            redeemIsError = true
+            redeemMessage = wtLang.tr("Invalid redeem code — check the code and that you signed in with the Gmail you paid with, then try again.")
+        case .needsGoogleSignIn:
+            redeemIsError = true
+            redeemMessage = wtLang.tr("Sign in with Google first — the code only works for the Gmail it was issued to.")
+        case .alreadyHigherTier:
+            redeemIsError = true
+            redeemMessage = wtLang.tr("You already have a higher tier than this code.")
         }
     }
 }

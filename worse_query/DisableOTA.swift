@@ -27,7 +27,7 @@ import Combine
 //   If the 7-key block is wanted back, that is a deliberate
 //   re-add, not a port fix.
 //
-// Scope (user orders, same terms as Show Supervision Mode):
+// Scope (user orders, same terms as the other normal features):
 //   * NO HIGH RISK label, NO 1x free limit, NO
 //     premium-only — built as a normal feature.
 //   * GATED only by the photo/video backup on iOS 27 (the
@@ -80,6 +80,14 @@ struct DisableOTAView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(wtLang.tr("Find My must be turned off to use this feature."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(wtLang.tr("TURN OFF ENCRYPT BACKUP WITH ITUNES & TURN OFF FIND MY"))
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.yellow)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(wtLang.tr("Only normal iPhones can use this feature"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

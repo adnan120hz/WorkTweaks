@@ -1,10 +1,10 @@
 // WSFeatureLock.swift — WorkTweaks
 //
-// The lock for the six features on the new engine.
+// The lock for the five features on the new engine.
 //
 // The new engine builds every feature from empty (no backup pull,
 // no merge base), so the old per-feature backup boxes
-// (Backup Thermal / Backup Supervision State / Backup OTA State)
+// (Backup Thermal / Backup OTA State)
 // and their gates are gone. The only pre-Apply requirement left is
 // the one that is genuinely separate: on iOS 27 the user backs up
 // photos & videos first (the manual local backup — the partial
@@ -17,7 +17,7 @@
 import SwiftUI
 import Combine
 
-/// The six-feature lock: photo/video backup on iOS 27, nothing else.
+/// The five-feature lock: photo/video backup on iOS 27, nothing else.
 enum WSFeatureLock {
     /// True on iOS 27 — photo/video backup is required.
     static var requiresPhotoBackup: Bool { ThermalDILock.requiresPhotoBackup }
@@ -28,7 +28,7 @@ enum WSFeatureLock {
     static var isUnlocked: Bool { !requiresPhotoBackup || photosDone }
 }
 
-/// Observable lock state for the six-feature menus.
+/// Observable lock state for the five-feature menus.
 /// Refresh on appear and after the photo-backup sheet dismisses.
 final class WSFeatureLockStore: ObservableObject {
     @Published private(set) var photoCount: Int = 0

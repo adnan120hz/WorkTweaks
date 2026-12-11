@@ -195,13 +195,7 @@ struct DeployStoreSection: View {
     @State private var showImporter = false
     @State private var editorSession: DeployEditorSession?
     @State private var packageToDelete: StoredDeployPackage?
-    @State private var exportItem: DeployExportItem?
     @State private var storeError: String?
-
-    private struct DeployExportItem: Identifiable {
-        let url: URL
-        var id: String { url.path }
-    }
 
     var body: some View {
         Group {
@@ -285,9 +279,6 @@ struct DeployStoreSection: View {
             storedPackages = DeployManager.loadStoredPackages()
         }) { session in
             DeployBuilderView(appDataManager: appDataManager, session: session)
-        }
-        .sheet(item: $exportItem) { item in
-            DeployShareSheet(items: [item.url])
         }
         .confirmationDialog(
             wtLang.tr("Delete Package"),
@@ -382,7 +373,11 @@ struct DeployStoreSection: View {
     private func exportStoredPackage(_ stored: StoredDeployPackage) {
         if let url = DeployManager.exportZipURL(for: stored) {
             storeError = nil
-            exportItem = DeployExportItem(url: url)
+            // The SwiftUI `.sheet` + DeployShareSheet never
+            // appears on device (diagnosed in LogView, fix
+            // round 5) — present through UIKit like
+            // DeployBuilderView does.
+            DeploySharePresenter.present(items: [url])
         } else {
             storeError = wtLang.tr("The package could not be exported.")
         }
@@ -420,12 +415,22 @@ struct DeployPreviewSection: View {
     @State private var method: DeployMethod = DeployMethod.defaultMethod
     /// Pairing + VPN status, for the Airlift transport gate.
     @State private var transportStatus = TransportGate.check()
-    /// Premium state, observed so the Airlift Apply button
-    /// opens the paywall once the 2 free uses are spent, and
-    /// the free uses left show under it.
-    @AppStorage("wt.premiumUnlocked") private var isPremium = false
+    /// Subscription state, observed so the Apply button
+    /// opens the paywall once the free uses / tier quota
+    /// are spent, and the uses left show under it. The
+    /// counters are observed too so the quota line updates
+    /// live after a successful deploy.
+    @AppStorage("wt.subscriptionTier") private var subscriptionTierRaw = ""
     @AppStorage("wt.airliftDeployCount") private var airliftDeployCount = 0
+    @AppStorage("wt.normalDeployCount") private var normalDeployCount = 0
     @State private var showSubscriptions = false
+    /// The method the last Apply tap used — the quota
+    /// recorder below needs it, because lastResult alone
+    /// does not say which method ran.
+    @State private var deployMethodUsed: DeployMethod?
+    /// Receipt folder of the last Normal deploy already
+    /// counted, so one result is never counted twice.
+    @State private var recordedNormalDeployReceipt: String?
 
     private var isResolving: Bool {
         deployManager.isResolving || (wantsResolve && appDataManager.isScanning)
@@ -580,14 +585,19 @@ struct DeployPreviewSection: View {
 
                             Button {
                                 SoundEffects.playTap()
-                                if method == .airlift && !PremiumStore.canUseAirliftDeploy {
-                                    // Free uses spent and no
-                                    // Premium: the paywall, not
-                                    // the deploy.
+                                // Quota gate (Plus/Pro): spent free
+                                // uses / tier quota opens the
+                                // paywall, not the deploy.
+                                let canUse = method == .airlift
+                                    ? SubscriptionStore.canUseAirliftDeploy
+                                    : SubscriptionStore.canUseNormalDeploy
+                                if !canUse {
                                     showSubscriptions = true
                                 } else if method == .airlift {
+                                    deployMethodUsed = .airlift
                                     deployManager.deployViaAirlift(package: package)
                                 } else {
+                                    deployMethodUsed = .normal
                                     deployManager.deploy(package: package)
                                 }
                             } label: {
@@ -609,8 +619,8 @@ struct DeployPreviewSection: View {
                             }
                             .disabled(deployManager.isDeploying || !methodAvailable || (method == .airlift && !transportStatus.isReady))
 
-                            if method == .airlift && !isPremium {
-                                Text(wtLang.tr("Free Airlift deploys left: %d of 2", PremiumStore.freeUsesLeft))
+                            if let quotaLine = deployQuotaLine {
+                                Text(quotaLine)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .padding(.horizontal, 14)
@@ -683,6 +693,23 @@ struct DeployPreviewSection: View {
                 deployManager.resolveTarget(package: package, containers: appDataManager.containers, viaAirlift: method == .airlift)
             }
         }
+        .onChange(of: deployManager.lastResult?.receiptFolderName) { _, folder in
+            // Normal-deploy quota: DeployManager records
+            // Airlift successes itself, but it is not
+            // subscription-aware for Normal — so the view
+            // records a successful Normal deploy here, once
+            // per receipt folder (receipt names are unique
+            // per run). A failed deploy has no receipt folder
+            // (or zero successes), so failures never consume
+            // a use. Airlift results are skipped here — they
+            // are already counted by DeployManager.
+            guard let folder, folder != recordedNormalDeployReceipt,
+                  deployMethodUsed == .normal,
+                  let result = deployManager.lastResult, result.succeeded > 0
+            else { return }
+            recordedNormalDeployReceipt = folder
+            SubscriptionStore.recordNormalDeploySuccess()
+        }
         .sheet(isPresented: $showSubscriptions) {
             GetSubscriptionsView(paywall: true)
         }
@@ -692,6 +719,31 @@ struct DeployPreviewSection: View {
     /// this device. The Apply button stays disabled otherwise.
     private var methodAvailable: Bool {
         method == .normal ? SupportInfo.normalDeployAvailable : SupportInfo.airliftDeployAvailable
+    }
+
+    /// Quota line under the Apply button, or nil when there
+    /// is nothing to show (Pro = unlimited). Free uses come
+    /// first, then the tier quota: Plus Airlift is 2 free +
+    /// 10 tier = 12 total; Plus Normal is 20. Reads the
+    /// @AppStorage values directly (not the store statics)
+    /// so the line refreshes live when a count changes.
+    private var deployQuotaLine: String? {
+        let tier = SubscriptionTier(rawValue: subscriptionTierRaw) ?? .none
+        switch method {
+        case .airlift:
+            if tier == .pro { return nil }
+            if tier == .plus {
+                let total = SubscriptionStore.freeAirliftUses + SubscriptionStore.plusAirliftUses
+                return wtLang.tr("Airlift deploys left: %d of 12", max(0, total - airliftDeployCount))
+            }
+            return wtLang.tr("Free Airlift deploys left: %d of 2", max(0, SubscriptionStore.freeAirliftUses - airliftDeployCount))
+        case .normal:
+            if tier == .pro { return nil }
+            if tier == .plus {
+                return wtLang.tr("Normal deploys left: %d of 20", max(0, SubscriptionStore.plusNormalDeployUses - normalDeployCount))
+            }
+            return wtLang.tr("Deploy via normal needs a Plus or Pro subscription.")
+        }
     }
 
     /// One Deploy Method option row: title, supported iOS

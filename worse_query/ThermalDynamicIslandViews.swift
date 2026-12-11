@@ -35,6 +35,11 @@ struct ThermalDIWarningCard: View {
     /// shared Find My / restore ones below).
     var extraCaveats: [String] = []
 
+    /// Yellow all-caps encrypt-backup warning. Only the
+    /// Disable Thermal menu sets this — the other menus
+    /// sharing this card do not show it.
+    var showEncryptWarning = false
+
     private var isIOS27: Bool { ThermalDILock.iosMajor == 27 }
 
     var body: some View {
@@ -59,6 +64,16 @@ struct ThermalDIWarningCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if showEncryptWarning {
+                    Text(wtLang.tr("TURN OFF ENCRYPT BACKUP WITH ITUNES & TURN OFF FIND MY"))
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.yellow)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(wtLang.tr("Only normal iPhones can use this feature"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Text(wtLang.tr("After applying, restart your iPhone manually — a respring is not enough."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -273,11 +288,16 @@ struct ThermalDILockBoxesView: View {
 /// Only successful restores consume a free use (the
 /// runner reports success before recordSuccess runs).
 /// `feature` is nil for features with no free-use limit
-/// (Show Supervision Mode — user order: no 1x limit, no
+/// (Disable OTA — user order: no 1x limit, no
 /// premium-only); the paywall card and the counter are
 /// then skipped entirely. `alertTitleKey` is "HIGH RISK"
-/// for the thermal/DI menus; supervision passes its own
+/// for the thermal/DI menus; Disable OTA passes its own
 /// title because no HIGH RISK label was specified for it.
+/// Every menu runs on the new engine (WSRestoreRunner via
+/// makeWSFeature) — there is no legacy path any more.
+/// `showSupportLinks` adds the "Not Work? Chat here"
+/// Telegram/WhatsApp row under a failed Apply — only the
+/// Disable Thermal and Disable Dynamic Island menus set it.
 /// The device does NOT reboot: after success the user
 /// restarts manually.
 struct PartialRestoreApplySection: View {
@@ -287,25 +307,24 @@ struct PartialRestoreApplySection: View {
     // be assigned in init (it is already initialized), so
     // the HIGH RISK default lives on the init parameter.
     let alertTitleKey: String
-    /// Legacy-engine target (WTPartialRestoreTransport). Nil when
-    /// the menu runs on the new engine instead.
-    let makeTarget: (() -> PartialRestoreTarget)?
-    /// New-engine feature (PartialRestore26, WS*). When set,
-    /// Apply runs on the new engine (WSRestoreRunner) and
-    /// makeTarget is ignored. Nil = legacy engine — Disable
-    /// Dynamic Island keeps it; the six menus pass this.
+    /// New-engine feature (PartialRestore26, WS*). Apply runs
+    /// on the new engine (WSRestoreRunner) via this closure.
     let makeWSFeature: (() -> WSFeature)?
+    /// Show the "Not Work? Chat here" support links under a
+    /// failed Apply. Only Disable Thermal and Disable Dynamic
+    /// Island set this.
+    let showSupportLinks: Bool
 
     /// Explicit init: the synthesized memberwise init does
-    /// not accept `alertTitleKey` at the supervision call
-    /// site (Swift 6 / Xcode 26 reports it as an extra
+    /// not accept `alertTitleKey` at some call sites
+    /// (Swift 6 / Xcode 26 reports it as an extra
     /// argument), so the arguments are spelled out here with
     /// the HIGH RISK default preserved.
-    init(feature: ThermalDIFreeUse.Action?, alertTitleKey: String = "HIGH RISK", makeTarget: (() -> PartialRestoreTarget)? = nil, makeWSFeature: (() -> WSFeature)? = nil) {
+    init(feature: ThermalDIFreeUse.Action?, alertTitleKey: String = "HIGH RISK", makeWSFeature: (() -> WSFeature)? = nil, showSupportLinks: Bool = false) {
         self.feature = feature
         self.alertTitleKey = alertTitleKey
-        self.makeTarget = makeTarget
         self.makeWSFeature = makeWSFeature
+        self.showSupportLinks = showSupportLinks
     }
     @State private var transport = TransportGate.check()
     @State private var showConfirm = false
@@ -357,6 +376,19 @@ struct PartialRestoreApplySection: View {
                     .foregroundStyle(resultIsError ? .red : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+
+            if showSupportLinks, resultIsError, resultMessage != nil {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(wtLang.tr("Not Work? Chat here"))
+                        .font(.subheadline.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 16) {
+                        Link("Telegram", destination: URL(string: "https://t.me/adnan120hzz")!)
+                        Link("WhatsApp", destination: URL(string: "https://wa.me/message/BXRJINLRDEXDI1")!)
+                    }
+                    .font(.caption)
+                }
+            }
         }
         .alert(wtLang.tr(alertTitleKey), isPresented: $showConfirm) {
             Button(wtLang.tr("Cancel"), role: .cancel) {}
@@ -368,71 +400,21 @@ struct PartialRestoreApplySection: View {
 
     private func runRestore() {
         guard !isRunning else { return }
-        // New-engine path (PartialRestore26): the six menus pass
+        // New-engine path (PartialRestore26): every menu passes
         // makeWSFeature. No UDID resolution — the engine reads
         // the device identity from lockdown itself.
-        if let makeWSFeature {
-            isRunning = true
-            resultMessage = nil
-            progressText = wtLang.tr("Restoring…")
-            let wsFeature = makeWSFeature()
-            DispatchQueue.global(qos: .userInitiated).async {
-                let result = WSRestoreRunner.run(
-                    feature: wsFeature,
-                    progress: { _, _, filesDone, stage in
-                        Task { @MainActor in
-                            progressText = stage.isEmpty
-                                ? wtLang.tr("Restoring…")
-                                : "\(wtLang.tr("Restoring…")) \(stage) (\(filesDone))"
-                        }
-                    },
-                    log: { line in
-                        print("[ThermalDI] restore: \(line)")
-                    }
-                )
-                Task { @MainActor in
-                    isRunning = false
-                    progressText = nil
-                    switch result {
-                    case .success:
-                        if let feature { ThermalDIFreeUse.recordSuccess(for: feature) }
-                        resultIsError = false
-                        resultMessage = wtLang.tr("Your iPhone will restart after the restore. Restart it manually.")
-                    case .failure(let error):
-                        resultIsError = true
-                        switch error {
-                        case .message(let message): resultMessage = message
-                        }
-                    }
-                }
-            }
-            return
-        }
-        // Legacy path (unchanged): UDID first, on the main thread.
-        guard let makeTarget else {
+        guard let makeWSFeature else {
             resultIsError = true
-            resultMessage = "This menu has no restore target configured — please report this as a bug."
-            return
-        }
-        // UDID first, on the main thread: resolving it
-        // reads @MainActor FullBackupManager, so it must
-        // not happen on the background queue below.
-        let udid: String
-        switch PartialRestoreUDID.resolve() {
-        case .success(let value): udid = value
-        case .failure(let error):
-            resultIsError = true
-            resultMessage = error.message
+            resultMessage = "This menu has no restore feature configured — please report this as a bug."
             return
         }
         isRunning = true
         resultMessage = nil
         progressText = wtLang.tr("Restoring…")
-        let target = makeTarget()
+        let wsFeature = makeWSFeature()
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = PartialRestoreRunner.run(
-                target: target,
-                udid: udid,
+            let result = WSRestoreRunner.run(
+                feature: wsFeature,
                 progress: { _, _, filesDone, stage in
                     Task { @MainActor in
                         progressText = stage.isEmpty
@@ -471,7 +453,7 @@ struct DisableThermalView: View {
 
     var body: some View {
         WTGlassPage {
-            ThermalDIWarningCard(extraCaveats: [
+            ThermalDIWarningCard(showEncryptWarning: true, extraCaveats: [
                 wtLang.tr("Disabling thermal protection can make your iPhone overheat. Use it at your own risk."),
                 wtLang.tr("Overheating is bad for the IC (the chip) and can damage it permanently."),
                 wtLang.tr("After disabling thermal protection, battery may show as an unknown part in Settings."),
@@ -508,7 +490,8 @@ struct DisableThermalView: View {
                 // builds from empty (fresh file, only that key).
                 PartialRestoreApplySection(
                     feature: .disableThermal,
-                    makeWSFeature: { WSDisableThermalFeature() }
+                    makeWSFeature: { WSDisableThermalFeature() },
+                    showSupportLinks: true
                 )
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
@@ -600,7 +583,8 @@ struct DisableDynamicIslandView: View {
             WTSectionCard {
                 PartialRestoreApplySection(
                     feature: .disableDynamicIsland,
-                    makeTarget: { PartialRestoreTarget.disableDynamicIsland() }
+                    makeWSFeature: { WSDisableDynamicIslandFeature() },
+                    showSupportLinks: true
                 )
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)

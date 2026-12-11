@@ -1,6 +1,6 @@
 // WSFeature.swift — WorkTweaks
 //
-// The six features: what each one writes, and nothing else.
+// The five features: what each one writes, and nothing else.
 //
 // A feature is a pure function: current on-device file contents in,
 // backup payloads out. No UI, no transport, no side effects in this
@@ -38,7 +38,7 @@
 
 import Foundation
 
-/// Domains used by the six features.
+/// Domains used by the five features.
 enum WSDomain {
     /// /var/db/... — system daemons (owner 0/0).
     static let database = "DatabaseDomain"
@@ -212,79 +212,49 @@ struct WSEnableThermalFeature: WSFeature {
     }
 }
 
-// MARK: - Show / Delete Supervision TEXT
+// MARK: - Disable Dynamic Island
 
-enum WSSupervisionFeature {
+/// Dynamic Island payload location, verified from Nugget
+/// (leminlimez, AGPL-3.0): BasicPlistTweak
+/// (FileLocation.springboard, "SBSuppressDynamicIslandCompletely"),
+/// default value true, owner/group 501 — tweak_loader.py
+/// (TweakID.HideDICompletely); basic_plist_locations.py:
+/// "/var/Managed Preferences/mobile/com.apple.springboard.plist".
+enum WSDynamicIslandFeature {
     static let domain = WSDomain.managedPreferences
     static let relativePath = "mobile/com.apple.springboard.plist"
-    static let key = "SBShowSupervisionTextOnLockScreen"
+    static let key = "SBSuppressDynamicIslandCompletely"
 }
 
-/// Show supervision text on the Lock Screen.
-///
-/// HONEST LABELING: this only SHOWS supervision text on the Lock
-/// Screen. It does NOT supervise the phone — real supervision is
-/// lockdownd IsSupervised / a configuration profile, a different
-/// mechanism entirely. The display name is "Show supervision text"
-/// and the code never writes "Supervise this iPhone" anywhere.
-struct WSShowSupervisionFeature: WSFeature {
-    let id = "show-supervision"
-    let displayName = "Show supervision text"
-    let isRisky = false
+/// Disable Dynamic Island — sets SBSuppressDynamicIslandCompletely
+/// on the springboard plist (primary + HomeDomain mirror on iOS 27,
+/// the reference engine's `TweakCompiler.merging` rule — the same
+/// shape as the other ManagedPreferencesDomain features). Payloads
+/// are serialised as XML plists by wsPlistPayloads, never binary.
+/// Applied through WSRestoreEngine.apply(feature:) — never the
+/// legacy minimal-backup path (no al_device_udid).
+struct WSDisableDynamicIslandFeature: WSFeature {
+    let id = "disable-dynamic-island"
+    let displayName = "Disable Dynamic Island"
+    let isRisky = true
     let effectDescription =
-        "Shows supervision text on the Lock Screen. This only DISPLAYS " +
-        "the text — the phone is NOT actually supervised."
+        "Disables the Dynamic Island system completely — not just " +
+        "hiding it. Requires a reboot."
     var touchedPaths: [(domain: String, relativePath: String)] {
-        let primary = (domain: WSSupervisionFeature.domain,
-                       relativePath: WSSupervisionFeature.relativePath)
-        if let mirror = wsManagedPreferenceMirror(relativePath: WSSupervisionFeature.relativePath) {
+        let primary = (domain: WSDynamicIslandFeature.domain,
+                       relativePath: WSDynamicIslandFeature.relativePath)
+        if let mirror = wsManagedPreferenceMirror(relativePath: WSDynamicIslandFeature.relativePath) {
             return [primary, (domain: WSDomain.home, relativePath: mirror)]
         }
         return [primary]
     }
 
     func payloads(currentFiles: [String: Data], ios27: Bool) throws -> [WSTweakPayload] {
-        try wsPlistPayloads(domain: WSSupervisionFeature.domain,
-                            relativePath: WSSupervisionFeature.relativePath,
+        try wsPlistPayloads(domain: WSDynamicIslandFeature.domain,
+                            relativePath: WSDynamicIslandFeature.relativePath,
                             currentFiles: currentFiles, ios27: ios27, owner: (501, 501)) { dict in
-            dict[WSSupervisionFeature.key] = true
+            dict[WSDynamicIslandFeature.key] = true
         }
-    }
-}
-
-/// Delete supervision text — the reference engine's reset shape:
-/// a valid EMPTY XML plist over the whole springboard file
-/// (primary + mirror, on every iOS version), never a 0-byte file
-/// (those can crash SpringBoard at boot) and never a key-level
-/// delete (the reference engine has none). An empty dict lets
-/// cfprefs use system defaults.
-struct WSDeleteSupervisionFeature: WSFeature {
-    let id = "delete-supervision"
-    let displayName = "Delete supervision text"
-    let isRisky = false
-    let effectDescription =
-        "Removes the supervision text from the Lock Screen. This only " +
-        "removes the displayed text — it does not unsupervise a phone " +
-        "that is truly supervised."
-    var touchedPaths: [(domain: String, relativePath: String)] {
-        let primary = (domain: WSSupervisionFeature.domain,
-                       relativePath: WSSupervisionFeature.relativePath)
-        if let mirror = wsManagedPreferenceMirror(relativePath: WSSupervisionFeature.relativePath) {
-            return [primary, (domain: WSDomain.home, relativePath: mirror)]
-        }
-        return [primary]
-    }
-
-    func payloads(currentFiles: [String: Data], ios27: Bool) throws -> [WSTweakPayload] {
-        let empty = try WSPlistFile.data(from: [:])
-        var payloads = [WSTweakPayload(domain: WSSupervisionFeature.domain,
-                                       relativePath: WSSupervisionFeature.relativePath,
-                                       contents: empty, owner: (501, 501))]
-        if let mirror = wsManagedPreferenceMirror(relativePath: WSSupervisionFeature.relativePath) {
-            payloads.append(WSTweakPayload(domain: WSDomain.home, relativePath: mirror,
-                                           contents: empty, owner: (501, 501)))
-        }
-        return payloads
     }
 }
 

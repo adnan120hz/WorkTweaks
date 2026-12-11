@@ -13,6 +13,7 @@
 /* End PBXFileReference section */
 
 /* Begin PBXBuildFile section */
+		8F3A1B2C4D5E60718293A4B7 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 8F3A1B2C4D5E60718293A4B6 /* GoogleSignIn */; };
 		029B5ED6420541498F75A3FF /* AirliftFFI.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = D3A243CE36F84FEDACB5046F /* AirliftFFI.xcframework */; };
 		4947995CD09026D6248FC49E /* WorkTweaksBackupFFI.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4A6B3A02EDD36BBEE91928BE /* WorkTweaksBackupFFI.xcframework */; };
 /* End PBXBuildFile section */
@@ -50,6 +51,7 @@
 			files = (
 				029B5ED6420541498F75A3FF /* AirliftFFI.xcframework in Frameworks */,
 				4947995CD09026D6248FC49E /* WorkTweaksBackupFFI.xcframework in Frameworks */,
+				8F3A1B2C4D5E60718293A4B7 /* GoogleSignIn in Frameworks */,
 			);
 		};
 /* End PBXFrameworksBuildPhase section */
@@ -90,6 +92,9 @@
 				3657C2DB303730E800908AE2 /* worse_query */,
 			);
 			name = worse_query;
+			packageProductDependencies = (
+				8F3A1B2C4D5E60718293A4B6 /* GoogleSignIn */,
+			);
 			productName = worse_query;
 			productReference = 3657C2D9303730E800908AE2 /* worse_query.app */;
 			productType = "com.apple.product-type.application";
@@ -291,6 +296,14 @@
 					"$(inherited)",
 				);
 				INFOPLIST_KEY_CFBundleDisplayName = WorkTweaks;
+				INFOPLIST_KEY_CFBundleURLTypes = (
+					{
+						CFBundleTypeRole = Editor;
+						CFBundleURLSchemes = (
+							"com.googleusercontent.apps.928684216747-47eojdatloko1f2sdu5hphqsgn7ksepd",
+						);
+					},
+				);
 				INFOPLIST_KEY_NSBonjourServices = (
 					"_remotepairing-pairable-host._tcp",
 					"_worktweaksprobe._tcp",
@@ -357,6 +370,14 @@
 					"$(inherited)",
 				);
 				INFOPLIST_KEY_CFBundleDisplayName = WorkTweaks;
+				INFOPLIST_KEY_CFBundleURLTypes = (
+					{
+						CFBundleTypeRole = Editor;
+						CFBundleURLSchemes = (
+							"com.googleusercontent.apps.928684216747-47eojdatloko1f2sdu5hphqsgn7ksepd",
+						);
+					},
+				);
 				INFOPLIST_KEY_NSBonjourServices = (
 					"_remotepairing-pairable-host._tcp",
 					"_worktweaksprobe._tcp",
@@ -421,6 +442,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		8F3A1B2C4D5E60718293A4B5 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/google/GoogleSignIn-iOS";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 8.0.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		8F3A1B2C4D5E60718293A4B6 /* GoogleSignIn */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 8F3A1B2C4D5E60718293A4B5 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
+			productName = GoogleSignIn;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 3657C2D1303730E800908AE2 /* Project object */;
 	validationLevel = 1;

@@ -85,21 +85,21 @@ struct LicenseView: View {
                         .padding(.leading, 14)
                     creditRow(
                         title: "Nugget — by leminlimez",
-                        detail: wtLang.tr("The file-based CacheData pattern method used by Enable iPadOS Mode (MobileGestaltCacheDataTweak), and the partial-restore mechanisms for Disable Thermal, Disable Dynamic Island, Show Supervision Mode and Disable OTA."),
+                        detail: wtLang.tr("The file-based CacheData pattern method used by Enable iPadOS Mode (MobileGestaltCacheDataTweak), and the partial-restore mechanisms for Disable Thermal, Disable Dynamic Island and Disable OTA."),
                         url: "https://github.com/leminlimez/Nugget"
                     )
                     Divider()
                         .padding(.leading, 14)
                     creditRow(
                         title: "WorkSlop — by adnan120hz",
-                        detail: wtLang.tr("The iOS 18 icon pack (WebClip) method, and the original partial-restore engine the six v8.0 features were first built on."),
+                        detail: wtLang.tr("The iOS 18 icon pack (WebClip) method, and the original partial-restore engine the five v8.0 features were first built on."),
                         url: "https://github.com/adnan120hz/WorkSlop-Mobile-New"
                     )
                     Divider()
                         .padding(.leading, 14)
                     creditRow(
                         title: "Golden Nugget Engine — by GoldensHQ",
-                        detail: wtLang.tr("The partial-restore method and engine behind the six v8.0 features (Disable/Enable Thermal, Show/Delete Supervision, Disable OTA, iOS 18 Icon): protective backup pull, prune, MBFile rows and MBDB synthesis."),
+                        detail: wtLang.tr("The partial-restore method and engine behind the five v8.0 features (Disable/Enable Thermal, Disable OTA, iOS 18 Icon, Disable Dynamic Island): protective backup pull, prune, MBFile rows and MBDB synthesis."),
                         url: "https://github.com/GoldensHQ/GoldenNugget-mobile"
                     )
                 }

@@ -2,12 +2,14 @@ import SwiftUI
 
 // MARK: - iOS 18 icon pack menu (WebClip, partial restore)
 //
-// PREMIUM-ONLY, no free use (user order 2026-12-09). The gate
-// is enforced in two places, per PATCHES-C §3: the menu shows
-// a locked state with a Get Subscriptions prompt while the
-// user is not Premium, AND the Apply button itself refuses
-// to run without Premium. There is no free-use counter for
-// this feature — nothing to count, nothing to spend.
+// SUBSCRIPTION-ONLY, no free use (user order 2026-12-09):
+// Plus gets 3 applies, Pro unlimited — see
+// SubscriptionStore.canUseIconPack. The gate is enforced
+// in two places, per PATCHES-C §3: the menu shows a
+// locked state with a Get Subscriptions prompt while the
+// user has no icon quota left, AND the Apply button itself
+// refuses to run without quota. A successful apply
+// consumes one use; failures never do.
 //
 // Mechanism: WebClip bookmarks via partial restore, verified
 // from Cowabunga Lite source (leminlimez, GPL-3.0) — see
@@ -81,6 +83,14 @@ struct IconPackWarningCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                Text(wtLang.tr("TURN OFF ENCRYPT BACKUP WITH ITUNES & TURN OFF FIND MY"))
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.yellow)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(wtLang.tr("Only normal iPhones can use this feature"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(wtLang.tr("After applying, restart your iPhone manually — a respring is not enough."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -112,16 +122,28 @@ struct IconPackWarningCard: View {
     }
 }
 
-// MARK: - Premium lock card
+// MARK: - Subscription lock card
 
-/// Shown while the user is not Premium: the premium-only
-/// message + a button that opens Get Subscriptions.
-/// GetSubscriptionsView has no paywallMessageKey parameter
-/// yet (PATCHES-C §1b is a spec, not applied code), so the
-/// sheet opens with paywall: true only.
+/// Shown while the user cannot use the icon pack: either
+/// not subscribed at all, or a Plus subscriber who spent
+/// all 3 icon uses. The message says which. GetSubscriptionsView
+/// opens the subscriptions sheet.
 struct IconPackPremiumLockCard: View {
     @EnvironmentObject private var wtLang: WTLangStore
     @State private var showSubscriptions = false
+
+    /// Lock message: the quota-spent line for a subscribed
+    /// user, the subscribers-only line for everyone else.
+    /// (IconPackCredit.premiumOnlyMessage still says
+    /// "Premium only" — stale since Premium was replaced
+    /// by Plus/Pro — so this card uses its own key now.
+    /// That constant lives in IconPackCredit.swift, which
+    /// this worker may not edit.)
+    private var lockMessageKey: String {
+        SubscriptionStore.hasSubscription
+            ? "You have used all your iOS 18 Icon uses. Upgrade to Pro for unlimited use."
+            : "The iOS 18 icon pack is for subscribers only — there is no free use."
+    }
 
     var body: some View {
         WTSectionCard {
@@ -133,12 +155,7 @@ struct IconPackPremiumLockCard: View {
                         .font(.subheadline.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                // NOTE: the literal below is the premium-lock key
-                // from BUILD-NOTES-ICONPACK.md §6. IconPackCredit
-                // has no premiumOnlyMessage constant yet — when
-                // the integrator adds one there, switch this
-                // line to wtLang.tr(IconPackCredit.premiumOnlyMessage).
-                Text(wtLang.tr(IconPackCredit.premiumOnlyMessage))
+                Text(wtLang.tr(lockMessageKey))
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
                 Button(wtLang.tr("Get Subscriptions")) {
@@ -160,11 +177,10 @@ struct IconPackPremiumLockCard: View {
 // MARK: - Apply section (partial restore run)
 
 /// Transport gate, Apply button with confirmation,
-/// progress, and result. Premium-gated at the button
+/// progress, and result. Subscription-gated at the button
 /// (defense in depth — the menu already hides this
-/// section while locked). No free-use counter: this
-/// feature is Premium-only, so a successful restore
-/// consumes nothing.
+/// section while locked). A successful restore consumes
+/// one icon use (Plus 3x, Pro unlimited); failures never do.
 struct IconPackApplySection: View {
     @EnvironmentObject private var wtLang: WTLangStore
     let selectedApps: [IconPackApp]
@@ -178,7 +194,7 @@ struct IconPackApplySection: View {
     @State private var resultIsError = false
 
     private var canApply: Bool {
-        PremiumStore.isPremium && !selectedApps.isEmpty
+        SubscriptionStore.canUseIconPack && !selectedApps.isEmpty
     }
 
     var body: some View {
@@ -223,12 +239,16 @@ struct IconPackApplySection: View {
 
     private func runRestore() {
         guard !isRunning else { return }
-        // Premium gate at the action entry point (PATCHES-C
-        // §3 rule): the button is disabled without Premium,
-        // but the check lives here too, not only in the UI.
-        guard PremiumStore.isPremium else {
+        // Subscription gate at the action entry point
+        // (PATCHES-C §3 rule): the button is disabled
+        // without quota, but the check lives here too, not
+        // only in the UI. No free use: Plus gets 3 applies,
+        // Pro unlimited — see SubscriptionStore.
+        guard SubscriptionStore.canUseIconPack else {
             resultIsError = true
-            resultMessage = wtLang.tr(IconPackCredit.premiumOnlyMessage)
+            resultMessage = wtLang.tr(SubscriptionStore.hasSubscription
+                ? "You have used all your iOS 18 Icon uses. Upgrade to Pro for unlimited use."
+                : "The iOS 18 icon pack is for subscribers only — there is no free use.")
             return
         }
         // New engine (PartialRestore26): no UDID resolution —
@@ -262,6 +282,10 @@ struct IconPackApplySection: View {
                 progressText = nil
                 switch result {
                 case .success:
+                    // A successful apply consumes one icon
+                    // use (Plus 3x, Pro unlimited, no free
+                    // use). Failures never consume anything.
+                    SubscriptionStore.recordIconPackSuccess()
                     resultIsError = false
                     resultMessage = wtLang.tr("Your iPhone will restart after the restore. Restart it manually.")
                 case .failure(let error):
@@ -277,19 +301,31 @@ struct IconPackApplySection: View {
 
 // MARK: - iOS 18 icon pack menu
 
-/// Premium-only menu: Before/After photos, the app list
+/// Subscription-only menu: Before/After photos, the app list
 /// with per-app iOS 18 icon previews and selection, the
 /// two Cowabunga toggles, and Apply via partial restore.
-/// Non-Premium users see the description, the Before/After
-/// photos and the lock card — the list and Apply stay
-/// hidden until Premium unlocks them.
+/// Users without icon quota left see the description, the
+/// Before/After photos and the lock card — the list and
+/// Apply stay hidden until they subscribe or upgrade.
 struct IconPackView: View {
     @EnvironmentObject private var wtLang: WTLangStore
 
-    /// Same UserDefaults key PremiumStore.isPremium reads
-    /// ("wt.premiumUnlocked"), observed so the menu unlocks
-    /// the moment a code redeems in the sheet.
-    @AppStorage("wt.premiumUnlocked") private var isPremium = false
+    /// Active tier, observed so the menu unlocks the moment
+    /// a code redeems in the sheet. The gate reads the tier
+    /// (not a separate bool) so Plus quota and Pro
+    /// unlimited stay in one place: SubscriptionStore.
+    @AppStorage("wt.subscriptionTier") private var subscriptionTierRaw = ""
+    @AppStorage("wt.iconPackUseCount") private var iconPackUseCount = 0
+
+    /// Live icon quota for this install (reads the observed
+    /// @AppStorage values, so the menu refreshes when the
+    /// tier or the count changes).
+    private var canUseIconPack: Bool {
+        let tier = SubscriptionTier(rawValue: subscriptionTierRaw) ?? .none
+        if tier == .pro { return true }
+        if tier == .plus { return iconPackUseCount < SubscriptionStore.plusIconPackUses }
+        return false
+    }
 
     /// Selected bundle IDs. Default: all 35 — the user
     /// deselects the apps they do not want themed.
@@ -326,7 +362,7 @@ struct IconPackView: View {
 
             IconPackWarningCard()
 
-            if !isPremium {
+            if !canUseIconPack {
                 IconPackPremiumLockCard()
             } else {
                 // Cowabunga toggles.

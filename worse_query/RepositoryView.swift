@@ -13,12 +13,18 @@ import SwiftUI
 // descriptions come from the manifests (English) and stay
 // untranslated, like CacheExtra stays English.
 //
-// Install reuses the Deploy flow whole: the detail view
-// hosts DeployPreviewSection with the loaded package, so
-// resolve, backup, receipt and Deploy History behave exactly
-// like importing the same zip through Deploy. Save to Files
-// shares the bundled zip through the same share sheet the
-// Deploy builder's Export ZIP uses.
+// Install registers the package into the Deploy store
+// ("My Packages") and takes the user to App Data, where
+// App Data's ••• menu → Deploy Package lists it for
+// applying through the normal Deploy Method picker
+// (Normal or Airlift). Install itself applies nothing.
+// The preview below still offers the direct in-place
+// Deploy flow whole: manifest, files, target resolution,
+// Apply and result — same as importing this zip in Deploy.
+// Save to Files shares the bundled zip through UIKit
+// directly (DeploySharePresenter) — a SwiftUI `.sheet`
+// wrapping a UIActivityViewController never appears on
+// device (LogView, fix round 5).
 
 // MARK: - Store
 
@@ -213,12 +219,16 @@ struct RepositoryDetailView: View {
     @StateObject private var deployManager = DeployManager()
     @State private var package: LoadedDeployPackage?
     @State private var resolveRequest = UUID()
-    @State private var shareItem: RepositoryShareItem?
-
-    private struct RepositoryShareItem: Identifiable {
-        let url: URL
-        var id: String { url.path }
-    }
+    /// Install state: the store import runs off the main
+    /// thread (payload copies for a big zip take a visible
+    /// moment), so the button shows a loading state until
+    /// the package is registered.
+    @State private var isInstalling = false
+    @State private var installError: String?
+    @State private var installDone = false
+    /// Drives the automatic push to App Data once the
+    /// package is registered in the store.
+    @State private var navigateToAppData = false
 
     var body: some View {
         WTGlassPage {
@@ -243,8 +253,33 @@ struct RepositoryDetailView: View {
 
             WTSectionCard {
                 Button {
+                    install()
+                } label: {
+                    if isInstalling {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text(wtLang.tr("Installing…"))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                    } else {
+                        Label(wtLang.tr("Install"), systemImage: "square.and.arrow.down.on.square")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                            .contentShape(Rectangle())
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(isInstalling)
+
+                Divider()
+                    .padding(.leading, 14)
+
+                Button {
                     SoundEffects.playTap()
-                    shareItem = RepositoryShareItem(url: entry.zipURL)
+                    DeploySharePresenter.present(items: [entry.zipURL])
                 } label: {
                     Label(wtLang.tr("Save to Files"), systemImage: "square.and.arrow.down")
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -255,9 +290,62 @@ struct RepositoryDetailView: View {
                 .buttonStyle(.plain)
             }
 
-            // The install itself is the Deploy flow whole:
-            // manifest, files, target resolution, Apply and
-            // result — same as importing this zip in Deploy.
+            if let installError {
+                WTSectionCard {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label(wtLang.tr("Something went wrong"), systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text(installError)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+            }
+
+            if installDone {
+                WTSectionCard {
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(wtLang.tr("Installed"))
+                                    .font(.subheadline.weight(.semibold))
+                                Text(wtLang.tr("Installed — find it under My Packages in App Data → Deploy Package."))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+
+                        Divider()
+                            .padding(.leading, 14)
+
+                        Button {
+                            SoundEffects.playTap()
+                            navigateToAppData = true
+                        } label: {
+                            Label(wtLang.tr("Open App Data"), systemImage: "folder")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 11)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            // Direct deploy in place (unchanged): the Deploy
+            // flow whole — manifest, files, target resolution,
+            // Apply and result — same as importing this zip
+            // in Deploy. The Install button above does not
+            // use this; it registers the package in the store
+            // and takes the user to App Data instead.
             DeployPreviewSection(
                 appDataManager: AppDataManager.shared,
                 package: $package,
@@ -267,9 +355,16 @@ struct RepositoryDetailView: View {
         }
         .navigationTitle(entry.package.name ?? entry.fileName)
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $shareItem) { item in
-            DeployShareSheet(items: [item.url])
-        }
+        // Install pushes App Data on top of this detail page
+        // (same hidden-NavigationLink pattern AppDataView uses
+        // for its Airlift entry): the user lands on the App
+        // Data screen, one ••• tap from the Deploy page whose
+        // My Packages list now holds this package.
+        .background(
+            NavigationLink(destination: AppDataView(), isActive: $navigateToAppData) {
+                EmptyView()
+            }
+        )
         .onAppear {
             // Present the bundled package into the Deploy
             // preview exactly the way a fresh import lands
@@ -277,6 +372,40 @@ struct RepositoryDetailView: View {
             if package == nil {
                 package = entry.package
                 resolveRequest = UUID()
+            }
+        }
+    }
+
+    /// Install = load the package into the Deploy store and
+    /// take the user to App Data. It applies nothing: the
+    /// package lands in "My Packages" (DeployStoreSection
+    /// reads the same store on appear), and applying happens
+    /// from there through the normal Deploy Method picker.
+    /// A package already in the store (same bundle ID) is
+    /// not copied twice — Install just navigates.
+    private func install() {
+        guard !isInstalling else { return }
+        SoundEffects.playTap()
+        isInstalling = true
+        installError = nil
+        let zipURL = entry.zipURL
+        let bundleID = entry.package.bundleID
+        Task {
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<StoredDeployPackage, DeployError> in
+                if let existing = DeployManager.loadStoredPackages().first(where: { $0.bundleID == bundleID }) {
+                    return .success(existing)
+                }
+                return DeployManager.importIntoStore(from: zipURL)
+            }.value
+            await MainActor.run {
+                isInstalling = false
+                switch result {
+                case .success:
+                    installDone = true
+                    navigateToAppData = true
+                case .failure(let error):
+                    installError = error.message
+                }
             }
         }
     }

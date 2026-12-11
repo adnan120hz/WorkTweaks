@@ -1,36 +1,45 @@
 import Foundation
 
-// MARK: - Thermal / Dynamic Island free-use limits (v8.0)
+// MARK: - Thermal / Dynamic Island free-use + tier quotas
 //
 // Disable Thermal, Enable Thermal, and Disable Dynamic
 // Island are each FREE ONLY 1 time (one free use each,
 // counted separately per action). After that one free use,
-// the action is locked behind the subscription — unlimited
-// use requires an active Premium subscription.
+// the action needs a subscription — Plus or Pro
+// (SubscriptionStore, WSSubscription.swift).
 //
-// This reuses the existing Premium system exactly
-// (PremiumRedeem.swift): Premium state is
-// PremiumStore.isPremium (UserDefaults "wt.premiumUnlocked",
-// unlocked by a WT-XXXXXX-XXXXXX redeem code, HMAC-SHA256
-// spec v1, Rp 5,000 manual QRIS). Nothing here invents a
-// new payment system, and nothing here touches the Deploy
-// counter ("wt.airliftDeployCount", 2 free Airlift deploys).
+// Tier quotas (successful runs only; see WSSubscription.swift
+// for the full quota table):
+//   Disable Thermal:        Plus +3 uses after the free use
+//                           (4 total), Pro unlimited.
+//   Enable Thermal:         unlimited for any subscriber.
+//                           No per-tier number was specified
+//                           for this action — it keeps the old
+//                           "subscription = unlimited" rule.
+//   Disable Dynamic Island: unlimited for any subscriber.
+//                           Same note as Enable Thermal.
+// Pro is unlimited for every action here.
 //
 // Counters follow the Deploy counter pattern: a plain
 // UserDefaults integer per action, counted only on a
 // SUCCESSFUL run (failures never consume a use), and a
 // reinstall resets the counters — the same accepted
-// local-counter behavior as the Airlift counter. Premium
-// users never consume free uses.
+// local-counter behavior as the Airlift counter. The free
+// use comes first, then the tier quota: one counter counts
+// every successful use, checked as
+// uses < freeUsesPerAction + plusAdditionalUses (Plus) or
+// unlimited (Pro, or a subscriber-only action).
 //
 // Gate enforcement: callers MUST check
 // ThermalDIFreeUse.canUse(_:) at the action entry point
 // (the menu button that starts the action) and open Get
 // Subscriptions instead of running when it is false —
-// the same pattern as DeployView.swift's Airlift button
-// ("if method == .airlift && !PremiumStore.canUseAirliftDeploy
-// { showSubscriptions = true }"). Hiding the row is not
-// enough; the gate lives on the button that runs the action.
+// the same pattern as DeployView.swift's Apply button.
+// Hiding the row is not enough; the gate lives on the
+// button that runs the action. This file's API is
+// unchanged on purpose: ThermalDynamicIslandViews.swift
+// (not owned here) calls canUse(_:) and
+// recordSuccess(for:) — it must keep compiling untouched.
 
 enum ThermalDIFreeUse {
 
@@ -54,6 +63,18 @@ enum ThermalDIFreeUse {
             }
         }
 
+        /// Extra successful uses a Plus subscription adds
+        /// after the free use. nil = unlimited for any
+        /// subscriber (Plus or Pro). Pro is unlimited for
+        /// every action regardless of this value.
+        var plusAdditionalUses: Int? {
+            switch self {
+            case .disableThermal: return 3
+            case .enableThermal: return nil
+            case .disableDynamicIsland: return nil
+            }
+        }
+
         /// The exact English tr() key describing this
         /// action's limit, shown on the Subscriptions page
         /// and in the paywall notice. Translations are
@@ -61,7 +82,7 @@ enum ThermalDIFreeUse {
         var limitMessageKey: String {
             switch self {
             case .disableThermal:
-                return "Disable Thermal is free 1 time. After that, you need an active subscription for unlimited use."
+                return "Disable Thermal is free 1 time. Plus gives 3 more uses; Pro is unlimited."
             case .enableThermal:
                 return "Enable Thermal is free 1 time. After that, you need an active subscription for unlimited use."
             case .disableDynamicIsland:
@@ -80,18 +101,26 @@ enum ThermalDIFreeUse {
         max(0, freeUsesPerAction - uses(for: action))
     }
 
-    /// True when this install may run this action: Premium,
-    /// or the one free use is still unspent.
+    /// True when this install may run this action: Pro
+    /// (unlimited), a Plus subscriber within quota (or on
+    /// a subscriber-unlimited action), or the one free use
+    /// still unspent.
     static func canUse(_ action: Action) -> Bool {
-        PremiumStore.isPremium || uses(for: action) < freeUsesPerAction
+        if SubscriptionStore.isPro { return true }
+        if SubscriptionStore.isPlus, action.plusAdditionalUses == nil { return true }
+        let extra = SubscriptionStore.isPlus ? (action.plusAdditionalUses ?? 0) : 0
+        return uses(for: action) < freeUsesPerAction + extra
     }
 
     /// Counts one SUCCESSFUL run of this action. Callers
     /// must only call this when the action actually
     /// succeeded — a failed or cancelled run never consumes
-    /// the free use. Premium users do not consume free uses.
+    /// the free use or the tier quota. Pro users, and
+    /// subscribers on a subscriber-unlimited action, do not
+    /// consume anything.
     static func recordSuccess(for action: Action) {
-        guard !PremiumStore.isPremium else { return }
+        if SubscriptionStore.isPro { return }
+        if SubscriptionStore.isPlus, action.plusAdditionalUses == nil { return }
         UserDefaults.standard.set(uses(for: action) + 1, forKey: action.countKey)
     }
 
@@ -99,7 +128,7 @@ enum ThermalDIFreeUse {
 
     /// "1 free use left" while the free use is unspent,
     /// "Free use used" once it is spent. Shown under the
-    /// action's menu row while the user is not premium —
+    /// action's menu row while the user is not subscribed —
     /// same pattern as AppDataView's "Free Airlift deploys
     /// left: %d of 2" line. Pass through wtLang.tr(...).
     static func freeUseLabelKey(for action: Action) -> String {

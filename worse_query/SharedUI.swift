@@ -362,6 +362,21 @@ struct SupportedReleaseRow: View {
     @EnvironmentObject private var wtLang: WTLangStore
     let release: SupportedRelease
 
+    // iOS 27.3 Beta 2 / Beta 3 / RC (24C5049d, 24C5049f, 24C5058a,
+    // 24C65): worse_query is patched from beta 2, so App Data does
+    // NOT run here — only the partial-restore features + Airlift.
+    // Every other partial row (iOS 17/18/26) really is "Only App
+    // Data & Airlift" and keeps the old key below, untouched.
+    private var isPartialRestoreOnly273: Bool {
+        ["24C5049d", "24C5049f", "24C5058a", "24C65"].contains(release.build)
+    }
+
+    private var partialSupportLabelKey: String {
+        isPartialRestoreOnly273
+            ? "Partially Supported — Only Partial Restore & Airlift"
+            : "Partially Supported — Only App Data & Airlift"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -376,7 +391,7 @@ struct SupportedReleaseRow: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if release.partial {
-                Text(wtLang.tr("Partially Supported — Only App Data & Airlift"))
+                Text(wtLang.tr(partialSupportLabelKey))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.orange)
             }

@@ -26,6 +26,12 @@ struct WorkTweaksApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(WTLangStore.shared)
+                // Google Sign-In finishes here: the SDK needs
+                // the OAuth redirect URL (subscription screen
+                // only — Google login is never an app-wide gate).
+                .onOpenURL { url in
+                    _ = WSGoogleSignIn.handleOpenURL(url)
+                }
         }
     }
 }

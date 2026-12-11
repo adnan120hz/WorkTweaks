@@ -13,7 +13,22 @@ import SwiftUI
 //   phase 2 — IntroGatingView: back up Mobile Gestalt,
 //     back up Thermal, open the TikTok link. Only when all
 //     three are done does the final "Get Started" appear,
-//     and only that calls onComplete.
+//     and only that advances to phase 3 (it does NOT call
+//     onComplete yet).
+//   phase 3 — SubscriptionIntroView: the Plus / Pro offer.
+//     "Later" finishes the intro and only that (or, more
+//     precisely, the screen's onFinish) calls onComplete.
+//     Tapping a plan card only opens the Get Subscriptions
+//     sheet; closing it returns here, with "Later" still
+//     available — the screen never traps the user.
+//
+// The subscription screen shows once per install: finishing
+// it sets wt.subscriptionIntroSeen, and onComplete sets the
+// existing wt.welcomeV2Seen, so the whole sequence never
+// re-runs — unless the app is deleted and reinstalled,
+// which wipes the defaults. If the app is killed mid-phase-3
+// the intro restarts from the Welcome pages next launch,
+// the same as quitting mid-gating.
 //
 // Wiring (one line, in RootView — this file does not touch
 // RootView): replace
@@ -38,14 +53,21 @@ import SwiftUI
 // is public in this file for exactly that.
 
 struct IntroView: View {
-    /// Called only after the whole intro + gating sequence
-    /// is done — the parent marks the intro seen and opens
-    /// the app. Never called early.
+    /// Called only after the whole intro + gating +
+    /// subscription sequence is done — the parent marks the
+    /// intro seen and opens the app. Never called early.
     var onComplete: () -> Void
+
+    /// The subscription intro (phase 3) is shown once per
+    /// install. Set when the user taps "Later" there; the
+    /// gating step skips phase 3 if it is already set, so a
+    /// half-finished intro never re-shows the offer.
+    @AppStorage("wt.subscriptionIntroSeen") private var subscriptionIntroSeen = false
 
     private enum Phase {
         case pages
         case gating
+        case subscription
     }
 
     @State private var phase: Phase = .pages
@@ -61,12 +83,30 @@ struct IntroView: View {
                     insertion: .move(edge: .top).combined(with: .opacity),
                     removal: .opacity
                 ))
-            } else {
-                IntroGatingView(onComplete: onComplete)
+            } else if phase == .gating {
+                IntroGatingView(onComplete: {
+                    // Gating done — the subscription offer is
+                    // next, unless it was already seen (then
+                    // the intro is done for real).
+                    if subscriptionIntroSeen {
+                        onComplete()
+                    } else {
+                        withAnimation(.introLiquid) { phase = .subscription }
+                    }
+                })
                     .transition(.asymmetric(
                         insertion: .move(edge: .top).combined(with: .opacity),
                         removal: .opacity
                     ))
+            } else {
+                SubscriptionIntroView {
+                    subscriptionIntroSeen = true
+                    onComplete()
+                }
+                .transition(.asymmetric(
+                    insertion: .move(edge: .top).combined(with: .opacity),
+                    removal: .opacity
+                ))
             }
         }
         .animation(.introLiquid, value: phase)
