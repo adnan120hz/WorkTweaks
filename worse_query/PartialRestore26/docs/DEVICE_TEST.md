@@ -1,8 +1,8 @@
-# Device test checklist — PartialRestoreEngine
+# Device test checklist — WSRestoreEngine
 
-Test phone ONLY, on iOS 26. Never the main phone. Every step below
-produces evidence; a feature is "device-proven" only when its row says
-so. Until then its grade is code/CI — never present it as working.
+Test phone ONLY if possible. Every step below produces evidence; a
+feature is "device-proven" only when its row says so. Until then its
+grade is code/CI — never present it as working.
 
 ## Evidence grades
 
@@ -10,113 +10,121 @@ so. Until then its grade is code/CI — never present it as working.
 |---|---|
 | `code` | Implemented, compiles. Nothing else. |
 | `CI` | Built green on GitHub Actions. Still nothing else. |
-| `device-proven` | Applied on a real iOS 26 phone, rebooted, effect checked. |
+| `device-proven` | Applied on a real phone, manually restarted, effect checked. |
 
-## Current grades (v0.1.0)
+## Current grades
 
 | Item | Grade | Note |
 |---|---|---|
-| Engine core (backup builder, fileIDs, Manifest.db) | `CI` | Logic validated against Python oracles locally; compiles on CI. |
-| RSD device identity (`al_pre_device_info`) | `code` | Read-only lockdown GetValue over the RSD tunnel; needs Step 2 below. |
+| Engine core (host manifests, MBFile blob, ManifestStore, injector, MBDB) | `CI` | Ported from the reference engine's measured shapes; compiles on CI. |
+| RSD device identity (`al_pre_device_info`) | `device-proven` | Read-only lockdown GetValue over the RSD tunnel; proven on iPhone16,1 iOS 27.2, iPhone12,1 iOS 27.0.1 and iPhone14,7 iOS 27.0.1 (2026-12-11). |
+| Protective pull (`al_protective_backup_start`) | `code` | New FFI + filter; needs Step 2 below. |
+| Prune + inject + audit | `code` | Needs Step 3 below. |
 | MobileBackup2 restore (`al_pre_restore`) | `code` | Via the vendored `idevice` crate (same client as the full restore); needs Step 4. |
-| Merge base (saved copy / absent / unreadable) | `code` | Fetch deleted 2026-12-11 after the 2026-12-10 device test failed it (MBErrorDomain/105). 2026-12-11: "unknown" no longer refuses — Apply builds from empty (fresh file, legacy/Nugget behavior) and logs it; only a never-attempted Backup step refuses. |
-| 1. Disable Thermal | `code` | Payload logic done; needs Apply + reboot + check. |
-| 2. Enable Thermal | `code` | Reverse of #1; needs Apply + reboot + check. |
-| 3. Show supervision text | `code` | Needs Apply + reboot + Lock Screen check. |
-| 4. Delete supervision text | `code` | Reverse of #3; needs Apply + reboot + check. |
+| 1. Disable Thermal | `code` | Payload logic done; needs Apply + manual restart + check. |
+| 2. Enable Thermal | `code` | Reverse of #1; needs Apply + manual restart + check. |
+| 3. Show supervision text | `code` | Needs Apply + manual restart + Lock Screen check. |
+| 4. Delete supervision text | `code` | Reverse of #3; needs Apply + manual restart + check. |
 | 5. iOS 18 Icon | `code` — BLOCKED on data | Mechanism done; mapping EMPTY (see below). |
-| 6. Block OTA Updates | `code` | Needs Apply + reboot + Settings check. |
-| Feature menus / UI | not built | Built LAST, only after device proof. |
+| 6. Block OTA Updates | `code` | Needs Apply + manual restart + Settings check. |
+| Feature menus / UI | done | Menus rewired to the new engine; photo box only (iOS 27). |
 
-## Step 0 — Preparation (test phone, iOS 26)
+## History (why this engine exists)
 
-- [ ] Phone is a TEST phone on iOS 26 (not the main phone, not iOS 27).
+- 2026-12-10: the fresh from-scratch engine's full-backup fetch
+  failed with MBErrorDomain/105 (41 GB free vs a ~80 GB backup set).
+- 2026-12-11: the fetch was deleted; the merge base came from the
+  app's saved backup copy. Then the unknown-state contradiction
+  (box said "Backup done", Apply refused) was fixed by building
+  from empty on unreadable state.
+- 2026-12-11: Apply reached the device and the device rejected the
+  sparse backup with MBErrorDomain/205 "SystemDomainsVersion not an
+  NSString" — fixed by adding SystemDomainsVersion "24.0" + Lockdown
+  to both plists.
+- 2026-12-11: the sparse builder was replaced wholesale with the
+  brief's engine (NSKeyedArchiver MBFile blobs, Status.plist,
+  Properties table). That build failed on device with
+  MBErrorDomain/203 "Unsupported status version: 10.0" — Status.plist
+  Version was "10.0" (the Manifest version), but the correct Status
+  version is "3.3" on iOS 27 ("2.4" on iOS 26).
+- 2026-12-11: the whole engine was replaced with the reference
+  method (protective pull → prune → inject → restore; MBDB synthesis
+  on iOS ≤26). The per-feature backup boxes and gates are deleted;
+  the merge base comes from the pulled backup.
+
+## Step 0 — Preparation (test phone if possible)
+
+- [ ] Phone is a TEST phone (not the main phone if one is available).
 - [ ] A tunnel is up (external VPN app presenting a `utun` interface).
 - [ ] A pairing file is in the app's Documents folder — the iOS 17+
       RemotePairing record (identifier/private_key/public_key). That
       is all the RSD path needs: NO certificates, NO legacy pairing
-      file, NO Strengthen step. (The old "export a legacy record"
-      requirement was wrong and is deleted.)
-- [ ] Install the v0.1.0 IPA from CI (unsigned — sign it with the
-      test phone's usual method).
+      file, NO Strengthen step.
+- [ ] Phone UNLOCKED (Face ID / passcode) — a locked phone fails the
+      exchange with MBErrorDomain/208.
+- [ ] On iOS 27: Backup Photos & Videos done in the menu first (at
+      least 1 photo or video saved).
+- [ ] Install the IPA from CI (unsigned — sign it with the test
+      phone's usual method).
 
-## Step 1 — Offline backup builder (no transport)
+## Step 1 — RSD device identity (transport, read-only)
 
-- [ ] Tap "Build Sparse Backup (Offline)".
-- [ ] Expected: `OK sparse backup at .../sparse-test-disable-thermal`
-      and a fileID listed. The expected fileID for
-      `DatabaseDomain` + `com.apple.xpc.launchd/disabled.plist` is
-      `876a63abe36aefe5888afe97a3d3fa5ff4786031`.
-- [ ] Send the full Log if the fileID differs or the build fails.
-
-## Step 2 — RSD device identity (transport, read-only)
-
-- [ ] With the tunnel UP, run any Apply's first step (or the
-      device-identity read): `al_pre_device_info` over RSD.
+- [ ] With the tunnel UP, run any Apply's first step:
+      `al_pre_device_info` over RSD.
 - [ ] Expected: the device identity in the Log
-      (`iPhoneXX,Y iOS 26.x (...) "..."`), no host to enter, no TLS.
+      (`iPhoneXX,Y iOS 27.x (...) "..."`), no host to enter, no TLS.
 - [ ] If it fails with "the loopback VPN is off", the tunnel is down
       — connect the VPN app and retry. That message means the tunnel,
       never the pairing file.
 - [ ] If it fails: send the Log. Do NOT proceed to Apply until the
       identity read works.
 
-## Step 3 — Merge base (no fetch)
+## Step 2 — Protective pull
 
-- [ ] Run the Backup step for the feature (e.g. Backup Thermal).
-      Check the Log / backup metadata: a saved copy (`escape` /
-      `fullBackup`), a proven-absent state, or "unknown" (state
-      could not be read — the escape grant does not cover /var/db
-      on the test phone). The engine never fetches from the device
-      any more.
-- [ ] If the backup records "unknown", Apply builds from empty and
-      logs "state unreadable — no saved copy; feature builds from
-      empty". Only a never-attempted Backup step refuses. Send the Log.
+- [ ] Apply a feature (e.g. Show Supervision). The Log should show:
+      `protective pull: kept N file(s), drained M file(s)` with N > 0,
+      then the filter sample lines (`filter: <device name> | <file name> -> keep/drain`).
+- [ ] If the pull keeps 0 files: stop and send the Log — the filter
+      sample lines are the diagnosis (they reveal the upload stream's
+      true naming).
+- [ ] If the pull fails with MBErrorDomain/105: the free-space floor
+      (5 GB) or the capacity answer is wrong — send the Log.
+
+## Step 3 — Prune + inject + audit (in the Log)
+
+- [ ] Expected Log lines, in order: the merge-base lines for the
+      feature's touched paths, `Pruned Manifest.db: ...`, `Injected
+      N file(s) (...)`, `pre-restore audit: ... — consistent`.
+- [ ] If the audit says INCONSISTENT: stop and send the Log — the
+      engine refuses the restore honestly.
 
 ## Step 4 — Per-feature Apply (one at a time, in order)
 
-Apply ONE feature, reboot, check the effect, then move to the next.
+Apply ONE feature, restart MANUALLY (the phone does NOT reboot by
+itself on this engine), check the effect, then move to the next.
 If any step fails, stop and send the Log — do not try the next feature
 on a half-applied phone.
 
-> 2026-12-11 device test (iPhone12,1 iOS 27.0.1, build 20c6b1a0):
-> Apply reached the device and the device rejected the sparse backup
-> with MBErrorDomain/205 "SystemDomainsVersion not an NSString" — the
-> sparse Info.plist / Manifest.plist omitted SystemDomainsVersion,
-> which real backups carry as a string. Fixed by adding
-> "SystemDomainsVersion": "24.0" (Nugget uses "20.0"; the iOS-27 fork
-> uses "24.0") plus an empty Lockdown dict to both plists, in the fresh
-> builder and the legacy MinimalBackupBuilder. If the device still
-> rejects, the next candidate value is "20.0".
->
-> 2026-12-11 engine swap (user order): the whole sparse-backup
-> builder was replaced with the brief's PartialRestoreEngine.swift
-> design — NSKeyedArchiver MBFile blobs, Status.plist, Properties
-> table. Domains/paths unchanged (Nugget-verified); SystemDomainsVersion
-> fix kept. The MBFile blob bytes are still unverified vs a real
-> device-authored entry — if the next restore fails while serving
-> files, compare the blob bytes against Get Backup File first.
-
 ### 1. Disable Thermal
-- [ ] Apply → phone reboots (expected on iOS 26).
+- [ ] Apply → restart manually.
 - [ ] Check: thermal daemon is off. (How: the phone no longer
       throttles under sustained load; confirm via behaviour, not by
       assumption. Record what you observed.)
 - [ ] Revert with feature 2 before testing anything else thermal.
 
 ### 2. Enable Thermal
-- [ ] Apply → phone reboots.
+- [ ] Apply → restart manually.
 - [ ] Check: thermal daemon is back on (throttling behaviour returns).
 - [ ] Check: applying it a second time is a no-op (already on).
 
 ### 3. Show supervision text
-- [ ] Apply → phone reboots.
+- [ ] Apply → restart manually.
 - [ ] Check: supervision text appears on the Lock Screen.
 - [ ] Confirm the label says "Show supervision text", never
       "Supervise this iPhone".
 
 ### 4. Delete supervision text
-- [ ] Apply → phone reboots.
+- [ ] Apply → restart manually.
 - [ ] Check: the supervision text is gone from the Lock Screen.
 - [ ] Check: applying it a second time is a no-op.
 
@@ -126,12 +134,12 @@ on a half-applied phone.
       tested, the mapping must be resolved: either visually identify
       the 203 thumbnails, or use the Beta pack (files named by bundle
       ID at 1024×1024) as the icon source. Then:
-- [ ] Apply → phone reboots.
+- [ ] Apply → restart manually.
 - [ ] Check: the new icons appear on the Home Screen; the originals
       are in the App Library / a folder.
 
 ### 6. Block OTA Updates
-- [ ] Apply → phone reboots.
+- [ ] Apply → restart manually.
 - [ ] Check: Settings → General → Software Update offers NO update
       (the check is redirected to the tvOS seed).
 - [ ] Confirm the feature is labeled as a BLOCK, not a delay.

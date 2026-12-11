@@ -231,10 +231,10 @@ struct IconPackApplySection: View {
             resultMessage = wtLang.tr(IconPackCredit.premiumOnlyMessage)
             return
         }
-        // Fresh engine (PartialRestore26): no UDID resolution —
+        // New engine (PartialRestore26): no UDID resolution —
         // the engine reads the device identity from lockdown itself.
         // The mappings come from the bundled Beta-pack assets (see
-        // WebClipRestoreRunner26) — the 2.0 pack has no mapping.
+        // WSWebClipRestoreRunner) — the 2.0 pack has no mapping.
         isRunning = true
         resultMessage = nil
         progressText = wtLang.tr("Restoring…")
@@ -242,7 +242,7 @@ struct IconPackApplySection: View {
         let hideNames = hideDisplayNames
         let appClips = asAppClips
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = WebClipRestoreRunner26.run(
+            let result = WSWebClipRestoreRunner.run(
                 apps: apps,
                 hideDisplayNames: hideNames,
                 asAppClips: appClips,

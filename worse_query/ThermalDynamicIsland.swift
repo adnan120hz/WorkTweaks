@@ -271,8 +271,7 @@ struct PartialRestoreTarget {
     /// bytes, so the phone goes back to its previous
     /// Lock Screen state byte for byte. Same target as
     /// hideSupervisionModeRestoring, under the menu's own
-    /// title — SupervisionBackupStore.revertTarget() uses
-    /// this pair.
+    /// title.
     static func disableSupervisionModeRestoring(savedPlist: Data) -> PartialRestoreTarget {
         PartialRestoreTarget(
             titleKey: "Disable Supervision Mode",
@@ -359,8 +358,8 @@ struct PartialRestoreTarget {
     /// the exact saved com.apple.MobileAsset.plist bytes,
     /// so the phone goes back to its previous
     /// software-update state byte for byte. No Enable OTA
-    /// menu ships yet — this exists so the state
-    /// OTABackupStore captures is restorable later.
+    /// menu ships yet — this exists so a saved state can be
+    /// restored later.
     static func disableOTAReverting(savedPlist: Data) -> PartialRestoreTarget {
         PartialRestoreTarget(
             titleKey: "Disable OTA",

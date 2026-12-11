@@ -3,13 +3,10 @@ import SwiftUI
 /// Fix round 4, item 5 — website first + TikTok, below the
 /// backup sections.
 ///
-/// One shared card, used under the three backup sections:
-/// Backup Mobile Gestalt (BackupView, under Back Up Now),
+/// One shared card, used under the backup sections:
+/// Backup Mobile Gestalt (BackupView, under Back Up Now) and
 /// Backup Thermal (ThermalDILockBoxesView, under the lock
-/// boxes) and Backup Supervision (SupervisionLockBoxesView,
-/// under the lock boxes). The lock-box views are shared by
-/// two menus each (Disable Thermal + Disable Dynamic Island,
-/// Show + Disable Supervision), so both menus get the card.
+/// boxes in the Disable Dynamic Island menu).
 ///
 /// Row 1 is the WorkTweaks website — the official tutorials
 /// page, the same URL TermsView's "Go to Website" opens

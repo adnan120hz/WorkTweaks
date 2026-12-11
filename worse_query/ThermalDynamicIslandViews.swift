@@ -288,24 +288,24 @@ struct PartialRestoreApplySection: View {
     // the HIGH RISK default lives on the init parameter.
     let alertTitleKey: String
     /// Legacy-engine target (WTPartialRestoreTransport). Nil when
-    /// the menu runs on the fresh engine instead.
+    /// the menu runs on the new engine instead.
     let makeTarget: (() -> PartialRestoreTarget)?
-    /// Fresh-engine feature (PartialRestore26, PRE*). When set,
-    /// Apply runs on the fresh engine (PartialRestoreRunner26)
-    /// and makeTarget is ignored. Nil = legacy engine — Disable
-    /// Dynamic Island keeps it; the six swapped menus pass this.
-    let makePREFeature: (() -> PREFeature)?
+    /// New-engine feature (PartialRestore26, WS*). When set,
+    /// Apply runs on the new engine (WSRestoreRunner) and
+    /// makeTarget is ignored. Nil = legacy engine — Disable
+    /// Dynamic Island keeps it; the six menus pass this.
+    let makeWSFeature: (() -> WSFeature)?
 
     /// Explicit init: the synthesized memberwise init does
     /// not accept `alertTitleKey` at the supervision call
     /// site (Swift 6 / Xcode 26 reports it as an extra
     /// argument), so the arguments are spelled out here with
     /// the HIGH RISK default preserved.
-    init(feature: ThermalDIFreeUse.Action?, alertTitleKey: String = "HIGH RISK", makeTarget: (() -> PartialRestoreTarget)? = nil, makePREFeature: (() -> PREFeature)? = nil) {
+    init(feature: ThermalDIFreeUse.Action?, alertTitleKey: String = "HIGH RISK", makeTarget: (() -> PartialRestoreTarget)? = nil, makeWSFeature: (() -> WSFeature)? = nil) {
         self.feature = feature
         self.alertTitleKey = alertTitleKey
         self.makeTarget = makeTarget
-        self.makePREFeature = makePREFeature
+        self.makeWSFeature = makeWSFeature
     }
     @State private var transport = TransportGate.check()
     @State private var showConfirm = false
@@ -368,18 +368,17 @@ struct PartialRestoreApplySection: View {
 
     private func runRestore() {
         guard !isRunning else { return }
-        // Fresh-engine path (PartialRestore26): the six swapped
-        // menus pass makePREFeature. No UDID resolution — the
-        // engine reads the device identity from lockdown itself
-        // and validates the sparse backup against it.
-        if let makePREFeature {
+        // New-engine path (PartialRestore26): the six menus pass
+        // makeWSFeature. No UDID resolution — the engine reads
+        // the device identity from lockdown itself.
+        if let makeWSFeature {
             isRunning = true
             resultMessage = nil
             progressText = wtLang.tr("Restoring…")
-            let preFeature = makePREFeature()
+            let wsFeature = makeWSFeature()
             DispatchQueue.global(qos: .userInitiated).async {
-                let result = PartialRestoreRunner26.run(
-                    feature: preFeature,
+                let result = WSRestoreRunner.run(
+                    feature: wsFeature,
                     progress: { _, _, filesDone, stage in
                         Task { @MainActor in
                             progressText = stage.isEmpty
@@ -468,7 +467,7 @@ struct PartialRestoreApplySection: View {
 
 struct DisableThermalView: View {
     @EnvironmentObject private var wtLang: WTLangStore
-    @StateObject private var lockStore = ThermalDILockStore()
+    @StateObject private var lockStore = WSFeatureLockStore()
 
     var body: some View {
         WTGlassPage {
@@ -479,7 +478,7 @@ struct DisableThermalView: View {
             ])
             .wtMenuTopDropIn()
 
-            if ThermalDILock.requiresPhotoBackup || ThermalDILock.requiresThermalBackup {
+            if WSFeatureLock.requiresPhotoBackup {
                 WTSectionCard {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 8) {
@@ -496,21 +495,20 @@ struct DisableThermalView: View {
                     .padding(.vertical, 10)
                 }
             }
-            // The backup boxes show on every iOS version: Apply
-            // needs the Backup step attempted even where the
-            // menu is not locked (iOS 17/18). A state the step
-            // could not read builds from empty (fresh file) —
-            // only a never-attempted step refuses.
-            ThermalDILockBoxesView(lockStore: lockStore)
+            // The photo box shows on iOS 27: Apply needs a photo/video
+            // backup first (the protective pull excludes media by
+            // design). The engine reads the thermal file from the
+            // protective backup it pulls at Apply time, so there is
+            // no Backup Thermal box or gate any more.
+            WSPhotoBackupBoxView(lockStore: lockStore)
 
             WTSectionCard {
-                // Fresh engine (PartialRestore26): merges the thermal
-                // key into the saved disabled.plist when one was
-                // captured; an unreadable state builds from empty
-                // (fresh file, only that key).
+                // New engine (PartialRestore26): merges the thermal
+                // key into the pulled disabled.plist; an absent file
+                // builds from empty (fresh file, only that key).
                 PartialRestoreApplySection(
                     feature: .disableThermal,
-                    makePREFeature: { PREDisableThermalFeature() }
+                    makeWSFeature: { WSDisableThermalFeature() }
                 )
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
@@ -525,56 +523,31 @@ struct DisableThermalView: View {
 
 // MARK: - Enable Thermal menu (revert)
 
-/// Restores the saved thermal state. No lock boxes and no
+/// Restores the thermal state. No lock boxes and no
 /// photo backup requirement — it undoes Disable Thermal.
-/// When a saved thermal backup exists, its exact bytes are
-/// restored. When none exists, the fallback writes
-/// {com.apple.thermalmonitord: false}: the daemon is
-/// re-enabled, but other disabled-daemon entries the phone
-/// may have had are NOT restored — the UI says so.
+/// The engine reads the current disabled.plist from the
+/// protective backup it pulls at Apply time and DELETES
+/// com.apple.thermalmonitord from it: the daemon is
+/// re-enabled, and other disabled-daemon entries the phone
+/// may have had are preserved (they are merged, not
+/// overwritten).
 struct EnableThermalView: View {
     @EnvironmentObject private var wtLang: WTLangStore
-    @State private var hasSavedBackup = ThermalBackupStore.hasBackup
 
     var body: some View {
         WTGlassPage {
             ThermalDIWarningCard(extraCaveats: [
-                wtLang.tr("Thermal backup saves your current thermal state so Enable Thermal can restore it later."),
+                wtLang.tr("Enable Thermal removes the thermal key from the current file, turning the thermal monitor back on."),
             ])
             .wtMenuTopDropIn()
 
             WTSectionCard {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        Image(systemName: hasSavedBackup ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                            .foregroundStyle(hasSavedBackup ? .green : .orange)
-                        Text(hasSavedBackup
-                             ? wtLang.tr("Thermal backup complete")
-                             : wtLang.tr("Thermal backup required to unlock"))
-                            .font(.subheadline.weight(.semibold))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if !hasSavedBackup {
-                        Text(wtLang.tr("Thermal backup saves your current thermal state so Enable Thermal can restore it later."))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-            }
-
-            WTSectionCard {
-                // Fresh engine (PartialRestore26): Enable Thermal
-                // DELETES com.apple.thermalmonitord from the live
-                // disabled.plist — it no longer restores the saved
-                // bytes. The thermal backup capture (lock box) stays:
-                // it is part of the lock flow, and the saved state is
-                // still the record of what was on the phone.
+                // New engine (PartialRestore26): Enable Thermal
+                // DELETES com.apple.thermalmonitord from the pulled
+                // disabled.plist — it no longer restores saved bytes.
                 PartialRestoreApplySection(
                     feature: .enableThermal,
-                    makePREFeature: { PREEnableThermalFeature() }
+                    makeWSFeature: { WSEnableThermalFeature() }
                 )
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
@@ -582,9 +555,6 @@ struct EnableThermalView: View {
         }
         .navigationTitle(wtLang.tr("Enable Thermal"))
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            hasSavedBackup = ThermalBackupStore.hasBackup
-        }
     }
 }
 

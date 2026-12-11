@@ -92,8 +92,15 @@ struct LicenseView: View {
                         .padding(.leading, 14)
                     creditRow(
                         title: "WorkSlop — by adnan120hz",
-                        detail: wtLang.tr("The partial-restore engine — pure-Swift lockdown + mobilebackup2 transport and UDID handling used by Disable Thermal, Disable Dynamic Island, Show Supervision Mode, Disable OTA and the iOS 18 icon pack."),
+                        detail: wtLang.tr("The iOS 18 icon pack (WebClip) method, and the original partial-restore engine the six v8.0 features were first built on."),
                         url: "https://github.com/adnan120hz/WorkSlop-Mobile-New"
+                    )
+                    Divider()
+                        .padding(.leading, 14)
+                    creditRow(
+                        title: "Golden Nugget Engine — by GoldensHQ",
+                        detail: wtLang.tr("The partial-restore method and engine behind the six v8.0 features (Disable/Enable Thermal, Show/Delete Supervision, Disable OTA, iOS 18 Icon): protective backup pull, prune, MBFile rows and MBDB synthesis."),
+                        url: "https://github.com/GoldensHQ/GoldenNugget-mobile"
                     )
                 }
                 .padding(.vertical, 4)
@@ -319,6 +326,11 @@ struct LicenseView: View {
                     Divider()
                         .padding(.leading, 14)
                     LabeledContent("WorkSlop — adnan120hz", value: "AGPL-3.0")
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                    Divider()
+                        .padding(.leading, 14)
+                    LabeledContent("Golden Nugget Engine — GoldensHQ", value: "AGPL-3.0")
                         .padding(.horizontal, 14)
                         .padding(.vertical, 9)
                     Divider()
