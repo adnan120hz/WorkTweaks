@@ -386,6 +386,12 @@ pub struct RestoreOptions {
     pub system_files: bool,
     pub remove_items_not_restored: bool,
     pub password: Option<String>,
+    /// Sparse (partial) restore: send ONLY `RestoreShouldReboot` and
+    /// `RestoreSystemFiles`, exactly like the reference engine's
+    /// restore options (its options plist has exactly those two
+    /// keys; the other three are absent, not defaulted). The full
+    /// restore path never sets this, so its 5-key plist is unchanged.
+    pub sparse: bool,
 }
 
 impl Default for RestoreOptions {
@@ -397,6 +403,7 @@ impl Default for RestoreOptions {
             system_files: false,
             remove_items_not_restored: false,
             password: None,
+            sparse: false,
         }
     }
 }
@@ -430,7 +437,20 @@ impl RestoreOptions {
         self
     }
 
+    /// Sparse (partial) restore: only the two keys the reference
+    /// engine sends. Every other caller gets the full 5-key plist.
+    pub fn with_sparse(mut self, sparse: bool) -> Self {
+        self.sparse = sparse;
+        self
+    }
+
     pub fn to_plist(&self) -> Dictionary {
+        if self.sparse {
+            return crate::plist!(dict {
+                "RestoreShouldReboot": self.reboot,
+                "RestoreSystemFiles": self.system_files,
+            });
+        }
         crate::plist!(dict {
             "RestoreShouldReboot": self.reboot,
             "RestoreDontCopyBackup": !self.copy,

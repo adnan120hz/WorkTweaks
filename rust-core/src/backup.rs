@@ -1259,6 +1259,11 @@ pub(crate) fn parse_restore_options(json: &str) -> Result<RestoreOptions, String
         ],
         false,
     );
+    // Sparse (partial) restore: the reference engine's restore
+    // options carry exactly two keys (RestoreShouldReboot +
+    // RestoreSystemFiles). Only the 6-feature partial-restore path
+    // sends this; the full restore never does.
+    o.sparse = get_bool(&["sparse"], false);
     Ok(o)
 }
 
