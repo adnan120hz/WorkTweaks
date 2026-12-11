@@ -8,9 +8,12 @@
 //
 // MERGE RULE (the important one): a feature never writes a plist
 // from scratch when the device already has one. It merges into the
-// CURRENT file contents (read from the protective backup the engine
-// pulled at Apply time). Writing a fresh plist would silently delete
-// every other key in that file.
+// CURRENT file contents — but there is no backup pull any more
+// (partial restore only, user order 2026-12-11), so the engine
+// always passes an empty merge base and every feature builds from
+// empty (fresh file, only its keys). Writing a fresh plist deletes
+// every other key in that file — that is the known cost of the
+// no-pull method, and the Log says so at Apply time.
 //
 // On iOS 27, a ManagedPreferencesDomain payload is ALSO written as a
 // HomeDomain mirror (`Library/Preferences/<name>.plist`) — the
@@ -44,9 +47,10 @@ protocol WSFeature: Sendable {
     var touchedPaths: [(domain: String, relativePath: String)] { get }
 
     /// Build the payload files for this feature.
-    /// `currentFiles` maps relativePath → current file data from the
-    /// protective pull (absent when the file does not exist on the
-    /// device). `ios27` is true when the target is iOS 27+: only then
+    /// `currentFiles` maps relativePath → current file data. There is
+    /// no backup pull any more, so the engine always passes [:] and
+    /// the feature builds from empty (fresh file, only its keys).
+    /// `ios27` is true when the target is iOS 27+: only then
     /// is a ManagedPreferencesDomain payload also written as a
     /// HomeDomain mirror.
     /// Throws WSError.featureNotApplicable when there is nothing to do.

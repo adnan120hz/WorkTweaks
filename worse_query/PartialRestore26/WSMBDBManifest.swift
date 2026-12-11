@@ -1,12 +1,13 @@
 // WSMBDBManifest.swift — WorkTweaks
 //
-// The legacy backup manifest, for iOS 26 and below.
-//
-// Ported from the reference engine's MBDBManifest.swift. On iOS 26
-// the restore is a *legacy* restore: a synthesised backup, no device
-// content pulled. `Manifest.mbdb` is a flat binary file — the whole
-// manifest is one file in the backup root — so there is no sqlite
-// database to prune, and the host writes the manifest itself.
+// The legacy backup manifest — the partial-restore method from the
+// WorkSlop package (PartialMBDB / IOS27MBDBManifest, verbatim port).
+// BOTH branches use it: iOS 26 and below, and iOS 27 too — the
+// package's iOS 27 partial restore is this same legacy MBDB branch
+// (iOS 26 host numbers, flat payloads, no Manifest.db), NOT a sqlite
+// manifest. There is no device pull, no AFC backup, no backup
+// session anywhere in this method: the backup is synthesized from
+// nothing and the feature builds from empty.
 //
 // The header is the ASCII string `mbdb` followed by `0x05 0x00`.
 // Every record is a sequence of length-prefixed byte strings and
@@ -126,20 +127,46 @@ enum WSMBDBManifest {
                             size: UInt64(contents.count), flags: 4)
     }
 
-    /// The rows for one payload: the domain root, one directory row
-    /// per ancestor, and the file row.
-    static func rows(for payload: WSTweakPayload) -> [WSMBDBRecord] {
-        let domain = payload.domain
-        let relativePath = payload.normalizedRelativePath
+    /// The name a payload is stored under: hex SHA-1 of
+    /// `"domain-relativePath"`. The device reads the filename out of
+    /// Manifest.mbdb, derives this same string, and requests
+    /// `"<udid>/<fileID>"`.
+    static func fileID(domain: String, relativePath: String) -> String {
+        let digest = Insecure.SHA1.hash(data: Data("\(domain)-\(relativePath)".utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The rows for a payload set: each payload's file, plus the
+    /// domain root and every directory component above it. Directory
+    /// rows are deduplicated across payloads (one row per
+    /// domain+path) — the device's rename step needs those rows to
+    /// exist, and dropping them fails with renameatx ENOENT.
+    static func rows(for payloads: [WSTweakPayload]) -> [WSMBDBRecord] {
         let timestamp = UInt32(Date().timeIntervalSince1970)
-        var rows: [WSMBDBRecord] = [directoryRow(domain: domain, filename: "", timestamp: timestamp)]
-        var prefix = ""
-        for component in relativePath.split(separator: "/").dropLast() {
-            prefix = prefix.isEmpty ? String(component) : prefix + "/" + component
-            rows.append(directoryRow(domain: domain, filename: prefix, timestamp: timestamp))
+        var rows: [WSMBDBRecord] = []
+        var seen: Set<String> = []
+
+        func addDirectory(domain: String, filename: String) {
+            let key = "\(domain)/\(filename)"
+            guard !seen.contains(key) else { return }
+            seen.insert(key)
+            rows.append(directoryRow(domain: domain, filename: filename, timestamp: timestamp))
         }
-        rows.append(fileRow(domain: domain, filename: relativePath, contents: payload.contents,
-                            owner: payload.owner, timestamp: timestamp))
+
+        for payload in payloads {
+            let relativePath = payload.normalizedRelativePath
+            addDirectory(domain: payload.domain, filename: "")
+            var prefix = ""
+            for component in relativePath.split(separator: "/").dropLast() {
+                prefix = prefix.isEmpty ? String(component) : prefix + "/" + component
+                addDirectory(domain: payload.domain, filename: prefix)
+            }
+        }
+        for payload in payloads {
+            rows.append(fileRow(domain: payload.domain, filename: payload.normalizedRelativePath,
+                                contents: payload.contents, owner: payload.owner,
+                                timestamp: timestamp))
+        }
         return rows
     }
 }

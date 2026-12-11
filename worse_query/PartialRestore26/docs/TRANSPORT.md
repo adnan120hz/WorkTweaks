@@ -10,11 +10,14 @@ device test — see `DEVICE_TEST.md` for the evidence grades.
 A partial restore needs two things the iOS sandbox does not hand out:
 
 1. **A backup in MobileBackup format** (solved — the engine
-   synthesizes one from nothing on both branches: a sqlite
-   `Files` manifest on iOS 27, a legacy MBDB backup on iOS 26
-   and below. There is NO device pull any more — removed by user
-   order 2026-12-11, after the pull's free-space gate misread
-   the phone as having 0 MB free).
+   synthesizes one from nothing on both branches: a legacy MBDB
+   backup (Manifest.mbdb + flat payloads), Status 2.4 /
+   Manifest 9.1 / SystemDomainsVersion 20.0, no Manifest.db.
+   There is NO device pull any more — removed by user order
+   2026-12-11, after the pull's free-space gate misread
+   the phone as having 0 MB free — and NO sqlite manifest: the
+   iOS 27 flow is the WorkSlop package's MBDB method, not the
+   reference engine's sqlite one).
 2. **A channel to `com.apple.mobilebackup2` on the phone itself**
    (the hard part — this document).
 
@@ -42,16 +45,21 @@ App (WSRestoreEngine, Swift)
 - **Device identity** (`al_pre_device_info`): lockdown GetValue over
   the RSD tunnel — read-only, no backup, no restore, no device write.
 - **Synthesized backup (no pull).** The engine writes the host
-  manifests itself (Status 3.3, Manifest 10.0, Info) plus an empty
-  `Files` table, then injects only the feature's rows. There is no
-  protective pull any more: the user ordered partial restore only
-  ("ambil partial restore nya aja yang bukan backup nya",
-  2026-12-11), and the pull's 5 GB free-space gate had just
-  misread the phone as having 0 MB free (it measured a work
-  directory that did not exist yet). Honest risk, carried from the
-  reference engine: a synthesized sqlite manifest may be rejected
-  on iOS 27 because the real Manifest.db carries the device's own
-  domain registration — the first device test settles it.
+  manifests itself (Status 2.4, Manifest 9.1,
+  SystemDomainsVersion 20.0, the fixed 1336-byte BackupKeyBag)
+  plus `Manifest.mbdb` and the payloads flat, named by fileID —
+  the WorkSlop package's method (IOS27PartialRestore on iOS 27,
+  PartialRestoreEngine on iOS ≤26). There is no protective pull
+  any more: the user ordered partial restore only ("ambil partial
+  restore nya aja yang bukan backup nya", 2026-12-11), and the
+  pull's 5 GB free-space gate had just misread the phone as
+  having 0 MB free (it measured a work directory that did not
+  exist yet). A domain gate runs before any device work (banned
+  CameraRoll/Media/Health, no AppDomain-*, whitelist of the four
+  tweak domains). Honest risk, from the package's own file: the
+  package calls this MBDB-on-27 method "a diagnostic switch, not
+  a fix" and "expected to fail at the restore step on a real iOS
+  27 device" — the first device test settles it.
 - **Merge base — none.** Every feature builds from empty (fresh
   file, only its keys) and the Log says so plainly. There is no
   per-feature Backup step any more — the old Backup Thermal /
@@ -87,23 +95,21 @@ pairing/certificates message.
 
 ## 4. What is known (public protocol knowledge)
 
-- MobileBackup format: Info.plist keys, Manifest.db schema
-  (`Files(fileID, domain, relativePath, flags, file)`), fileID =
-  SHA-1 of `domain + "-" + relativePath`, blob layout `xx/<fileID>`,
-  flags 1 = file / 2 = directory / 4 = symlink. The `file` column
-  is an NSKeyedArchiver MBFile blob (WSMBFileBlob): `Mode` must be
-  an `Int` (a UInt32 is boxed as an object reference and the device
-  answers MBErrorDomain/205 "Invalid file type: 00"); `InodeNumber`
-  is present on every device row; `Digest` (SHA-1 of the payload)
-  is present on 11 domains (HomeDomain, SystemPreferencesDomain,
-  ManagedPreferencesDomain, DatabaseDomain, RootDomain, …).
-  Status.plist for iOS 27 is Version **"3.3"** (iOS 26: "2.4") —
-  the old engine wrote "10.0" there and the device answered the
-  2026-12-11 test with MBErrorDomain/203 "Unsupported status
-  version: 10.0" ("10.0" is the MANIFEST version, not the Status
-  version). Manifest.plist carries Version "10.0" (iOS 26: "9.1"),
-  SystemDomainsVersion "24.0" (iOS 26: "20.0"), DataProtection true,
-  the fixed 1336-byte BackupKeyBag (omitting it is MBErrorDomain/205
+- MobileBackup format: Info.plist keys, legacy MBDB record layout
+  (domain, filename, link, hash, key, mode, inode, user/group,
+  mtime/atime/ctime, size, flags 4, 0 properties; header `mbdb`
+  + `0x05 0x00`), fileID = SHA-1 of `domain + "-" + relativePath`,
+  payloads flat by fileID. The host manifests carry Status
+  Version **"2.4"**, Manifest Version **"9.1"**,
+  SystemDomainsVersion **"20.0"** on BOTH branches — the
+  package's iOS 27 method deliberately uses the iOS 26 numbers.
+  (History: the old sqlite engine wrote Status "3.3" — correct
+  for a sqlite manifest — and before it the brief engine wrote
+  "10.0" and the device answered the 2026-12-11 test with
+  MBErrorDomain/203 "Unsupported status version: 10.0", because
+  "10.0" is the MANIFEST version, not the Status version.)
+  Manifest.plist carries DataProtection true, the fixed
+  1336-byte BackupKeyBag (omitting it is MBErrorDomain/205
   "No keybag in manifest"), and an empty Lockdown dict.
 - RSD (iOS 17+): the phone's Remote Service Discovery on port 49152;
   the RemotePairing record's keys authenticate the session
@@ -127,23 +133,22 @@ pairing/certificates message.
 
 ## 5. Open unknowns (to be settled by the first device test)
 
-1. **Synthesized-manifest acceptance on iOS 27.** Whether the
-   device accepts a restore of a backup synthesized from nothing
-   (sqlite `Files` manifest with only the feature's rows). The
-   reference engine warns a synthesized manifest is rejected
-   because the real Manifest.db carries the device's own domain
-   registration — the protective pull existed to get around that,
-   and the user ordered it removed. The first device test settles
-   it; a rejection here will most likely read as MBErrorDomain/205.
-2. **Inject + restore acceptance.** Whether the device accepts the
-   restore of the injected backup, and whether the MBFile blob
-   bytes (measured shape, not yet compared against a real
-   device-authored entry) serve correctly. If the restore fails
-   while serving files, compare the blob bytes against Get Backup
-   File first.
-3. **The iOS ≤26 MBDB branch.** Whether the device accepts a
-   synthesized MBDB backup (Manifest.mbdb + flat payloads) with no
-   device pull. Untested on any device.
+1. **MBDB-on-27 acceptance.** Whether the device accepts a
+   restore of a legacy MBDB backup on iOS 27 (Status 2.4 /
+   Manifest 9.1 / SystemDomainsVersion 20.0). The package's own
+   file calls this method "a diagnostic switch, not a fix" and
+   "expected to fail at the restore step on a real iOS 27
+   device". The first device test settles it; a rejection here
+   will most likely read as MBErrorDomain/205 or a silent
+   zero-files-served restore.
+2. **MBDB row acceptance.** Whether the device accepts the
+   synthesized rows (measured shape: mode 0o755|S_IFREG/S_IFDIR,
+   owner 501 — DatabaseDomain 0 —, random 8-byte file inodes,
+   SHA-1 hash, flags 4). If the restore fails while serving
+   files, compare the rows against a real device-authored MBDB
+   entry first.
+3. **The iOS ≤26 MBDB branch.** Same synthesis, same question,
+   on iOS 26 and below. Untested on any device.
 4. **RSD pair-verify with the app's RemotePairing record** on this
    path. The vendored crate's RPPairing path is the same code the
    full backup flow uses, but the restore has not run on a device.

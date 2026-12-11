@@ -2,28 +2,32 @@
 //
 // The six-feature partial-restore engine.
 //
-// The flow (iOS 27+), partial restore only — no backup pull, by
-// user order (2026-12-11). The backup is synthesized from nothing,
-// exactly like the legacy branch, but with the iOS 27 sqlite
-// manifest: Status 3.3, Manifest 10.0, a Files table carrying only
-// the feature's rows. The feature builds from empty (fresh file,
-// only its keys).
+// The method, on EVERY iOS version, is the WorkSlop package's
+// partial restore (IOS27PartialRestore / PartialRestoreEngine):
+// a legacy MBDB backup synthesized from nothing — iOS 26 host
+// numbers (Status 2.4 / Manifest 9.1 / SystemDomainsVersion 20.0),
+// flat payloads named by fileID, no Manifest.db. There is NO
+// backup session anywhere in this method: no device pull, no AFC
+// backup, no prune, no merge base. The feature builds from empty
+// (fresh file, only its keys). The manual photo/video backup the
+// user already has is separate — it is the safety net, not part
+// of this flow.
 //
 //   1. Device identity via al_pre_device_info (lockdown GetValue over
 //      the RSD tunnel — read-only).
-//   2. Host manifests (Status 3.3 / Manifest 10.0 / Info) + an empty
-//      Files table, written into <backupRoot>/<udid>/.
-//   3. Inject the feature's rows (domain root + directory rows +
-//      file row, per payload) into the manifest.
-//   4. Pre-restore audit: the backup must be consistent before the
-//      device is asked to restore it.
+//   2. Build the feature's payloads from empty.
+//   3. Domain gate (iOS 27): refuse banned / PosterBoard /
+//      unknown-domain payloads before any device work.
+//   4. Write the host manifests + Manifest.mbdb + flat payloads
+//      into <backupRoot>/<udid>/, and remove Manifest.db.
 //   5. Restore via al_pre_restore (mobilebackup2 Restore exchange
 //      of the synthesized backup). ShouldReboot is FALSE: the
 //      user restarts manually — the menus already say so.
 //
-// On iOS 26 and below the flow is the reference's legacy branch: no
-// device pull, a synthesized MBDB backup (Manifest.mbdb + flat
-// payloads), then the same restore.
+// Honest warning, from the package's own file: the package calls
+// this MBDB-on-27 method "a diagnostic switch, not a fix" and
+// "expected to fail at the restore step on a real iOS 27 device".
+// The first device test settles it — CI green is not proof.
 //
 // The engine never touches UI and never decides policy (which
 // feature, whether a risky feature is confirmed) — the caller does
@@ -194,45 +198,41 @@ final class WSRestoreEngine {
         return WSApplyResult(featureID: feature.id, backupDirectory: deviceDir)
     }
 
-    // MARK: - iOS 27+ : synthesize / inject / restore
+    // MARK: - iOS 27 : MBDB partial restore (WorkSlop package method)
 
     private func applyIOS27(feature: WSFeature, device: WSDeviceIdentity,
                             deviceDir: URL, options: WSRestoreOptions) throws {
-        // Partial restore only — no backup pull, by user order
-        // (2026-12-11). The backup is synthesized from nothing:
-        // host manifests (Status 3.3, Manifest 10.0, Info) + an
-        // empty Files table, then the feature's rows are injected.
-        // The feature builds from empty (fresh file, only its keys;
-        // any other entries in the original file will be lost).
-        try WSHostManifests.reset(backupRoot: backupRoot, udid: device.targetIdentifier)
-        try WSHostManifests.ensure(deviceDir: deviceDir, udid: device.targetIdentifier,
-                                   ios27: true, isFullBackup: false)
-        try WSHostManifests.writeSQLiteManifest(deviceDir: deviceDir, ios27: true)
-        log("iOS \(device.majorVersion): synthesizing a partial-restore backup (no device pull)")
-
-        let store = WSManifestStore(deviceDir: deviceDir)
-
-        // Feature payloads (built from empty — no merge base without a pull).
+        // The package's IOS27PartialRestore.makeBackup, on
+        // WorkTweaks' own RSD restore transport: a legacy MBDB
+        // backup synthesized from nothing — iOS 26 host numbers,
+        // flat payloads named by fileID, no Manifest.db. No backup
+        // pull, no AFC, no prune, no merge base. The feature builds
+        // from empty (fresh file, only its keys; any other entries
+        // in the original file will be lost).
         let payloads = try feature.payloads(currentFiles: [:], ios27: true)
         guard !payloads.isEmpty else {
             throw WSError("\(feature.id) produced no payloads")
         }
-        log("payloads: \(payloads.count) file(s)")
+        // Domain gate first, before any device work.
+        try WSRestoreDomains.validate(payloads)
 
-        // Inject the feature's rows.
-        let report = try WSTweakInjector.inject(into: store, payloads: payloads)
-        log(report.logLine)
+        try? FileManager.default.removeItem(at: deviceDir)
+        try WSHostManifests.ensure(deviceDir: deviceDir, udid: device.targetIdentifier,
+                                   ios27: false, isFullBackup: false)
+        log("iOS 27: synthesizing an MBDB partial-restore backup (no device pull) — the feature "
+            + "builds from empty (fresh file, only this feature's keys; any other entries in the "
+            + "original file will be lost)")
 
-        // Pre-restore audit — the backup must be consistent
-        // before the device is asked to restore it.
-        guard let audit = store.auditAgainstDisk() else {
-            throw WSError("pre-restore audit: no readable Manifest.db — refusing to restore")
+        for payload in payloads {
+            let fileID = WSMBDBManifest.fileID(domain: payload.domain,
+                                               relativePath: payload.normalizedRelativePath)
+            try payload.contents.write(to: deviceDir.appendingPathComponent(fileID))
         }
-        log(audit.logLine)
-        guard audit.isConsistent else {
-            throw WSError("pre-restore audit failed — refusing to restore a backup the device "
-                + "cannot accept. \(audit.logLine)")
-        }
+        let rows = WSMBDBManifest.rows(for: payloads)
+        try WSMBDBManifest.encode(rows).write(to: deviceDir.appendingPathComponent("Manifest.mbdb"))
+        // No sqlite manifest on this branch.
+        try? FileManager.default.removeItem(at: deviceDir.appendingPathComponent("Manifest.db"))
+        log("MBDB backup: \(rows.count) row(s), \(payloads.count) payload file(s)")
 
         // Restore the synthesized backup over RSD.
         try restore(backupDirectory: deviceDir, options: options)
@@ -256,13 +256,12 @@ final class WSRestoreEngine {
         guard !payloads.isEmpty else {
             throw WSError("\(feature.id) produced no payloads")
         }
-        var rows: [WSMBDBRecord] = []
         for payload in payloads {
-            let fileID = WSManifestStore.fileID(domain: payload.domain,
-                                                relativePath: payload.normalizedRelativePath)
+            let fileID = WSMBDBManifest.fileID(domain: payload.domain,
+                                               relativePath: payload.normalizedRelativePath)
             try payload.contents.write(to: deviceDir.appendingPathComponent(fileID))
-            rows += WSMBDBManifest.rows(for: payload)
         }
+        let rows = WSMBDBManifest.rows(for: payloads)
         try WSMBDBManifest.encode(rows).write(to: deviceDir.appendingPathComponent("Manifest.mbdb"))
         // No sqlite manifest on the legacy branch.
         try? FileManager.default.removeItem(at: deviceDir.appendingPathComponent("Manifest.db"))

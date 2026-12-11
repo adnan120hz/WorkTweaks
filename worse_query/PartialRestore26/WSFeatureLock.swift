@@ -2,13 +2,13 @@
 //
 // The lock for the six features on the new engine.
 //
-// The new engine reads the current file from the protective backup
-// it pulls at Apply time, so the old per-feature backup boxes
+// The new engine builds every feature from empty (no backup pull,
+// no merge base), so the old per-feature backup boxes
 // (Backup Thermal / Backup Supervision State / Backup OTA State)
 // and their gates are gone. The only pre-Apply requirement left is
 // the one that is genuinely separate: on iOS 27 the user backs up
-// photos & videos first (the protective pull excludes media by
-// design, so it cannot be the photo backup). On iOS 17/18/26 there
+// photos & videos first (the manual local backup — the partial
+// restore itself touches no media). On iOS 17/18/26 there
 // is no requirement at all.
 //
 // Disable Dynamic Island keeps the old lock (ThermalDILock + its

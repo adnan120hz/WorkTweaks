@@ -19,7 +19,7 @@ grade is code/CI — never present it as working.
 | Engine core (host manifests, MBFile blob, ManifestStore, injector, MBDB) | `CI` | Ported from the reference engine's measured shapes; compiles on CI. |
 | RSD device identity (`al_pre_device_info`) | `device-proven` | Read-only lockdown GetValue over the RSD tunnel; proven on iPhone16,1 iOS 27.2, iPhone12,1 iOS 27.0.1 and iPhone14,7 iOS 27.0.1 (2026-12-11). |
 | Protective pull (`al_protective_backup_start`) | REMOVED 2026-12-11 | User order: partial restore only, no backup pull. The Rust FFI still exists but is never called. |
-| Inject + audit | `code` | Needs Step 3 below. |
+| MBDB synthesis + domain gate | `code` | Needs Step 2 below. |
 | MobileBackup2 restore (`al_pre_restore`) | `code` | Via the vendored `idevice` crate (same client as the full restore); needs Step 4. |
 | 1. Disable Thermal | `code` | Payload logic done; needs Apply + manual restart + check. |
 | 2. Enable Thermal | `code` | Reverse of #1; needs Apply + manual restart + check. |
@@ -61,6 +61,19 @@ grade is code/CI — never present it as working.
   inject + audit + restore, feature builds from empty). Open risk:
   the device may reject a synthesized sqlite manifest on iOS 27
   (the reference engine's domain-registration warning).
+- 2026-12-11: the user sent the WorkSlop package
+  (`WorkSlop-PartialRestore-Paket.zip`, 11 files): partial restore
+  ONLY, no backup session — no AFC backup like Golden Nugget, no
+  pull; the manual photo/video backup already exists separately.
+  The engine was re-ported from the package (IOS27PartialRestore
+  on iOS 27, PartialRestoreEngine on iOS ≤26): legacy MBDB backup
+  synthesized from nothing, Status 2.4 / Manifest 9.1 /
+  SystemDomainsVersion 20.0 on BOTH branches, flat payloads by
+  fileID, Manifest.db removed, domain gate before any device
+  work. The sqlite engine (WSMBFileBlob / WSManifestStore /
+  WSTweakInjector) was deleted. The package's own file warns this
+  MBDB-on-27 method is "a diagnostic switch, not a fix" and
+  "expected to fail at the restore step on a real iOS 27 device".
 
 ## Step 0 — Preparation (test phone if possible)
 
@@ -89,20 +102,24 @@ grade is code/CI — never present it as working.
 - [ ] If it fails: send the Log. Do NOT proceed to Apply until the
       identity read works.
 
-## Step 2 — Synthesized backup (no pull)
+## Step 2 — MBDB synthesis + domain gate (no pull)
 
 - [ ] Apply a feature (e.g. Show Supervision). The Log should show:
-      `iOS 27: synthesizing a partial-restore backup (no device pull)`,
-      then `payloads: N file(s)` and `Injected N file(s) (...)`.
+      `iOS 27: synthesizing an MBDB partial-restore backup (no device pull)`,
+      then `MBDB backup: N row(s), M payload file(s)`.
 - [ ] There must be NO "backup pull" line and NO free-space error —
       the pull is gone. If either appears, the build is stale.
+- [ ] If the Log shows a domain refusal ("partial restore refuses
+      ..."), the feature's payload is in a banned or unknown domain —
+      stop and send the Log.
 
-## Step 3 — Inject + audit (in the Log)
+## Step 3 — Restore (in the Log)
 
-- [ ] Expected Log lines, in order: `payloads: N file(s)`,
-      `Injected N file(s) (...)`, `pre-restore audit: ... — consistent`.
-- [ ] If the audit says INCONSISTENT: stop and send the Log — the
-      engine refuses the restore honestly.
+- [ ] Expected: the restore runs, the device pulls the payload
+      files (served > 0), and the Log ends with "restore finished —
+      restart the iPhone manually".
+- [ ] If the device serves 0 files or refuses: stop and send the
+      Log — the MBDB-on-27 question is answered by this step.
 
 ## Step 4 — Per-feature Apply (one at a time, in order)
 

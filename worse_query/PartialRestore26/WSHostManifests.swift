@@ -16,12 +16,6 @@
 // missing. A restore refuses a backup without them too.
 
 import Foundation
-import SQLite3
-
-/// `SQLITE_TRANSIENT` is a C macro, so the module never sees it. It is `-1`:
-/// the value tells SQLite to copy the bound value. Module-internal so
-/// WSManifestStore can use the same constant.
-let WS_SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 /// Backup-root helpers for the six-feature engine.
 enum WSPaths {
@@ -183,78 +177,6 @@ enum WSHostManifests {
         }
     }
 
-    /// The sqlite `Manifest.db`, which iOS 27 asks the *host* for.
-    ///
-    /// On iOS 27 the device's second DL message is a DownloadFiles
-    /// request for `<udid>/Manifest.db`, and a host that cannot serve
-    /// it fails the request and abandons the transfer before a single
-    /// payload is offered. The schema here is libimobiledevice's
-    /// placeholder, seeded with the Properties the device checks
-    /// (Version 3.3, SystemDomainsVersion 24.0) plus an EMPTY `Files`
-    /// table — so a synthesized backup can be injected straight into
-    /// it with no device pull (partial restore only, user order
-    /// 2026-12-11).
-    static func writeSQLiteManifest(deviceDir: URL, ios27: Bool) throws {
-        guard ios27 else { return }
-        let url = deviceDir.appendingPathComponent("Manifest.db")
-        try? FileManager.default.removeItem(at: url)
-
-        var db: OpaquePointer?
-        guard sqlite3_open(url.path, &db) == SQLITE_OK, let db else {
-            let why = db.map { String(cString: sqlite3_errmsg($0)) } ?? "cannot open"
-            sqlite3_close(db)
-            throw WSError("Manifest.db: \(why)")
-        }
-        defer { sqlite3_close(db) }
-
-        guard sqlite3_exec(db, """
-            PRAGMA journal_mode=DELETE;
-            CREATE TABLE ManifestEntry (
-                domain TEXT,
-                relative_path TEXT,
-                flags INTEGER,
-                file BLOB
-            );
-            CREATE TABLE Files (
-                fileID TEXT PRIMARY KEY,
-                domain TEXT,
-                relativePath TEXT,
-                flags INTEGER,
-                file BLOB
-            );
-            CREATE TABLE Properties (key TEXT PRIMARY KEY, value BLOB);
-            """, nil, nil, nil) == SQLITE_OK else {
-            throw WSError("Manifest.db schema: \(String(cString: sqlite3_errmsg(db)))")
-        }
-
-        let properties: [(String, String)] = [
-            ("Version", "3.3"),
-            ("Date", String(Int(Date().timeIntervalSince1970))),
-            ("SystemDomainsVersion", "24.0"),
-            ("WasPasscodeSet", "false"),
-        ]
-        var insert: OpaquePointer?
-        let prepared = sqlite3_prepare_v2(db, "INSERT INTO Properties (key, value) VALUES (?, ?)",
-                                          -1, &insert, nil)
-        guard prepared == SQLITE_OK, let insert else {
-            throw WSError("Manifest.db properties: \(String(cString: sqlite3_errmsg(db)))")
-        }
-        for (key, value) in properties {
-            sqlite3_reset(insert)
-            sqlite3_clear_bindings(insert)
-            sqlite3_bind_text(insert, 1, key, -1, WS_SQLITE_TRANSIENT)
-            sqlite3_bind_text(insert, 2, value, -1, WS_SQLITE_TRANSIENT)
-            guard sqlite3_step(insert) == SQLITE_DONE else {
-                throw WSError("Manifest.db property \(key): \(String(cString: sqlite3_errmsg(db)))")
-            }
-        }
-
-        var err: UnsafeMutablePointer<CChar>?
-        sqlite3_exec(db, "VACUUM;", nil, nil, &err)
-        sqlite3_free(err)
-    }
-
-    /// Wipe `<backupRoot>/<udid>/` and re-seed the host-side manifests.
     static func reset(backupRoot: URL, udid: String) throws {
         let deviceDir = WSPaths.deviceDir(backupRoot: backupRoot, udid: udid)
         try? FileManager.default.removeItem(at: deviceDir)
