@@ -412,7 +412,7 @@ impl WtBackupDelegate {
     /// MBErrorDomain/205.
     pub(crate) fn cleanup_drained_files(&self) -> usize {
         let paths = match self.drained.lock() {
-            Ok(g) => std::mem::take(&mut *g),
+            Ok(mut g) => std::mem::take(&mut *g),
             Err(_) => return 0,
         };
         let mut removed = 0;
