@@ -74,6 +74,23 @@ grade is code/CI — never present it as working.
   WSTweakInjector) was deleted. The package's own file warns this
   MBDB-on-27 method is "a diagnostic switch, not a fix" and
   "expected to fail at the restore step on a real iOS 27 device".
+- 2026-12-11: the user ordered a 100% port from the reference
+  engine (5 steps: read the full repo, port 100% for the 6
+  features, partial restore only, audit after build down to
+  commas/dots/numbers/bytes, verify 2x) and to FORGET the
+  WorkSlop package entirely. The port (Rust `d88a2e53` +
+  Swift): restore options are now exactly the reference
+  engine's two keys (sparse `to_plist`); payloads are XML
+  plists; the daemon file is written whole (104 allowed keys,
+  remembered selections merged); Enable Thermal writes the
+  whole dict with thermal off (the old delete guard always
+  threw); Delete Supervision writes the reset null (empty XML
+  plist, primary + mirror); Disable OTA is the reference
+  engine's daemon group — the 7-key MobileAsset block is gone
+  (it is not in the reference engine); WebClip stays
+  WorkSlop/Cowabunga Lite. The reference engine's own verdict
+  on this forced branch is unchanged: expected to fail at the
+  restore step on a real iOS 27 device.
 
 ## Step 0 — Preparation (test phone if possible)
 

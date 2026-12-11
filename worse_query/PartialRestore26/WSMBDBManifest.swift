@@ -115,8 +115,8 @@ enum WSMBDBManifest {
     static func fileRow(domain: String, filename: String, contents: Data,
                         owner: (userID: Int, groupID: Int)?, inode: UInt64? = nil,
                         timestamp: UInt32 = UInt32(Date().timeIntervalSince1970)) -> WSMBDBRecord {
-        let userID = UInt32(owner?.userID ?? (domain == "DatabaseDomain" ? 0 : 501))
-        let groupID = UInt32(owner?.groupID ?? (domain == "DatabaseDomain" ? 0 : 501))
+        let userID = UInt32(owner?.userID ?? (domain.hasPrefix("DatabaseDomain") ? 0 : 501))
+        let groupID = UInt32(owner?.groupID ?? (domain.hasPrefix("DatabaseDomain") ? 0 : 501))
         let fileInode = inode ?? UInt64.random(in: 0..<UInt64.max)
         let hash = Data(Insecure.SHA1.hash(data: contents))
         return WSMBDBRecord(domain: domain, filename: filename, link: "",

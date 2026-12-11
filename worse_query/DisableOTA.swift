@@ -4,103 +4,56 @@ import Combine
 
 // MARK: - Disable OTA — partial-restore menu
 //
-// Mechanism (VERIFIED from Nugget source, leminlimez,
-// AGPL-3.0 — Nugget v5.2.0, commit 26e0c50, fresh clone
-// ~/workspace/nugget-verify/, verified 2026-12-10):
-//   TweakID.DisableOTAFile: AdvancedPlistTweak(
-//       FileLocation.ota, { ...7 keys... }, is_risky=True)
-//       — tweak_loader.py:425-437 (load_risky, called for
-//       every version by load_all_tweaks).
-//   FileLocation.ota =
-//       "/var/Managed Preferences/mobile/com.apple.MobileAsset.plist"
-//       — basic_plist_locations.py:31.
-//   device_manager.py get_domain_for_path maps
-//       "/var/Managed Preferences/" ->
-//       "ManagedPreferencesDomain", relative path
-//       "mobile/com.apple.MobileAsset.plist"
-//       (device_manager.py:504).
-//   AdvancedPlistTweak defaults owner/group 501
-//       (tweak_classes.py:69-77), and its apply_tweak
-//       builds a FRESH plist with only the tweak keys
-//       (tweak_classes.py:83-90) — it replaces the whole
-//       on-device com.apple.MobileAsset.plist. That is why
-//       the original-state backup exists.
-//   Nugget's UI: the "Disable OTA" checkbox on the Risky
-//       page (gui/pages/tools/risky.py:13, 24-25).
-//   The 7 keys, verbatim:
-//       "MobileAssetServerURL-com.apple.MobileAsset.MobileSoftwareUpdate.UpdateBrain":
-//           "https://mesu.apple.com/assets/tvOS16DeveloperSeed"
-//       "MobileAssetSUAllowOSVersionChange": false
-//       "MobileAssetSUAllowSameVersionFullReplacement": false
-//       "MobileAssetServerURL-com.apple.MobileAsset.RecoveryOSUpdate":
-//           "https://mesu.apple.com/assets/tvOS16DeveloperSeed"
-//       "MobileAssetServerURL-com.apple.MobileAsset.RecoveryOSUpdateBrain":
-//           "https://mesu.apple.com/assets/tvOS16DeveloperSeed"
-//       "MobileAssetServerURL-com.apple.MobileAsset.SoftwareUpdate":
-//           "https://mesu.apple.com/assets/tvOS16DeveloperSeed"
-//       "MobileAssetAssetAudience":
-//           "65254ac3-f331-4c19-8559-cbe22f5bc1a6"
-//   The update-server URLs are pointed at the tvOS 16
-//   developer seed and OS version changes are disallowed,
-//   so the iPhone is offered no iOS update.
+// Mechanism (100% port from the reference engine — user order
+// 2026-12-11; the reference engine's OTA is its Daemons-page
+// group, NOT a MobileAsset redirect):
+//   Daemon group "OTA" ("Disable OTA Update Services"):
+//       labels: com.apple.mobile.softwareupdated,
+//               com.apple.OTATaskingAgent,
+//               com.apple.softwareupdateservicesd,
+//               com.apple.mobile.NRDUpdated
+//   Written into DatabaseDomain /
+//   com.apple.xpc.launchd/disabled.plist as the whole daemon
+//   dict (every allowed key false, the four OTA labels true),
+//   owner 0/0. Disabling those daemons means the update
+//   services never run, so no iOS update is ever offered.
 //
-//   NOT the Daemons-page OTA toggle: Daemon.OTA
-//   (daemons_tweak.py:5-10) disables four OTA daemons
-//   (com.apple.mobile.softwareupdated,
-//   com.apple.OTATaskingAgent,
-//   com.apple.softwareupdateservicesd,
-//   com.apple.mobile.NRDUpdated) in disabled.plist — a
-//   different mechanism. The "Disable OTA" checkbox is
-//   DisableOTAFile above, and that is what is built here.
+//   REPLACED 2026-12-11: the 7-key MobileAsset block
+//   (redirecting the update check to the tvOS 16 developer
+//   seed) came from desktop Nugget (leminlimez, v5.2.0,
+//   DisableOTAFile) and does NOT exist in the reference
+//   engine. The user's order is a 100% port from the
+//   reference engine, so the daemon group is what ships now.
+//   If the 7-key block is wanted back, that is a deliberate
+//   re-add, not a port fix.
 //
-//   Nugget marks this tweak is_risky=True: it only
-//   applies when risky tweaks are allowed
-//   (tweak_classes.py:83-85). WorkTweaks has no risky
-//   gate; this menu ships on the same terms as Show
-//   Supervision Mode (no HIGH RISK badge specified,
-//   no free-use limit, no premium gate — user order).
-//   Flagged for the coordinator: if a HIGH RISK badge is
-//   wanted for it later, that is builder A's call.
-//
-// Scope (user orders 2026-12-10, same terms as Show
-// Supervision Mode):
+// Scope (user orders, same terms as Show Supervision Mode):
 //   * NO HIGH RISK label, NO 1x free limit, NO
 //     premium-only — built as a normal feature.
-//   * GATED by backups like Disable Thermal: (1) a
-//     photo/video backup AND (2) a backup of the ORIGINAL
-//     OTA state, so it can be reverted later. Same version
-//     split as thermal: photo/video backup required on
-//     iOS 27; original-state backup required on iOS 26/27;
-//     iOS 17/18 open directly. The split is the user's
-//     thermal rule, not a Nugget version gate — load_risky
-//     has no version condition, so the mechanism does not
-//     contradict it.
-//     Caveat on 17/18: without a saved original, a later
-//     revert can only write an empty plist (no override
-//     keys), losing other MobileAsset entries — the same
-//     fallback limitation as Enable Thermal.
+//   * GATED only by the photo/video backup on iOS 27 (the
+//     manual local backup — the partial restore itself
+//     touches no media). There is no per-feature original-
+//     state backup any more: the engine builds from empty,
+//     and a later revert writes the daemon dict with the OTA
+//     labels off (no Enable OTA menu ships yet).
 //   * The iOS 27 all-caps warnings ARE shown: the risk
-//     is a property of partial restore on iOS 27 (Nugget
-//     README:11), not of the tweak. The restore-mode
-//     photo is NOT shown in this menu (fix round 7,
-//     item 3): it was the old bare notch photo, and this
-//     menu shows only the Before/After photos.
+//     is a property of partial restore on iOS 27, not of
+//     the tweak. The restore-mode photo is NOT shown in
+//     this menu (fix round 7, item 3): it was the old bare
+//     notch photo, and this menu shows only the
+//     Before/After photos.
 //     The HIGH RISK badge is NOT shown (not specified).
-//   * No "Enable OTA" revert menu ships in this round:
-//     a future revert menu can restore the saved state
-//     via the legacy target.
 
 // MARK: - Disable OTA menu
 
 /// Normal feature: NO high-risk label, NO free-use limit,
 /// NO premium gate (user order). Gated only by the photo/video
-/// backup on iOS 27. The engine reads the current MobileAsset
-/// plist from the protective backup it pulls at Apply time, so
-/// there is no Backup OTA State box or gate any more. No Nugget
-/// method line in the menu (the credit + license stay in License &
-/// Credits). The device does NOT reboot: after success the
-/// user restarts manually, same as every other partial
-/// restore in this app.
+/// backup on iOS 27. The engine writes the whole daemon dict
+/// (OTA labels on, remembered thermal selection kept) — there
+/// is no per-feature state backup any more. No method line in
+/// the menu (the credit + license stay in License & Credits).
+/// The device does NOT reboot: after success the user restarts
+/// manually, same as every other partial restore in this app.
 struct DisableOTAView: View {
     @EnvironmentObject private var wtLang: WTLangStore
     @StateObject private var lockStore = WSFeatureLockStore()
@@ -114,7 +67,7 @@ struct DisableOTAView: View {
                     Text(wtLang.tr("Stops your iPhone from finding and downloading new iOS software updates."))
                         .font(.subheadline.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(wtLang.tr("The 7 update-check keys are merged into your current software-update file, so your other settings in it are kept."))
+                    Text(wtLang.tr("The OTA update service daemons are disabled, so the iPhone never checks for updates. Your thermal setting is kept when this applies."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -189,16 +142,14 @@ struct DisableOTAView: View {
                 }
             }
             // The photo box shows on iOS 27: Apply needs a photo/video
-            // backup first (the protective pull excludes media by
-            // design). The engine reads the MobileAsset plist from
-            // the protective backup it pulls at Apply time, so there
-            // is no Backup OTA State box or gate any more.
+            // backup first (the manual local backup — the partial
+            // restore itself touches no media).
             WSPhotoBackupBoxView(lockStore: lockStore)
 
             WTSectionCard {
-                // New engine (PartialRestore26): merges the 7 OTA
-                // keys into the pulled MobileAsset plist; an absent
-                // file builds from empty (fresh file, only those keys).
+                // New engine (PartialRestore26): writes the whole
+                // daemon dict (OTA labels on, remembered thermal
+                // kept); an absent file builds from empty.
                 PartialRestoreApplySection(
                     feature: nil,
                     alertTitleKey: "Disable OTA",

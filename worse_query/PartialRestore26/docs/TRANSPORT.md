@@ -48,25 +48,38 @@ App (WSRestoreEngine, Swift)
   manifests itself (Status 2.4, Manifest 9.1,
   SystemDomainsVersion 20.0, the fixed 1336-byte BackupKeyBag)
   plus `Manifest.mbdb` and the payloads flat, named by fileID —
-  the WorkSlop package's method (IOS27PartialRestore on iOS 27,
-  PartialRestoreEngine on iOS ≤26). There is no protective pull
-  any more: the user ordered partial restore only ("ambil partial
-  restore nya aja yang bukan backup nya", 2026-12-11), and the
-  pull's 5 GB free-space gate had just misread the phone as
-  having 0 MB free (it measured a work directory that did not
-  exist yet). A domain gate runs before any device work (banned
+  the reference engine's forced branch ("Force Partial Restore"
+  on iOS 27 = the ordinary iOS 26 partial restore, built from
+  nothing). There is no protective pull any more: the user
+  ordered partial restore only ("ambil partial restore nya aja
+  yang bukan backup nya", 2026-12-11), and the pull's 5 GB
+  free-space gate had just misread the phone as having 0 MB free
+  (it measured a work directory that did not exist yet). A
+  domain gate runs before any device work (banned
   CameraRoll/Media/Health, no AppDomain-*, whitelist of the four
-  tweak domains). Honest risk, from the package's own file: the
-  package calls this MBDB-on-27 method "a diagnostic switch, not
-  a fix" and "expected to fail at the restore step on a real iOS
-  27 device" — the first device test settles it.
+  tweak domains) — a WorkTweaks addition, the reference engine
+  has none. Honest risk, from the reference engine itself: it
+  calls this forced branch "a diagnostic switch, not a fix" and
+  "expected to fail at the restore step on a real iOS 27
+  device" — the first device test settles it.
+- **Payloads.** XML plists, built from empty. The daemon file
+  is written WHOLE (all 104 allowed keys `false`, enabled groups
+  `true`); the last-applied daemon selections are remembered
+  locally so Disable Thermal and Disable OTA never silently
+  undo each other. A delete writes the reference engine's reset
+  null (a valid empty XML plist over the whole file, primary +
+  mirror). Disable OTA is the reference engine's daemon group
+  (four OTA daemons in `disabled.plist`) — the 7-key MobileAsset
+  block is NOT in the reference engine and is gone. WebClip
+  icons stay WorkSlop/Cowabunga Lite (no WebClip code exists in
+  the reference engine).
 - **Merge base — none.** Every feature builds from empty (fresh
   file, only its keys) and the Log says so plainly. There is no
   per-feature Backup step any more — the old Backup Thermal /
   Backup Supervision State / Backup OTA State boxes and gates are
   deleted; only the photo/video backup (iOS 27) remains.
 - **Restore** (`al_pre_restore`): the vendored crate's
-  `restore_from_path` of the pruned + injected backup dir; the
+  `restore_from_path` of the synthesized backup dir; the
   device asks for `<SourceIdentifier>/...` paths and the delegate
   serves them from the device dir (SourceIdentifier = the UDID —
   the GUID in the backup's Info.plist). ShouldReboot is FALSE:
@@ -126,17 +139,18 @@ pairing/certificates message.
   `RemoveItemsNotRestored` (must stay `false` — a synthesized
   backup must never wipe files it does not contain).
 - The device's first DL message during a restore is a DownloadFiles
-  request for `<udid>/Status.plist`; its second asks for
-  `<udid>/Manifest.db`. The host pre-creates both (plus
-  Manifest.plist and Info.plist) before the restore — a host that
-  cannot serve them fails before a single payload is offered.
+  request for `<udid>/Status.plist`; on this branch it then reads
+  `<udid>/Manifest.mbdb` and asks for each payload by its fileID.
+  There is no `Manifest.db` on this branch — it is deleted, and
+  the host must NOT serve one. The host pre-creates Status.plist,
+  Manifest.plist, Info.plist and Manifest.mbdb before the restore.
 
 ## 5. Open unknowns (to be settled by the first device test)
 
 1. **MBDB-on-27 acceptance.** Whether the device accepts a
    restore of a legacy MBDB backup on iOS 27 (Status 2.4 /
-   Manifest 9.1 / SystemDomainsVersion 20.0). The package's own
-   file calls this method "a diagnostic switch, not a fix" and
+   Manifest 9.1 / SystemDomainsVersion 20.0). The reference
+   engine calls this method "a diagnostic switch, not a fix" and
    "expected to fail at the restore step on a real iOS 27
    device". The first device test settles it; a rejection here
    will most likely read as MBErrorDomain/205 or a silent

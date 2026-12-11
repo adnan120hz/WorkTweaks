@@ -62,32 +62,27 @@ struct WSRestoreProgress {
 }
 
 /// Restore options sent with the Restore request.
-/// The conservative sparse-restore set: restore only the files in
-/// the backup, do not wipe anything the backup does not contain, and
-/// do NOT ask the device to reboot — the user restarts manually.
+/// Exactly the reference engine's option set: ONLY
+/// `RestoreShouldReboot` and `RestoreSystemFiles` — the other
+/// three keys are ABSENT from the plist, not defaulted. The Rust
+/// FFI's `RestoreOptions.sparse` makes `to_plist` emit exactly
+/// those two keys; the full restore path never sets it, so its
+/// 5-key plist is unchanged. No reboot — the user restarts manually.
 struct WSRestoreOptions {
     /// Restore system-domain files (the plist locations used here).
     var systemFiles = true
     /// False: the device does not reboot after the restore; the user
     /// restarts manually (the menus say so).
     var shouldReboot = false
-    /// Do not copy files the device does not ask for.
-    var dontCopy = true
-    /// Keep the device's settings that the backup does not touch.
-    var preserveSettings = true
-    /// MUST stay false: a pruned backup must never wipe files it
-    /// does not contain.
-    var removeItemsNotRestored = false
+    /// Sparse (partial) restore: emit only the two keys above.
+    var sparse = true
 
-    /// JSON the Rust FFI's parse_restore_options accepts (Restore*
-    /// keys — the same keys the full restore sends).
+    /// JSON the Rust FFI's parse_restore_options accepts.
     var restoreOptionsJSON: String {
-        let dict: [String: Bool] = [
+        let dict: [String: Any] = [
             "RestoreSystemFiles": systemFiles,
             "RestoreShouldReboot": shouldReboot,
-            "RestoreDontCopyBackup": dontCopy,
-            "RestorePreserveSettings": preserveSettings,
-            "RemoveItemsNotRestored": removeItemsNotRestored,
+            "sparse": sparse,
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: dict),
               let json = String(data: data, encoding: .utf8) else {
@@ -192,6 +187,17 @@ final class WSRestoreEngine {
             try applyIOS27(feature: feature, device: device, deviceDir: deviceDir, options: options)
         } else {
             try applyLegacy(feature: feature, device: device, deviceDir: deviceDir, options: options)
+        }
+
+        // Success: remember the daemon selection this Apply just
+        // wrote, so the next daemon-file write merges it in instead
+        // of silently undoing it (see WSDaemonState). Only the
+        // daemon features touch this state.
+        switch feature.id {
+        case "disable-thermal": WSDaemonState.thermalOn = true
+        case "enable-thermal": WSDaemonState.thermalOn = false
+        case "block-ota": WSDaemonState.otaOn = true
+        default: break
         }
 
         log("restore finished — restart the iPhone manually for the change to take effect")
