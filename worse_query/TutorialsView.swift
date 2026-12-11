@@ -1,17 +1,26 @@
 import SwiftUI
+import AVKit
 
 // MARK: - Tutorials
 //
 // Two step-by-step installation guides (A and B: the desktop route
 // via iLoader and the on-device route via Signed Apps, the companion
-// signer app) plus the Siri AI guide (C). Reachable from the Welcome
-// screen, the unsupported screen, and the Tweaks tab toolbar.
+// signer app) plus the Siri AI guide (C) and the VPN guide (D:
+// WireGuard Loopback tunnel, with a bundled video). Reachable from
+// the Welcome screen, the unsupported screen, and the Tweaks tab
+// toolbar.
 //
 // Since v3.8 the page renders as Liquid Glass cards (WTGlassPage),
 // like every other page — the guides' text is unchanged.
 
 struct TutorialsView: View {
     @EnvironmentObject private var wtLang: WTLangStore
+
+    /// The bundled VPN tutorial video (vpn-loopback.mp4), created
+    /// once when the page appears. Nil when the resource is
+    /// missing — Guide D then shows its steps only, never a
+    /// broken player.
+    @State private var vpnPlayer: AVPlayer?
 
     var body: some View {
         WTGlassPage {
@@ -91,6 +100,38 @@ struct TutorialsView: View {
                 .padding(.vertical, 4)
             }
 
+            WTSectionCard(header: wtLang.tr("Guide D — VPN (WireGuard Loopback tunnel)"), footer: wtLang.tr("Already have LocalDevVPN installed? Connecting it works too — Loopback is the replacement now that Local Dev VPN is gone from the App Store.")) {
+                VStack(alignment: .leading, spacing: 0) {
+                    // Bundled tutorial video (vpn-loopback.mp4,
+                    // offline from the app bundle). Hidden entirely
+                    // when the resource is missing — steps only.
+                    if let vpnPlayer {
+                        VideoPlayer(player: vpnPlayer)
+                            .frame(height: 300)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .padding(.horizontal, 14)
+                            .padding(.top, 10)
+                    }
+                    Text(wtLang.tr("WorkTweaks needs the local VPN tunnel for pairing, Airlift and partial restore."))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                        .padding(.top, 10)
+                    VStack(alignment: .leading, spacing: 0) {
+                        headedStep(1, wtLang.tr("Install WireGuard"), wtLang.tr("Get WireGuard free from the App Store."))
+                        Divider().padding(.leading, 14)
+                        headedStep(2, wtLang.tr("Download Loopback.conf"), wtLang.tr("Open the E-Sign page on applejr.net, tap Loopback.conf and then Download. The file lands in Downloads."))
+                        Divider().padding(.leading, 14)
+                        headedStep(3, wtLang.tr("Turn on Wi-Fi and Developer Mode"), wtLang.tr("Settings → Privacy & Security → Developer Mode → On, and make sure Wi-Fi is on."))
+                        Divider().padding(.leading, 14)
+                        headedStep(4, wtLang.tr("Import the tunnel into WireGuard"), wtLang.tr("Open WireGuard, tap + → Create from file or archive, open Downloads (or Recents) and choose Loopback.conf, then tap Allow to add the VPN."))
+                        Divider().padding(.leading, 14)
+                        headedStep(5, wtLang.tr("Turn on Loopback"), wtLang.tr("The Loopback tunnel appears in WireGuard — flip its switch on. WorkTweaks can now reach the local tunnel."))
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+
             WTSectionCard(header: wtLang.tr("Good to Know")) {
                 VStack(alignment: .leading, spacing: 0) {
                     note(wtLang.tr("The original identifiers are already registered to another developer account, which is why the Team ID suffix is required."))
@@ -104,6 +145,12 @@ struct TutorialsView: View {
         }
         .navigationTitle(wtLang.tr("Tutorials"))
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if vpnPlayer == nil,
+               let url = Bundle.main.url(forResource: "vpn-loopback", withExtension: "mp4") {
+                vpnPlayer = AVPlayer(url: url)
+            }
+        }
     }
 
     // MARK: Rows
@@ -127,6 +174,33 @@ struct TutorialsView: View {
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
                 extra()
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+    }
+
+    /// A numbered step with a bold head line and a body line
+    /// underneath (Guide D), same row layout as step(_:_:).
+    private func headedStep(_ number: Int, _ head: String, _ body: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(Color.accentColor)
+                    .frame(width: 26, height: 26)
+                Text("\(number)")
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(.white)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(head)
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(body)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
