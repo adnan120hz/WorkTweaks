@@ -174,6 +174,41 @@ pub unsafe extern "C" fn al_backup_start(
     }
 }
 
+/// Selective (protective) backup pull for the six-feature engine.
+/// BLOCKS — run off the main thread. Same arguments and result shape
+/// as `al_backup_start`; the result JSON additionally carries `kept` /
+/// `drained` filter counts. The delegate runs the mid-stream keep-set
+/// filter (photos, videos, keychain and app containers are drained,
+/// never written) and answers the device's free-space check with the
+/// volume's capacity, so the pull starts on a phone whose free space
+/// is smaller than the whole backup set.
+/// # Safety
+/// All pointer arguments must be null or valid for their documented use.
+#[no_mangle]
+pub unsafe extern "C" fn al_protective_backup_start(
+    pairing_path: *const c_char,
+    backup_root: *const c_char,
+    log_cb: connect::ALLogCallback,
+    ctx: *mut c_void,
+    progress_cb: ALBackupProgressCb,
+    progress_ctx: *mut c_void,
+    out_json: *mut *mut c_char,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        backup::protective_backup_start(pairing_path, backup_root, log_cb, ctx, progress_cb, progress_ctx, out_json, out_error)
+    }));
+    match res {
+        Ok(rc) => rc,
+        Err(e) => {
+            if !out_error.is_null() {
+                *out_error = ffi_util::cstr(format!("Rust panic in al_protective_backup_start: {e:?}"));
+            }
+            1
+        }
+    }
+}
+
 /// Request cancellation of a running backup/restore. The delegate still
 /// aborts at the next file boundary, but a run blocked waiting for the
 /// next DL message now also unblocks at once: the cancel wakes the

@@ -52,6 +52,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::Mutex;
 
 use idevice::services::lockdown::LockdownClient;
 use idevice::services::mobilebackup2::{
@@ -138,9 +139,192 @@ fn statfs_free(path: &Path) -> Option<u64> {
     Some((st.f_bavail as u64).saturating_mul(bsize as u64))
 }
 
+/// Total capacity in bytes of the volume containing `path`, walking up
+/// to the nearest existing ancestor. Same fallback as free space.
+///
+/// A selective (filtered) backup answers the device's free-space check
+/// with this number instead of the free bytes: the plan is data that
+/// already occupies this very volume, so a plan larger than free space
+/// is normal — the mid-stream filter drains most of it and only the
+/// keep-set is ever written. Reporting free space makes the device
+/// refuse a backup that would have written a few hundred MB
+/// (MBErrorDomain/105). See `WtBackupDelegate::get_free_disk_space`.
+#[cfg(unix)]
+fn statfs_capacity(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let cpath = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::statfs(cpath.as_ptr(), &mut st) };
+    if rc != 0 {
+        return None;
+    }
+    let bsize = st.f_bsize as i64;
+    if bsize <= 0 {
+        return None;
+    }
+    Some((st.f_blocks as u64).saturating_mul(bsize as u64))
+}
+
+pub(crate) fn volume_capacity(path: &Path) -> u64 {
+    let mut cur = Some(path);
+    while let Some(p) = cur {
+        if let Some(bytes) = statfs_capacity(p) {
+            return bytes;
+        }
+        cur = p.parent();
+    }
+    FREE_DISK_SPACE_FALLBACK
+}
+
 #[cfg(not(unix))]
 fn statfs_free(_path: &Path) -> Option<u64> {
     None
+}
+
+#[cfg(not(unix))]
+fn statfs_capacity(_path: &Path) -> Option<u64> {
+    None
+}
+
+// ---------------------------------------------------------------------------
+// Protective (selective) keep-set — mid-stream filter
+// ---------------------------------------------------------------------------
+//
+// Ported from the reference's ProtectiveBackup keep-set (device-side
+// upload names): backup metadata files are always kept; SystemPreferences
+// and Messages domains are kept whole; the HomeDomain prefixes below
+// (Apple ID, SpringBoard, Control Center, Shortcuts, WebClips, WebApp,
+// WebKit website data, AddressBook) are kept; everything else — photos,
+// videos, keychain, app containers — is drained mid-stream and never
+// written to disk. The manifest-row predicate that drives the prune is
+// the Swift twin of this (WSProtectiveBackup.keepsRow); the two are not
+// interchangeable — this one matches upload names, that one matches
+// (domain, relativePath) rows.
+//
+// WorkTweaks extension (not in the reference's keep-set): the six
+// features' own files are ALSO kept, so the engine can merge into the
+// device's current content instead of writing a fresh file blindly:
+// DatabaseDomain's disabled.plist, ManagedPreferencesDomain's
+// springboard + MobileAsset plists, and the HomeDomain WebClips tree.
+// Those domains are small preference files — no media — so keeping
+// them whole costs nothing.
+
+/// Backup metadata files, always preserved (the device uploads these
+/// in the same stream; without them the backup is un-restorable).
+fn is_metadata_file(name: &str) -> bool {
+    let base = name.rsplit('/').next().unwrap_or(name);
+    matches!(
+        base,
+        "Info.plist"
+            | "Manifest.plist"
+            | "Manifest.db"
+            | "Manifest.db-shm"
+            | "Manifest.db-wal"
+            | "Status.plist"
+    )
+}
+
+/// Normalize a device-side name: backslashes to slashes, no leading
+/// slashes. The upload stream's exact spelling is only observable on
+/// device, so both filter inputs are normalized the same way.
+fn norm_device_name(name: &str) -> String {
+    let mut s = name.replace('\\', "/");
+    while let Some(stripped) = s.strip_prefix('/') {
+        s = stripped.to_string();
+    }
+    s
+}
+
+fn domain_match(name: &str, domain: &str) -> bool {
+    name == domain || name.starts_with(&format!("{domain}/"))
+}
+
+/// Strip iOS 27's `b/<n>/` or `.b/<n>/` root so the same rules apply
+/// to the raw tree layout.
+fn strip_ios27_root(name: &str) -> String {
+    for prefix in ["b", ".b"] {
+        if let Some(rest) = name.strip_prefix(&format!("{prefix}/")) {
+            if let Some(slash) = rest.find('/') {
+                let seg = &rest[..slash];
+                if seg.parse::<u64>().is_ok() {
+                    return rest[slash + 1..].to_string();
+                }
+            }
+        }
+    }
+    name.to_string()
+}
+
+fn tree_match(name: &str, trees: &[&str]) -> bool {
+    let stripped = strip_ios27_root(name);
+    trees
+        .iter()
+        .any(|t| stripped == *t || stripped.starts_with(&format!("{t}/")))
+}
+
+fn path_match(name: &str, path: &str) -> bool {
+    if name == path || name.starts_with(&format!("{path}/")) {
+        return true;
+    }
+    if name == format!("HomeDomain/{path}") || name.starts_with(&format!("HomeDomain/{path}/")) {
+        return true;
+    }
+    tree_match(name, &[path])
+}
+
+/// The reference's keep-set, applied to one device-side upload name.
+fn is_protective_file(name: &str) -> bool {
+    let name = norm_device_name(name);
+    if is_metadata_file(&name) {
+        return true;
+    }
+    if domain_match(&name, "SystemPreferencesDomain") || domain_match(&name, "MessagesDomain") {
+        return true;
+    }
+    if tree_match(
+        &name,
+        &["Library/Messages", "Library/SMS", "Library/MessagesMetaData"],
+    ) {
+        return true;
+    }
+    const HOME_PREFIXES: &[&str] = &[
+        "Library/Accounts",
+        "Library/ConfigurationProfiles",
+        "Library/Preferences",
+        "Library/SpringBoard",
+        "Library/ControlCenter",
+        "Library/Shortcuts",
+        "Library/WebClips",
+        "Library/WebApp",
+        "Library/WebKit/WebsiteData",
+        "Library/AddressBook",
+    ];
+    HOME_PREFIXES.iter().any(|p| path_match(&name, p))
+}
+
+/// WorkTweaks extension: the six features' own files, kept whole so
+/// the engine can merge into the device's current content.
+fn is_feature_file(name: &str) -> bool {
+    let name = norm_device_name(name);
+    name.starts_with("DatabaseDomain/")
+        || name.starts_with("ManagedPreferencesDomain/")
+        || name.starts_with("HomeDomain/Library/WebClips/")
+}
+
+/// One filter decision for the (device_name, file_name) pair the
+/// upload stream hands the delegate. Keep when either input matches
+/// — the exact split between the two strings is only observable on
+/// device, and keeping a file the run did not have to keep is
+/// harmless while dropping one the device expects is what produces
+/// MBErrorDomain/205.
+fn protective_keep(device_name: &str, file_name: &str) -> bool {
+    if is_metadata_file(file_name) || is_metadata_file(device_name) {
+        return true;
+    }
+    is_protective_file(device_name)
+        || is_protective_file(file_name)
+        || is_feature_file(device_name)
+        || is_feature_file(file_name)
 }
 
 // ---------------------------------------------------------------------------
@@ -174,6 +358,18 @@ pub struct WtBackupDelegate {
     /// `None` for backup: paths are used as-is.
     remap_from: Option<String>,
     remap_to: Option<String>,
+    /// Selective (protective) backup: the mid-stream filter is on.
+    /// Only set for `al_protective_backup_start` — a full backup keeps
+    /// this false and answers free space honestly.
+    selective: bool,
+    /// 0-byte stand-ins left by the filter, for post-exchange cleanup.
+    drained: Mutex<Vec<PathBuf>>,
+    /// Filter accounting, for the run summary.
+    filter_kept: AtomicU32,
+    filter_dropped: AtomicU32,
+    /// First filter decisions (device_name, file_name, keep), for the
+    /// Log — the upload stream's naming is only observable on device.
+    filter_sample: Mutex<Vec<(String, String, bool)>>,
 }
 
 unsafe impl Send for WtBackupDelegate {}
@@ -192,7 +388,69 @@ impl WtBackupDelegate {
             bytes_total: AtomicU64::new(0),
             remap_from: None,
             remap_to: None,
+            selective: false,
+            drained: Mutex::new(Vec::new()),
+            filter_kept: AtomicU32::new(0),
+            filter_dropped: AtomicU32::new(0),
+            filter_sample: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Enable the selective (protective) filter: capacity free-space
+    /// answers + the mid-stream keep-set. Only for the protective pull.
+    pub(crate) fn with_selective(mut self) -> Self {
+        self.selective = true;
+        self
+    }
+
+    /// Remove the 0-byte stand-ins the filter left, best effort. Only
+    /// files that are still 0 bytes are removed — a real file is never
+    /// deleted by mistake. Returns how many were removed. Run after the
+    /// backup exchange ends and before any manifest prune: a stand-in
+    /// left in place would make the prune keep a row whose payload is
+    /// empty, and the device would answer the later restore with
+    /// MBErrorDomain/205.
+    pub(crate) fn cleanup_drained_files(&self) -> usize {
+        let paths = match self.drained.lock() {
+            Ok(g) => std::mem::take(&mut *g),
+            Err(_) => return 0,
+        };
+        let mut removed = 0;
+        for p in paths {
+            let is_empty = fs::metadata(&p).map(|m| m.len() == 0).unwrap_or(false);
+            if is_empty && fs::remove_file(&p).is_ok() {
+                removed += 1;
+            }
+        }
+        removed
+    }
+
+    /// One-line filter summary for the run log.
+    pub(crate) fn filter_summary(&self) -> String {
+        format!(
+            "protective filter: kept {} file(s), drained {} file(s)",
+            self.filter_kept.load(Ordering::Relaxed),
+            self.filter_dropped.load(Ordering::Relaxed)
+        )
+    }
+
+    /// The first filter decisions, for the Log.
+    pub(crate) fn filter_sample_lines(&self) -> Vec<String> {
+        let sample = match self.filter_sample.lock() {
+            Ok(g) => g.clone(),
+            Err(_) => return Vec::new(),
+        };
+        sample
+            .into_iter()
+            .map(|(d, f, keep)| {
+                format!(
+                    "filter: {} | {} -> {}",
+                    d,
+                    f,
+                    if keep { "keep" } else { "drain" }
+                )
+            })
+            .collect()
     }
 
     /// Enable the restore path remap: paths whose backup-dir component is
@@ -253,7 +511,50 @@ impl WtBackupDelegate {
 
 impl BackupDelegate for WtBackupDelegate {
     fn get_free_disk_space(&self, path: &Path) -> u64 {
-        free_disk_space(&self.remap_path(path))
+        let remapped = self.remap_path(path);
+        if self.selective {
+            // A selective run answers with the volume's CAPACITY, not
+            // its free bytes: the plan is data that already occupies
+            // this very volume, so a plan larger than free space is
+            // normal — the mid-stream filter drains most of it and
+            // only the keep-set is ever written. Reporting free space
+            // makes the device refuse with MBErrorDomain/105 before
+            // streaming a single file. Capacity is the honest ceiling:
+            // plan <= used < capacity, so the check passes while
+            // staying far below a 1 TiB fiction.
+            let free = free_disk_space(&remapped);
+            let total = volume_capacity(&remapped);
+            return free.max(total);
+        }
+        free_disk_space(&remapped)
+    }
+
+    fn should_preserve(&self, device_name: &str, file_name: &str) -> bool {
+        if !self.selective {
+            return true;
+        }
+        let keep = protective_keep(device_name, file_name);
+        if keep {
+            self.filter_kept.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.filter_dropped.fetch_add(1, Ordering::Relaxed);
+        }
+        if let Ok(mut sample) = self.filter_sample.lock() {
+            if sample.len() < 25 {
+                sample.push((
+                    device_name.to_string(),
+                    file_name.to_string(),
+                    keep,
+                ));
+            }
+        }
+        keep
+    }
+
+    fn note_drained_file(&self, path: &Path) {
+        if let Ok(mut drained) = self.drained.lock() {
+            drained.push(path.to_path_buf());
+        }
     }
 
     fn open_file_read<'a>(
@@ -814,6 +1115,106 @@ async fn backup_run(
     .map_err(|e| format!("encode result JSON: {e}"))
 }
 
+/// Selective (protective) backup pull for the six-feature engine:
+/// same exchange as [`backup_run`], but the delegate runs the
+/// mid-stream keep-set filter and answers the device's free-space
+/// check with the volume's capacity.
+///
+/// The pull exists for two jobs, and only the first is about data:
+/// it is what triggers the device's Trust / backup-password dialog
+/// and establishes an authorized mobilebackup2 session (without it
+/// iOS 27 refuses the later restore from an un-authorized session),
+/// and it is what hands the engine the device's REAL `Manifest.db`
+/// — a synthesized sqlite manifest is rejected on iOS 27 because
+/// the real one carries the device's own domain registration.
+/// The Swift side prunes the pulled backup to the keep-set, injects
+/// the feature's rows, and restores the result.
+async fn protective_backup_run(
+    pairing_path: String,
+    backup_root: String,
+    logger: &Logger,
+    progress_cb: ALBackupProgressCb,
+    progress_ctx: *mut c_void,
+) -> Result<String, String> {
+    BACKUP_CANCEL.store(false, Ordering::SeqCst);
+    idevice::reset_dl_read_cancel();
+    let pairing_bytes = fs::read(&pairing_path)
+        .map_err(|e| format!("Failed to read pairing file at {pairing_path}: {e}"))?;
+    let mut tunnel = connect_tunnel(&pairing_bytes, logger).await?;
+
+    // 1. Lockdown identity + WillEncrypt pre-check (same as a full backup).
+    let (info, will_encrypt) = gather_device_info(&mut tunnel, logger).await?;
+    if will_encrypt {
+        return Err("Backup encryption is enabled on this device (lockdown com.apple.mobile.backup WillEncrypt=true). Disable encrypted backups in Finder/iTunes (uncheck 'Encrypt local backup') and try again — this build supports unencrypted backups only.".into());
+    }
+    logger.log(format!("protective backup: device {} ({})", info.device_name.clone().unwrap_or_default(), info.udid));
+
+    // 2. Info.plist BEFORE backup_from_path (same as a full backup).
+    // The Swift side already wrote the host manifests (Status.plist /
+    // Manifest.plist / Manifest.db placeholder) into the device dir;
+    // this overwrites Info.plist with the real lockdown values.
+    let backup_root_path = Path::new(&backup_root);
+    let backup_dir = write_info_plist(backup_root_path, &info)?;
+    logger.log(format!("protective backup: Info.plist written to {}", backup_dir.display()));
+
+    // 3. mobilebackup2 DL loop with the selective delegate.
+    logger.log("protective backup: connecting mobilebackup2 service...");
+    let mut client = connect_mobilebackup2(&mut tunnel, &info.udid, logger).await?;
+    logger.log("protective backup: mobilebackup2 handshake ok, sending Backup request...");
+    let delegate = WtBackupDelegate::new(progress_cb, progress_ctx, "backup").with_selective();
+    let res = client
+        .backup_from_path(backup_root_path, Some(&info.udid), None, &delegate)
+        .await;
+    // Stand-ins out BEFORE the prune, on every path: a stand-in left
+    // in place would make the prune keep a row whose payload is empty.
+    let cleaned = delegate.cleanup_drained_files();
+    logger.log(delegate.filter_summary());
+    if cleaned > 0 {
+        logger.log(format!("protective backup: removed {cleaned} drained stand-in(s)"));
+    }
+    for line in delegate.filter_sample_lines() {
+        logger.log(line);
+    }
+    match res {
+        Ok(final_dict) => {
+            let code = final_dict
+                .as_ref()
+                .and_then(|d| d.get("ErrorCode"))
+                .and_then(|v| v.as_unsigned_integer());
+            logger.log(format!(
+                "protective backup: DL loop ended, final ErrorCode={}",
+                code.map(|c| c.to_string())
+                    .unwrap_or_else(|| "none".to_string())
+            ));
+            check_final_dict(final_dict)?;
+        }
+        Err(e) => {
+            logger.log(format!("protective backup: DL loop failed: {e:?}"));
+            if cancel_requested() {
+                return Err("protective backup cancelled".to_string());
+            }
+            let dbg = format!("{e:?}");
+            if dbg.contains(idevice::DL_READ_TIMEOUT_MSG) {
+                return Err("protective backup interrupted: timed out waiting for data from the iPhone (no data for 10 minutes — the iPhone may be locked or waiting for the passcode)".to_string());
+            }
+            return Err(format!("protective backup failed: {dbg}"));
+        }
+    }
+    verify_finished_status(&backup_dir)?;
+
+    let (files, bytes) = dir_stats(&backup_dir);
+    logger.log(format!("protective backup: finished ({files} files, {bytes} bytes)"));
+    serde_json::to_string(&serde_json::json!({
+        "udid": info.udid,
+        "backup_dir": backup_dir.to_string_lossy(),
+        "files": files,
+        "bytes": bytes,
+        "kept": delegate.filter_kept.load(Ordering::Relaxed),
+        "drained": delegate.filter_dropped.load(Ordering::Relaxed),
+    }))
+    .map_err(|e| format!("encode result JSON: {e}"))
+}
+
 pub(crate) fn parse_restore_options(json: &str) -> Result<RestoreOptions, String> {
     if json.trim().is_empty() {
         return Ok(RestoreOptions::default());
@@ -1041,6 +1442,64 @@ pub unsafe fn backup_start(
     let res = crate::ffi_util::run_with_large_stack("al_backup_start", move || {
         let logger = Logger::new(log_cb, ctx_usize as *mut c_void);
         crate::runtime::run_sync_local(backup_run(
+            pairing_path,
+            backup_root,
+            &logger,
+            progress_cb,
+            progress_ctx_usize as *mut c_void,
+        ))
+    });
+    match res {
+        Ok(Ok(json)) => {
+            if !out_json.is_null() {
+                *out_json = cstr(json);
+            }
+            0
+        }
+        Ok(Err(e)) => {
+            if !out_error.is_null() {
+                *out_error = cstr(e);
+            }
+            1
+        }
+        Err(panic_msg) => {
+            if !out_error.is_null() {
+                *out_error = cstr(panic_msg);
+            }
+            1
+        }
+    }
+}
+
+/// `al_protective_backup_start` implementation — the selective pull
+/// for the six-feature engine. Same signature and result shape as
+/// `backup_start`, plus `kept` / `drained` counts in the result JSON.
+pub unsafe fn protective_backup_start(
+    pairing_path: *const c_char,
+    backup_root: *const c_char,
+    log_cb: ALLogCallback,
+    ctx: *mut c_void,
+    progress_cb: ALBackupProgressCb,
+    progress_ctx: *mut c_void,
+    out_json: *mut *mut c_char,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    if out_json.is_null() && out_error.is_null() {
+        return 2;
+    }
+    let pairing_path = opt_str(pairing_path, "airlift_pairing.plist");
+    let backup_root = opt_str(backup_root, "");
+    let ctx_usize = ctx as usize;
+    let progress_ctx_usize = progress_ctx as usize;
+    if backup_root.is_empty() {
+        if !out_error.is_null() {
+            *out_error = cstr("backup_root must not be empty");
+        }
+        return 1;
+    }
+    let res = crate::ffi_util::run_with_large_stack("al_protective_backup_start", move || {
+        let logger = Logger::new(log_cb, ctx_usize as *mut c_void);
+        crate::runtime::run_sync_local(protective_backup_run(
             pairing_path,
             backup_root,
             &logger,

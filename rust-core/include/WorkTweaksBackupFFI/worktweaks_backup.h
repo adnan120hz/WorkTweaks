@@ -101,6 +101,23 @@ int32_t al_backup_start(const char *pairing_path,
 // Safe to call from any thread, including the progress callback.
 void al_backup_cancel(void);
 
+// Selective (protective) backup pull for the six-feature engine.
+// Same arguments and result shape as `al_backup_start`; the result JSON
+// additionally carries `kept` / `drained` filter counts. The delegate runs
+// the mid-stream keep-set filter (photos, videos, keychain and app
+// containers are drained, never written to disk) and answers the device's
+// free-space check with the volume's capacity, so the pull starts on a
+// phone whose free space is smaller than the whole backup set.
+// Fails fast on encrypted backups, like `al_backup_start`.
+int32_t al_protective_backup_start(const char *pairing_path,
+                                   const char *backup_root,
+                                   ALLogCallback log_cb,
+                                   void *ctx,
+                                   ALBackupProgressCb progress_cb,
+                                   void *progress_ctx,
+                                   char **out_json,
+                                   char **out_error);
+
 // List backups under `backup_root`. Local only — no device connection.
 // `out_json` — JSON array of
 // {"udid","device_name","product_version","date","bytes","finished"};

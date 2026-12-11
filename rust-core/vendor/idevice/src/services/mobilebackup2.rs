@@ -42,6 +42,25 @@ pub trait BackupDelegate: Send + Sync {
     /// Returns the available disk space in bytes for the volume containing `path`.
     fn get_free_disk_space(&self, path: &Path) -> u64;
 
+    /// Optional mid-stream backup filter. Called for each file the device
+    /// streams during a backup, with the device-side (directory, file)
+    /// names from the upload stream. Return false to drain the payload
+    /// instead of storing it: the caller leaves a 0-byte stand-in at the
+    /// file's host path (so the device's final manifest-vs-tree
+    /// validation does not end the run with MBErrorDomain/205) and the
+    /// bytes are discarded. Default preserves everything.
+    ///
+    /// The drain path must consume exactly the same bytes as the store
+    /// path — any deviation desyncs every subsequent file.
+    fn should_preserve(&self, _device_name: &str, _file_name: &str) -> bool {
+        true
+    }
+
+    /// Record that a drained (filtered-out) file left a 0-byte stand-in
+    /// at `path`. The stand-ins are removed once the backup exchange is
+    /// over, before any manifest prune runs. Default is a no-op.
+    fn note_drained_file(&self, _path: &Path) {}
+
     /// Open an existing file for reading.
     #[allow(clippy::type_complexity)]
     fn open_file_read<'a>(
@@ -1219,7 +1238,7 @@ impl MobileBackup2Client {
             if dlen == 0 {
                 break;
             }
-            let _dname = self.read_exact_string(dlen as usize).await?;
+            let dname = self.read_exact_string(dlen as usize).await?;
 
             // Receive file name
             let flen = self.read_be_u32().await?;
@@ -1233,6 +1252,13 @@ impl MobileBackup2Client {
                 let _ = delegate.create_dir_all(parent).await;
             }
 
+            // Mid-stream filter: a file the delegate declines is drained
+            // (bytes still consumed, exactly as the store path) into a
+            // sink, with a 0-byte stand-in left at the host path so the
+            // device's final manifest-vs-tree check still passes. The
+            // stand-in is removed after the exchange, before the prune.
+            let keep = delegate.should_preserve(&dname, &fname);
+
             // Read first code+data block
             let mut nlen = self.read_be_u32().await?;
             if nlen == 0 {
@@ -1242,7 +1268,15 @@ impl MobileBackup2Client {
 
             // Remove existing file and create new one
             let _ = delegate.remove(&dst).await;
-            let mut file = delegate.create_file_write(&dst).await?;
+            let mut file: Box<dyn Write + Send> = if keep {
+                delegate.create_file_write(&dst).await?
+            } else {
+                // Stand-in: an empty file at the expected path, then
+                // drain the payload blocks into the sink.
+                let _ = delegate.create_file_write(&dst).await?;
+                delegate.note_drained_file(&dst);
+                Box::new(std::io::sink())
+            };
 
             // Receive file data blocks
             while code == DL_CODE_FILE_DATA {
