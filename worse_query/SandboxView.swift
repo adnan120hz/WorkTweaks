@@ -548,7 +548,7 @@ struct SandboxView: View {
                             RepositoryView()
                         }
                         Divider().padding(.leading, 14)
-                        utilityRow(lang.tr("Deploy Package File Subscriptions"), systemImage: "shippingbox.fill") {
+                        utilityRow("Plus", systemImage: "shippingbox.fill") {
                             DeployPackageFileSubscriptionsView()
                         }
                         Divider().padding(.leading, 14)

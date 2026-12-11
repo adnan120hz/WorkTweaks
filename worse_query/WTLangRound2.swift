@@ -117,9 +117,6 @@ extension WTStrings {
         "As App Clips marks the bookmarks as App Clips instead of WebClips.": "Sebagai App Clips menandai bookmark sebagai App Clips, bukan WebClips.",
         "Backup OTA State": "Cadangan Status OTA",
         "Beta Tester": "Penguji Beta",
-        "Deploy Package File Subscriptions": "Langganan File Deploy Paket",
-        "Deploy Package File Subscriptions are Premium-only — subscribers get every new game and camera package.": "Langganan File Deploy Paket khusus Premium — pelanggan mendapatkan setiap paket game dan kamera baru.",
-        "Deploy Package File Subscriptions are for Premium subscribers only.": "Langganan File Deploy Paket hanya untuk pelanggan Premium.",
         "Deselect all": "Batalkan semua pilihan",
         "Disable OTA": "Nonaktifkan OTA",
         "Disable OTA is locked": "Nonaktifkan OTA terkunci",
@@ -169,7 +166,9 @@ extension WTStrings {
         "Airlift deploys left: %d of 12": "Deploy Airlift tersisa: %d dari 12",
         "Already paid?": "Sudah bayar?",
         "Code bound to %@": "Kode terikat ke %@",
-        "Deploy Package File Subscriptions are for Plus and Pro subscribers only.": "Langganan File Deploy Paket hanya untuk pelanggan Plus dan Pro.",
+        "Plus repo — Deploy packages, game and camera tweaks. Plus and Pro subscribers can install them.": "Repo Plus — Deploy Paket, tweak game dan kamera. Pelanggan Plus dan Pro dapat menginstalnya.",
+        "Plus repo is for Plus and Pro subscribers only.": "Repo Plus hanya untuk pelanggan Plus dan Pro.",
+        "The Plus repo is for Plus and Pro subscribers only. Get a subscription to install them.": "Repo Plus hanya untuk pelanggan Plus dan Pro. Dapatkan langganan untuk menginstalnya.",
         "Deploy via normal needs a Plus or Pro subscription.": "Deploy via normal butuh langganan Plus atau Pro.",
         "Disable Thermal is free 1 time. Plus gives 3 more uses; Pro is unlimited.": "Disable Thermal gratis 1 kali. Plus memberi 3 kali lagi; Pro tanpa batas.",
         "Do you Want Subscriptions And Get All Feature Without limit?": "Mau Berlangganan dan Mendapatkan Semua Fitur Tanpa Batas?",
@@ -210,6 +209,11 @@ extension WTStrings {
         "You have used all your iOS 18 Icon uses. Upgrade to Pro for unlimited use.": "Kamu sudah memakai semua jatah Ikon iOS 18. Upgrade ke Pro untuk penggunaan tanpa batas.",
         "You've used your 2 free Deploy via Airlift uses — get a subscription to keep deploying.": "Kamu sudah memakai 2 kali Deploy gratis via Airlift — berlangganan untuk lanjut deploy.",
         "Your subscription": "Langganan Anda",
+        "Pro Repo": "Repo Pro",
+        "Pro-only Deploy packages — game and camera tweaks bundled inside the app. Pro subscribers can install them.": "Deploy Paket khusus Pro — tweak game dan kamera yang sudah ada di dalam app. Pelanggan Pro dapat menginstalnya.",
+        "These packages are for Pro subscribers only. Get a subscription to install them.": "Paket-paket ini hanya untuk pelanggan Pro. Dapatkan langganan untuk menginstalnya.",
+        "Pro-only Deploy packages are for Pro subscribers only.": "Deploy Paket khusus Pro hanya untuk pelanggan Pro.",
+        "No Pro packages yet — new Pro packages will appear here when they are ready.": "Belum ada paket Pro — paket Pro baru akan muncul di sini saat sudah siap.",
     ]
 
     // Round-2 strings for Vietnamese — 57 keys

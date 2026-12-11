@@ -215,23 +215,6 @@ enum SubscriptionStore {
         iconPackUseCount += 1
     }
 
-    // MARK: - Tier repos (external GitHub repos)
-    //
-    // TODO (needs the user's decision — NOT VERIFIED):
-    // the Plus repo (20 Deploy packages) and the Pro repo
-    // (50 Deploy packages) are named on the subscription
-    // page and in the intro screen, but no repo with those
-    // packages has been verified to exist. The URLs below
-    // are PLACEHOLDERS in the expected shape — do not treat
-    // them as real until Adnan confirms / creates the repos.
-    // Until then the in-app bundled subscription packages
-    // (DeployPackageFileSubscriptions.swift, 28 zips) stay
-    // available to any subscriber, and these links just
-    // open the repo pages.
-
-    static let plusRepoURL = URL(string: "https://github.com/adnan120hz/worktweaks-plus-packages")!
-    static let proRepoURL = URL(string: "https://github.com/adnan120hz/worktweaks-pro-packages")!
-
     // MARK: - Redeem
 
     /// Validates the code against the given Gmail and, on
