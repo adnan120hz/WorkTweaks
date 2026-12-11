@@ -11,9 +11,25 @@
 // CURRENT file contents — but there is no backup pull any more
 // (partial restore only, user order 2026-12-11), so the engine
 // always passes an empty merge base and every feature builds from
-// empty (fresh file, only its keys). Writing a fresh plist deletes
-// every other key in that file — that is the known cost of the
-// no-pull method, and the Log says so at Apply time.
+// empty. Writing a fresh plist deletes every other key in that
+// file — that is the known cost of the no-pull method, and the Log
+// says so at Apply time.
+//
+// Two shapes follow the reference engine exactly:
+//   * The daemon file (`disabled.plist`) is written WHOLE: every
+//     allowed key `false`, enabled groups `true`
+//     (`WSDaemonState.disabledPlist`). The reference engine
+//     compiles all selections into one dict in a single run; this
+//     app applies one feature per run, so the last-applied daemon
+//     selections are remembered locally (`WSDaemonState`) and
+//     merged into every daemon write.
+//   * A delete writes the reference engine's reset null: a valid
+//     EMPTY XML plist over the whole file (primary + mirror),
+//     never a 0-byte file (those can crash SpringBoard at boot).
+//     There is no key-level delete in the reference engine.
+//
+// Payloads are serialised as XML plists
+// (`serialisePlist` in the reference engine), never binary.
 //
 // On iOS 27, a ManagedPreferencesDomain payload is ALSO written as a
 // HomeDomain mirror (`Library/Preferences/<name>.plist`) — the
@@ -71,11 +87,13 @@ enum WSPlistFile {
         return dict
     }
 
-    /// Serialize a dictionary as a binary plist (the on-disk format).
+    /// Serialize a dictionary as an XML plist — the reference
+    /// engine's `serialisePlist` (`plistlib.dumps`, XML). Never
+    /// binary: the reference engine never writes one.
     static func data(from dict: [String: Any]) throws -> Data {
         do {
             return try PropertyListSerialization.data(
-                fromPropertyList: dict, format: .binary, options: 0)
+                fromPropertyList: dict, format: .xml, options: 0)
         } catch {
             throw WSError("cannot encode plist: \(error)")
         }
@@ -136,16 +154,16 @@ func wsPlistPayloads(domain: String, relativePath: String,
 enum WSThermalFeature {
     static let domain = WSDomain.database
     static let relativePath = "com.apple.xpc.launchd/disabled.plist"
-    static let key = "com.apple.thermalmonitord"
 }
 
-/// Disable Thermal — add com.apple.thermalmonitord = true.
-/// Mechanism: DatabaseDomain / com.apple.xpc.launchd/disabled.plist,
-/// owner 0/0. Writing the key DISABLES the daemon. Reboot required.
-/// (The reference engine writes its whole value dict, including six
-/// built-in daemon defaults; this writes ONLY the thermal key and
-/// merges it into the device's current file — it never touches
-/// unrelated daemons.)
+/// Disable Thermal — the reference engine's daemon group
+/// `thermalmonitord` ("Disrupts temperature monitoring; can cause
+/// instability."). Mechanism: DatabaseDomain /
+/// com.apple.xpc.launchd/disabled.plist, owner 0/0. The file is
+/// written WHOLE — every allowed daemon key `false`, thermal
+/// `true` — with the remembered OTA selection merged in, so
+/// applying this never silently re-enables an OTA block applied
+/// earlier. Reboot required.
 struct WSDisableThermalFeature: WSFeature {
     let id = "disable-thermal"
     let displayName = "Disable Thermal"
@@ -158,8 +176,7 @@ struct WSDisableThermalFeature: WSFeature {
     }
 
     func payloads(currentFiles: [String: Data], ios27: Bool) throws -> [WSTweakPayload] {
-        var dict = try WSPlistFile.dictionary(from: currentFiles[WSThermalFeature.relativePath])
-        dict[WSThermalFeature.key] = true
+        let dict = WSDaemonState.disabledPlist(thermal: true, ota: WSDaemonState.otaOn)
         return [WSTweakPayload(
             domain: WSThermalFeature.domain,
             relativePath: WSThermalFeature.relativePath,
@@ -169,28 +186,23 @@ struct WSDisableThermalFeature: WSFeature {
     }
 }
 
-/// Enable Thermal — exact reverse: DELETE the key this feature added.
-/// Never implemented as writing a new plist.
+/// Enable Thermal — the reference engine's "not selected" shape:
+/// the whole daemon dict with thermal `false` (and the remembered
+/// OTA selection kept). Never a key delete — the reference engine
+/// has no key-level delete, and with no merge base a delete guard
+/// would always throw.
 struct WSEnableThermalFeature: WSFeature {
     let id = "enable-thermal"
     let displayName = "Enable Thermal"
     let isRisky = false
     let effectDescription =
-        "Removes com.apple.thermalmonitord from disabled.plist, turning " +
-        "the thermal monitor daemon back on. Requires a reboot."
+        "Turns the thermal monitor daemon back on. Requires a reboot."
     var touchedPaths: [(domain: String, relativePath: String)] {
         [(domain: WSThermalFeature.domain, relativePath: WSThermalFeature.relativePath)]
     }
 
     func payloads(currentFiles: [String: Data], ios27: Bool) throws -> [WSTweakPayload] {
-        guard let current = currentFiles[WSThermalFeature.relativePath] else {
-            throw WSError("disabled.plist not present on device — thermal is already on")
-        }
-        var dict = try WSPlistFile.dictionary(from: current)
-        guard dict[WSThermalFeature.key] != nil else {
-            throw WSError("com.apple.thermalmonitord is not in disabled.plist — thermal is already on")
-        }
-        dict.removeValue(forKey: WSThermalFeature.key)
+        let dict = WSDaemonState.disabledPlist(thermal: false, ota: WSDaemonState.otaOn)
         return [WSTweakPayload(
             domain: WSThermalFeature.domain,
             relativePath: WSThermalFeature.relativePath,
@@ -240,7 +252,12 @@ struct WSShowSupervisionFeature: WSFeature {
     }
 }
 
-/// Delete supervision text — exact reverse: DELETE the key.
+/// Delete supervision text — the reference engine's reset shape:
+/// a valid EMPTY XML plist over the whole springboard file
+/// (primary + mirror, on every iOS version), never a 0-byte file
+/// (those can crash SpringBoard at boot) and never a key-level
+/// delete (the reference engine has none). An empty dict lets
+/// cfprefs use system defaults.
 struct WSDeleteSupervisionFeature: WSFeature {
     let id = "delete-supervision"
     let displayName = "Delete supervision text"
@@ -259,75 +276,64 @@ struct WSDeleteSupervisionFeature: WSFeature {
     }
 
     func payloads(currentFiles: [String: Data], ios27: Bool) throws -> [WSTweakPayload] {
-        guard let current = currentFiles[WSSupervisionFeature.relativePath] else {
-            throw WSError("com.apple.springboard.plist not present — no supervision text to delete")
+        let empty = try WSPlistFile.data(from: [:])
+        var payloads = [WSTweakPayload(domain: WSSupervisionFeature.domain,
+                                       relativePath: WSSupervisionFeature.relativePath,
+                                       contents: empty, owner: (501, 501))]
+        if let mirror = wsManagedPreferenceMirror(relativePath: WSSupervisionFeature.relativePath) {
+            payloads.append(WSTweakPayload(domain: WSDomain.home, relativePath: mirror,
+                                           contents: empty, owner: (501, 501)))
         }
-        var dict = try WSPlistFile.dictionary(from: current)
-        guard dict[WSSupervisionFeature.key] != nil else {
-            throw WSError("SBShowSupervisionTextOnLockScreen is not set — no supervision text to delete")
-        }
-        return try wsPlistPayloads(domain: WSSupervisionFeature.domain,
-                                   relativePath: WSSupervisionFeature.relativePath,
-                                   currentFiles: currentFiles, ios27: ios27, owner: (501, 501)) { dict in
-            dict.removeValue(forKey: WSSupervisionFeature.key)
-        }
+        return payloads
     }
 }
 
 // MARK: - Block OTA Updates
 
+/// The OTA daemon group ("Disable OTA Update Services") from the
+/// reference engine: four daemons in `disabled.plist`, owner 0/0.
+/// The file is written WHOLE — every allowed daemon key `false`,
+/// the four OTA labels `true` — with the remembered thermal
+/// selection merged in, so applying this never silently
+/// re-enables thermal applied earlier.
+///
+/// NOTE: this replaces the 7-key MobileAsset block (redirecting
+/// the update check to the tvOS seed). That block is NOT in the
+/// reference engine — it came from desktop Nugget — and the
+/// user's order is a 100% port from the reference engine, whose
+/// OTA mechanism is this daemon group.
 enum WSOTAFeature {
-    static let domain = WSDomain.managedPreferences
-    static let relativePath = "com.apple.MobileAsset.plist"
-    static let seedURL = "https://mesu.apple.com/assets/tvOS16DeveloperSeed"
-    /// Full audience UUID.
-    static let assetAudience = "65254ac3-f331-4c19-8559-cbe22f5bc1a6"
-
-    /// The exact 7 keys the reference engine writes.
-    static var blockedValues: [String: Any] {
-        [
-            "MobileAssetServerURL-com.apple.MobileAsset.MobileSoftwareUpdate.UpdateBrain": seedURL,
-            "MobileAssetSUAllowOSVersionChange": false,
-            "MobileAssetSUAllowSameVersionFullReplacement": false,
-            "MobileAssetServerURL-com.apple.MobileAsset.RecoveryOSUpdate": seedURL,
-            "MobileAssetServerURL-com.apple.MobileAsset.RecoveryOSUpdateBrain": seedURL,
-            "MobileAssetServerURL-com.apple.MobileAsset.SoftwareUpdate": seedURL,
-            "MobileAssetAssetAudience": assetAudience,
-        ]
-    }
+    static let domain = WSDomain.database
+    static let relativePath = "com.apple.xpc.launchd/disabled.plist"
 }
 
-/// Block OTA updates by redirecting the update check to the tvOS seed.
+/// Block OTA updates by disabling the OTA update service daemons.
 ///
 /// HONEST NAMING: what is implemented here is BLOCKING OTA updates —
-/// redirecting the update check to the tvOS developer seed so no
-/// update is ever offered. It is NOT a time-based delay: there is no
-/// "delay N days". A real delay would be EnforcedSoftwareUpdateDelay,
-/// which needs supervised mode and is a different mechanism.
+/// the update services never run, so no update is ever offered. It
+/// is NOT a time-based delay: there is no "delay N days". A real
+/// delay would be EnforcedSoftwareUpdateDelay, which needs
+/// supervised mode and is a different mechanism.
 struct WSBlockOTAFeature: WSFeature {
     let id = "block-ota"
     let displayName = "Block OTA Updates"
     let isRisky = true
     let effectDescription =
-        "Blocks over-the-air updates: the update check is redirected to " +
-        "the tvOS developer seed, so no iOS update is ever offered. " +
-        "This is a BLOCK, not a time delay. Risky."
+        "Blocks over-the-air updates: the OTA update service daemons " +
+        "are disabled, so the iPhone never checks for or offers an " +
+        "update. This is a BLOCK, not a time delay. Risky."
     var touchedPaths: [(domain: String, relativePath: String)] {
-        let primary = (domain: WSOTAFeature.domain, relativePath: WSOTAFeature.relativePath)
-        if let mirror = wsManagedPreferenceMirror(relativePath: WSOTAFeature.relativePath) {
-            return [primary, (domain: WSDomain.home, relativePath: mirror)]
-        }
-        return [primary]
+        [(domain: WSOTAFeature.domain, relativePath: WSOTAFeature.relativePath)]
     }
 
     func payloads(currentFiles: [String: Data], ios27: Bool) throws -> [WSTweakPayload] {
-        try wsPlistPayloads(domain: WSOTAFeature.domain,
-                            relativePath: WSOTAFeature.relativePath,
-                            currentFiles: currentFiles, ios27: ios27, owner: (501, 501)) { dict in
-            for (key, value) in WSOTAFeature.blockedValues {
-                dict[key] = value
-            }
-        }
+        let dict = WSDaemonState.disabledPlist(thermal: WSDaemonState.thermalOn, ota: true)
+        return [WSTweakPayload(
+            domain: WSOTAFeature.domain,
+            relativePath: WSOTAFeature.relativePath,
+            contents: try WSPlistFile.data(from: dict),
+            owner: (0, 0)
+        )]
     }
 }
 
