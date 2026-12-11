@@ -18,8 +18,8 @@ grade is code/CI — never present it as working.
 |---|---|---|
 | Engine core (host manifests, MBFile blob, ManifestStore, injector, MBDB) | `CI` | Ported from the reference engine's measured shapes; compiles on CI. |
 | RSD device identity (`al_pre_device_info`) | `device-proven` | Read-only lockdown GetValue over the RSD tunnel; proven on iPhone16,1 iOS 27.2, iPhone12,1 iOS 27.0.1 and iPhone14,7 iOS 27.0.1 (2026-12-11). |
-| Protective pull (`al_protective_backup_start`) | `code` | New FFI + filter; needs Step 2 below. |
-| Prune + inject + audit | `code` | Needs Step 3 below. |
+| Protective pull (`al_protective_backup_start`) | REMOVED 2026-12-11 | User order: partial restore only, no backup pull. The Rust FFI still exists but is never called. |
+| Inject + audit | `code` | Needs Step 3 below. |
 | MobileBackup2 restore (`al_pre_restore`) | `code` | Via the vendored `idevice` crate (same client as the full restore); needs Step 4. |
 | 1. Disable Thermal | `code` | Payload logic done; needs Apply + manual restart + check. |
 | 2. Enable Thermal | `code` | Reverse of #1; needs Apply + manual restart + check. |
@@ -51,6 +51,16 @@ grade is code/CI — never present it as working.
   method (protective pull → prune → inject → restore; MBDB synthesis
   on iOS ≤26). The per-feature backup boxes and gates are deleted;
   the merge base comes from the pulled backup.
+- 2026-12-11: the protective pull was REMOVED by user order
+  ("ambil partial restore nya aja yang bukan backup nya"). The
+  2b8b1227 build's Apply failed before any pull with "Not enough
+  free space for the backup pull: 0 MB free, need at least 5 GB" —
+  the free-space gate measured a work directory that did not exist
+  yet, so it always read 0. The iOS 27 flow is now synthesized
+  partial restore only (host manifests + empty Files table +
+  inject + audit + restore, feature builds from empty). Open risk:
+  the device may reject a synthesized sqlite manifest on iOS 27
+  (the reference engine's domain-registration warning).
 
 ## Step 0 — Preparation (test phone if possible)
 
@@ -79,22 +89,18 @@ grade is code/CI — never present it as working.
 - [ ] If it fails: send the Log. Do NOT proceed to Apply until the
       identity read works.
 
-## Step 2 — Protective pull
+## Step 2 — Synthesized backup (no pull)
 
 - [ ] Apply a feature (e.g. Show Supervision). The Log should show:
-      `protective pull: kept N file(s), drained M file(s)` with N > 0,
-      then the filter sample lines (`filter: <device name> | <file name> -> keep/drain`).
-- [ ] If the pull keeps 0 files: stop and send the Log — the filter
-      sample lines are the diagnosis (they reveal the upload stream's
-      true naming).
-- [ ] If the pull fails with MBErrorDomain/105: the free-space floor
-      (5 GB) or the capacity answer is wrong — send the Log.
+      `iOS 27: synthesizing a partial-restore backup (no device pull)`,
+      then `payloads: N file(s)` and `Injected N file(s) (...)`.
+- [ ] There must be NO "backup pull" line and NO free-space error —
+      the pull is gone. If either appears, the build is stale.
 
-## Step 3 — Prune + inject + audit (in the Log)
+## Step 3 — Inject + audit (in the Log)
 
-- [ ] Expected Log lines, in order: the merge-base lines for the
-      feature's touched paths, `Pruned Manifest.db: ...`, `Injected
-      N file(s) (...)`, `pre-restore audit: ... — consistent`.
+- [ ] Expected Log lines, in order: `payloads: N file(s)`,
+      `Injected N file(s) (...)`, `pre-restore audit: ... — consistent`.
 - [ ] If the audit says INCONSISTENT: stop and send the Log — the
       engine refuses the restore honestly.
 

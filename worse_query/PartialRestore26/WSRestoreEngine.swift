@@ -2,33 +2,23 @@
 //
 // The six-feature partial-restore engine.
 //
-// The flow (iOS 27+), ported from the reference engine's
-// `GoldenNuggetEngine.deliver()`:
+// The flow (iOS 27+), partial restore only — no backup pull, by
+// user order (2026-12-11). The backup is synthesized from nothing,
+// exactly like the legacy branch, but with the iOS 27 sqlite
+// manifest: Status 3.3, Manifest 10.0, a Files table carrying only
+// the feature's rows. The feature builds from empty (fresh file,
+// only its keys).
 //
 //   1. Device identity via al_pre_device_info (lockdown GetValue over
 //      the RSD tunnel — read-only).
-//   2. Pull a real PROTECTIVE backup from the device
-//      (al_protective_backup_start): the mid-stream filter keeps only
-//      the keep-set — backup metadata, SystemPreferencesDomain,
-//      MessagesDomain, the HomeDomain prefixes, and the six features'
-//      own files — and drains everything else (photos, videos,
-//      keychain, app containers) without writing it. The pull is
-//      what triggers the device's Trust / backup-password dialog and
-//      establishes an authorized mobilebackup2 session — without it
-//      iOS 27 refuses the later restore — and it is what hands the
-//      engine the device's REAL Manifest.db (a synthesized sqlite
-//      manifest is rejected on iOS 27: the real one carries the
-//      device's own domain registration).
-//   3. Read the merge base from the pulled backup: the current
-//      contents of the files the feature touches. A feature never
-//      writes a plist from scratch when the device already has one.
-//   4. Prune the pulled manifest to the keep-set + on-disk payloads.
-//   5. Inject the feature's rows (domain root + directory rows +
+//   2. Host manifests (Status 3.3 / Manifest 10.0 / Info) + an empty
+//      Files table, written into <backupRoot>/<udid>/.
+//   3. Inject the feature's rows (domain root + directory rows +
 //      file row, per payload) into the manifest.
-//   6. Pre-restore audit: the backup must be consistent before the
+//   4. Pre-restore audit: the backup must be consistent before the
 //      device is asked to restore it.
-//   7. Restore via al_pre_restore (mobilebackup2 Restore exchange
-//      of the pruned + injected backup). ShouldReboot is FALSE: the
+//   5. Restore via al_pre_restore (mobilebackup2 Restore exchange
+//      of the synthesized backup). ShouldReboot is FALSE: the
 //      user restarts manually — the menus already say so.
 //
 // On iOS 26 and below the flow is the reference's legacy branch: no
@@ -43,8 +33,7 @@
 // calls are blocking C calls and cannot be awaited.
 //
 // The transport is WorkTweaks' proven RSD path (Rust FFI,
-// `al_pre_device_info` / `al_protective_backup_start` /
-// `al_pre_restore`), which reaches mobilebackup2 over RSD using the
+// `al_pre_device_info` / `al_pre_restore`), which reaches mobilebackup2 over RSD using the
 // EXISTING RemotePairing record's keys — no certificates, no legacy
 // TLS, no Strengthen step.
 
@@ -122,16 +111,6 @@ private struct WSDeviceInfoJSON: Decodable {
     var product_version: String
     var build_version: String
     var serial_number: String
-}
-
-/// The al_protective_backup_start JSON.
-private struct WSProtectivePullJSON: Decodable {
-    var udid: String
-    var backup_dir: String
-    var files: Int
-    var bytes: Int
-    var kept: Int?
-    var drained: Int?
 }
 
 /// Device identity, read from the connected iPhone at runtime via
@@ -215,65 +194,37 @@ final class WSRestoreEngine {
         return WSApplyResult(featureID: feature.id, backupDirectory: deviceDir)
     }
 
-    // MARK: - iOS 27+ : pull / prune / inject / restore
+    // MARK: - iOS 27+ : synthesize / inject / restore
 
     private func applyIOS27(feature: WSFeature, device: WSDeviceIdentity,
                             deviceDir: URL, options: WSRestoreOptions) throws {
-        // 2. Protective pull. Host manifests first: the device's
-        //    first DL message asks for <udid>/Status.plist, and its
-        //    second asks for <udid>/Manifest.db — a host that cannot
-        //    serve them fails before a single payload is offered.
-        try WSProtectiveBackup.requireFreeSpace()
+        // Partial restore only — no backup pull, by user order
+        // (2026-12-11). The backup is synthesized from nothing:
+        // host manifests (Status 3.3, Manifest 10.0, Info) + an
+        // empty Files table, then the feature's rows are injected.
+        // The feature builds from empty (fresh file, only its keys;
+        // any other entries in the original file will be lost).
         try WSHostManifests.reset(backupRoot: backupRoot, udid: device.targetIdentifier)
         try WSHostManifests.ensure(deviceDir: deviceDir, udid: device.targetIdentifier,
-                                   ios27: true, isFullBackup: true)
+                                   ios27: true, isFullBackup: false)
         try WSHostManifests.writeSQLiteManifest(deviceDir: deviceDir, ios27: true)
-        log("protective pull: requesting the device's backup (keep-set only — photos, videos, "
-            + "keychain and app containers are drained, never written)")
-        let pull = try protectiveBackup()
-        log("protective pull: kept \(pull.kept ?? -1) file(s), drained \(pull.drained ?? -1) file(s), "
-            + "\(pull.files) file(s) on disk (\(pull.bytes) bytes)")
-        guard (pull.kept ?? 0) > 0 else {
-            throw WSError("the backup pull kept no files — the device streamed nothing the "
-                + "filter could keep. The Log has the filter sample; check that the phone is "
-                + "unlocked and the VPN tunnel is up, then try again.")
-        }
+        log("iOS \(device.majorVersion): synthesizing a partial-restore backup (no device pull)")
 
         let store = WSManifestStore(deviceDir: deviceDir)
 
-        // 3. Merge base: the current contents of the files the
-        //    feature touches, read from the pulled backup. A file
-        //    the pull does not have is built from empty (fresh file,
-        //    only this feature's keys) and the Log says so plainly.
-        var currentFiles: [String: Data] = [:]
-        for path in feature.touchedPaths {
-            if let data = currentFile(store: store, domain: path.domain,
-                                      relativePath: path.relativePath) {
-                log("merge base for \(path.relativePath): pulled copy (\(data.count) bytes)")
-                currentFiles[path.relativePath] = data
-            } else {
-                log("merge base for \(path.relativePath): not in the pulled backup — feature builds "
-                    + "from empty (fresh file, only this feature's keys; any other entries in the "
-                    + "original file will be lost)")
-            }
-        }
-
-        // 4. Prune the pulled manifest to the keep-set + on-disk payloads.
-        _ = store.pruneToDiskState(log: log)
-
-        // 5. Feature payloads (merged into the pulled files).
-        let payloads = try feature.payloads(currentFiles: currentFiles, ios27: true)
+        // Feature payloads (built from empty — no merge base without a pull).
+        let payloads = try feature.payloads(currentFiles: [:], ios27: true)
         guard !payloads.isEmpty else {
             throw WSError("\(feature.id) produced no payloads")
         }
         log("payloads: \(payloads.count) file(s)")
 
-        // 6. Inject the feature's rows.
+        // Inject the feature's rows.
         let report = try WSTweakInjector.inject(into: store, payloads: payloads)
         log(report.logLine)
 
-        // 7. Pre-restore audit — the backup must be consistent
-        //    before the device is asked to restore it.
+        // Pre-restore audit — the backup must be consistent
+        // before the device is asked to restore it.
         guard let audit = store.auditAgainstDisk() else {
             throw WSError("pre-restore audit: no readable Manifest.db — refusing to restore")
         }
@@ -283,7 +234,7 @@ final class WSRestoreEngine {
                 + "cannot accept. \(audit.logLine)")
         }
 
-        // 8. Restore the pruned + injected backup over RSD.
+        // Restore the synthesized backup over RSD.
         try restore(backupDirectory: deviceDir, options: options)
     }
 
@@ -320,17 +271,6 @@ final class WSRestoreEngine {
         try restore(backupDirectory: deviceDir, options: options)
     }
 
-    // MARK: - Merge base
-
-    /// The current contents of one file in the pulled backup, or nil
-    /// when the file is not there.
-    private func currentFile(store: WSManifestStore, domain: String,
-                             relativePath: String) -> Data? {
-        let fileID = WSManifestStore.fileID(domain: domain, relativePath: relativePath)
-        let url = store.payloadURL(forFileID: fileID)
-        return try? Data(contentsOf: url)
-    }
-
     // MARK: - FFI steps
 
     /// al_pre_device_info: lockdown identity over the RSD tunnel.
@@ -357,26 +297,7 @@ final class WSRestoreEngine {
             deviceName: info.device_name)
     }
 
-    /// al_protective_backup_start: the selective pull.
-    private func protectiveBackup() throws -> WSProtectivePullJSON {
-        let json = try callFFI(
-            failure: { WSError("protective backup failed: \($0)") }
-        ) { pairC in
-            var outJSON: UnsafeMutablePointer<CChar>? = nil
-            var outError: UnsafeMutablePointer<CChar>? = nil
-            let rc = backupRoot.path.withCString { rootC in
-                al_protective_backup_start(pairC, rootC, nil, nil, nil, nil, &outJSON, &outError)
-            }
-            return (rc, outJSON, outError)
-        }
-        guard let data = json.data(using: .utf8),
-              let pull = try? JSONDecoder().decode(WSProtectivePullJSON.self, from: data) else {
-            throw WSError("protective backup returned unparseable JSON")
-        }
-        return pull
-    }
-
-    /// al_pre_restore: restore the pruned + injected backup dir.
+    /// al_pre_restore: restore the synthesized backup dir.
     private func restore(backupDirectory: URL, options: WSRestoreOptions) throws {
         let box = WSRestoreCallbackBox()
         box.log = log

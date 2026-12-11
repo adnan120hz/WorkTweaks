@@ -9,10 +9,12 @@ device test — see `DEVICE_TEST.md` for the evidence grades.
 
 A partial restore needs two things the iOS sandbox does not hand out:
 
-1. **A backup in MobileBackup format** (solved — the engine pulls a
-   real protective backup from the device, prunes it, and injects the
-   feature's rows; on iOS 26 and below it synthesizes a legacy MBDB
-   backup).
+1. **A backup in MobileBackup format** (solved — the engine
+   synthesizes one from nothing on both branches: a sqlite
+   `Files` manifest on iOS 27, a legacy MBDB backup on iOS 26
+   and below. There is NO device pull any more — removed by user
+   order 2026-12-11, after the pull's free-space gate misread
+   the phone as having 0 MB free).
 2. **A channel to `com.apple.mobilebackup2` on the phone itself**
    (the hard part — this document).
 
@@ -21,17 +23,12 @@ A partial restore needs two things the iOS sandbox does not hand out:
 The engine uses the same transport the full backup/restore flow
 already uses — the WorkTweaks-owned Rust FFI
 (`rust-core/src/backup.rs` + `rust-core/src/partial.rs`,
-`al_pre_device_info` / `al_protective_backup_start` /
-`al_pre_restore`):
+`al_pre_device_info` / `al_pre_restore`):
 
 ```
 App (WSRestoreEngine, Swift)
   ├─ al_pre_device_info (Rust FFI) — lockdown identity, read-only
-  ├─ al_protective_backup_start (Rust FFI) — the selective pull
-  │    └─ WtBackupDelegate (selective): mid-stream keep-set filter,
-  │       capacity free-space answer, 0-byte stand-ins for drained
-  │       files, stand-in cleanup after the exchange
-  └─ al_pre_restore (Rust FFI) — restore the pruned + injected backup
+  └─ al_pre_restore (Rust FFI) — restore the synthesized backup
        └─ connect_tunnel (rust-core/src/connect.rs)
             └─ RSD at port 49152 through the loopback VPN tunnel,
                authenticated with the RemotePairing record's KEYS
@@ -44,37 +41,22 @@ App (WSRestoreEngine, Swift)
 
 - **Device identity** (`al_pre_device_info`): lockdown GetValue over
   the RSD tunnel — read-only, no backup, no restore, no device write.
-- **Protective pull** (`al_protective_backup_start`): a mobilebackup2
-  Backup exchange with the mid-stream filter on. The device streams
-  its backup; the delegate keeps only the keep-set (backup metadata,
-  SystemPreferencesDomain, MessagesDomain, the HomeDomain prefixes,
-  and the six features' own files) and drains everything else
-  (photos, videos, keychain, app containers) into a sink, leaving a
-  0-byte stand-in at each drained file's host path so the device's
-  final manifest-vs-tree validation still passes. The stand-ins are
-  removed right after the exchange, before the prune. The delegate
-  answers the device's free-space check with the volume's CAPACITY,
-  not its free bytes: the plan is data that already occupies this
-  very volume, so a plan larger than free space is normal — the
-  filter drains most of it and only the keep-set is ever written.
-  Reporting free space makes the device refuse with
-  MBErrorDomain/105 before streaming a single file (seen on a device
-  test 2026-12-10: 41 GB free vs a ~80 GB backup set).
-  The pull is what triggers the device's Trust / backup-password
-  dialog and establishes an authorized mobilebackup2 session —
-  without it iOS 27 refuses the later restore from an un-authorized
-  session — and it is what hands the engine the device's REAL
-  Manifest.db (a synthesized sqlite manifest is rejected on iOS 27:
-  the real one carries the device's own domain registration).
-- **Merge base — from the pull, never a fetch.** The engine reads
-  the current contents of the files the feature touches out of the
-  pulled backup (payload at `<deviceDir>/<fileID[:2]>/<fileID>`).
-  A file the pull does not have is built from empty (fresh file,
-  only this feature's keys) and the Log says so plainly. There is
-  no per-feature Backup step any more — the old Backup Thermal /
+- **Synthesized backup (no pull).** The engine writes the host
+  manifests itself (Status 3.3, Manifest 10.0, Info) plus an empty
+  `Files` table, then injects only the feature's rows. There is no
+  protective pull any more: the user ordered partial restore only
+  ("ambil partial restore nya aja yang bukan backup nya",
+  2026-12-11), and the pull's 5 GB free-space gate had just
+  misread the phone as having 0 MB free (it measured a work
+  directory that did not exist yet). Honest risk, carried from the
+  reference engine: a synthesized sqlite manifest may be rejected
+  on iOS 27 because the real Manifest.db carries the device's own
+  domain registration — the first device test settles it.
+- **Merge base — none.** Every feature builds from empty (fresh
+  file, only its keys) and the Log says so plainly. There is no
+  per-feature Backup step any more — the old Backup Thermal /
   Backup Supervision State / Backup OTA State boxes and gates are
-  deleted; only the photo/video backup (iOS 27) remains, because
-  the pull excludes media by design.
+  deleted; only the photo/video backup (iOS 27) remains.
 - **Restore** (`al_pre_restore`): the vendored crate's
   `restore_from_path` of the pruned + injected backup dir; the
   device asks for `<SourceIdentifier>/...` paths and the delegate
@@ -135,53 +117,47 @@ pairing/certificates message.
   `DLMessageProcessMessage`.
 - Restore options: `SystemFiles`, `ShouldReboot` (false here — the
   user restarts manually), `DontCopy`, `PreserveSettings`,
-  `RemoveItemsNotRestored` (must stay `false` for a pruned backup —
-  a pruned backup must never wipe files it does not contain).
-- The device's first DL message during a backup is a DownloadFiles
+  `RemoveItemsNotRestored` (must stay `false` — a synthesized
+  backup must never wipe files it does not contain).
+- The device's first DL message during a restore is a DownloadFiles
   request for `<udid>/Status.plist`; its second asks for
   `<udid>/Manifest.db`. The host pre-creates both (plus
-  Manifest.plist and Info.plist) before the pull — a host that
+  Manifest.plist and Info.plist) before the restore — a host that
   cannot serve them fails before a single payload is offered.
 
 ## 5. Open unknowns (to be settled by the first device test)
 
-1. **The upload stream's (directory, file) naming.** The mid-stream
-   filter's correctness depends on which of the two strings carries
-   the domain. The filter keeps a file when EITHER input matches the
-   keep-set (keeping extra is harmless; dropping a needed file is
-   what produces MBErrorDomain/205), and the first 25 filter
-   decisions are logged so the Log reveals the true naming. If the
-   pull keeps 0 files, the Log's filter sample is the diagnosis.
-2. **Protective-pull authorization.** Whether the device accepts the
-   pull (Trust dialog, backup-password dialog, 5 GB free-space
-   floor) and uploads a real `Files`-shaped Manifest.db. The pull
-   must keep > 0 files; a kept-0 pull refuses the Apply honestly.
-3. **Prune + inject + restore acceptance.** Whether the device
-   accepts the restore of the pruned + injected backup, and whether
-   the MBFile blob bytes (measured shape, not yet compared against a
-   real device-authored entry) serve correctly. If the restore fails
+1. **Synthesized-manifest acceptance on iOS 27.** Whether the
+   device accepts a restore of a backup synthesized from nothing
+   (sqlite `Files` manifest with only the feature's rows). The
+   reference engine warns a synthesized manifest is rejected
+   because the real Manifest.db carries the device's own domain
+   registration — the protective pull existed to get around that,
+   and the user ordered it removed. The first device test settles
+   it; a rejection here will most likely read as MBErrorDomain/205.
+2. **Inject + restore acceptance.** Whether the device accepts the
+   restore of the injected backup, and whether the MBFile blob
+   bytes (measured shape, not yet compared against a real
+   device-authored entry) serve correctly. If the restore fails
    while serving files, compare the blob bytes against Get Backup
    File first.
-4. **The iOS ≤26 MBDB branch.** Whether the device accepts a
+3. **The iOS ≤26 MBDB branch.** Whether the device accepts a
    synthesized MBDB backup (Manifest.mbdb + flat payloads) with no
    device pull. Untested on any device.
-5. **RSD pair-verify with the app's RemotePairing record** on this
+4. **RSD pair-verify with the app's RemotePairing record** on this
    path. The vendored crate's RPPairing path is the same code the
-   full backup flow uses, but the protective pull and the restore
-   have not run on a device. The first `al_pre_device_info` is the
-   read-only proof.
+   full backup flow uses, but the restore has not run on a device.
+   The first `al_pre_device_info` is the read-only proof.
 
 ## 6. Safety rules (non-negotiable)
 
 - Only unencrypted backups. Encrypted backups are refused.
 - `RemoveItemsNotRestored` is always `false`.
-- A plist feature never overwrites a file it has not read: on iOS
-  27 the merge base comes from the pulled backup; a file the pull
-  does not have is built from empty and the Log says so.
+- A plist feature never overwrites a file it has not read: every
+  feature builds from empty (fresh file, only its keys) and the
+  Log says so.
 - UDID and serial number are never logged (only product type / iOS
   version / device name).
 - No certificates are ever minted or required on this path; the
   pairing private key never leaves the Rust FFI and is never written
   to disk by the engine.
-- The protective pull never writes photos, videos, keychain or app
-  containers to disk — they are drained mid-stream.

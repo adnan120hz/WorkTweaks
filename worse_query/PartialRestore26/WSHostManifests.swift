@@ -189,11 +189,11 @@ enum WSHostManifests {
     /// request for `<udid>/Manifest.db`, and a host that cannot serve
     /// it fails the request and abandons the transfer before a single
     /// payload is offered. The schema here is libimobiledevice's
-    /// placeholder: the table is seeded EMPTY on purpose — this is
-    /// the "nothing backed up previously" answer, so the device sends
-    /// the full set rather than a delta against a backup that does
-    /// not exist. The device's own `Files`-shaped database replaces
-    /// this placeholder when it uploads one.
+    /// placeholder, seeded with the Properties the device checks
+    /// (Version 3.3, SystemDomainsVersion 24.0) plus an EMPTY `Files`
+    /// table — so a synthesized backup can be injected straight into
+    /// it with no device pull (partial restore only, user order
+    /// 2026-12-11).
     static func writeSQLiteManifest(deviceDir: URL, ios27: Bool) throws {
         guard ios27 else { return }
         let url = deviceDir.appendingPathComponent("Manifest.db")
@@ -212,6 +212,13 @@ enum WSHostManifests {
             CREATE TABLE ManifestEntry (
                 domain TEXT,
                 relative_path TEXT,
+                flags INTEGER,
+                file BLOB
+            );
+            CREATE TABLE Files (
+                fileID TEXT PRIMARY KEY,
+                domain TEXT,
+                relativePath TEXT,
                 flags INTEGER,
                 file BLOB
             );
