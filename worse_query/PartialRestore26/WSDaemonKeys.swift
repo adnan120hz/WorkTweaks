@@ -67,18 +67,21 @@ enum WSDaemonKeys {
 /// OTA would silently re-enable thermal, and vice versa: every
 /// write replaces the whole file. Updated only after a successful
 /// Apply — the engine owns that call, in `apply()`.
+///
+/// The keys are written as literals at each call site, not via a
+/// shared constant: the audit (2026-12-11) found the shared
+/// `otaKey` constant's literal missing from the shipped binary
+/// while the thermal key's literal was present, so the literal
+/// must be visible at every use.
 enum WSDaemonState {
-    private static let thermalKey = "wt.daemonThermalOn"
-    private static let otaKey = "wt.daemonOTAOn"
-
     static var thermalOn: Bool {
-        get { UserDefaults.standard.bool(forKey: thermalKey) }
-        set { UserDefaults.standard.set(newValue, forKey: thermalKey) }
+        get { UserDefaults.standard.bool(forKey: "wt.daemonThermalOn") }
+        set { UserDefaults.standard.set(newValue, forKey: "wt.daemonThermalOn") }
     }
 
     static var otaOn: Bool {
-        get { UserDefaults.standard.bool(forKey: otaKey) }
-        set { UserDefaults.standard.set(newValue, forKey: otaKey) }
+        get { UserDefaults.standard.bool(forKey: "wt.daemonOTAOn") }
+        set { UserDefaults.standard.set(newValue, forKey: "wt.daemonOTAOn") }
     }
 
     /// The whole `disabled.plist` dict the reference engine writes:
