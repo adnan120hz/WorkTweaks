@@ -1,3 +1,4 @@
+import Combine
 import GoogleSignIn
 import UIKit
 
@@ -84,7 +85,7 @@ final class WSGoogleSignIn: ObservableObject {
                 if let error {
                     // The user backing out of the Google sheet
                     // is not an error worth showing.
-                    if (error as NSError).code != GIDSignInErrorCode.canceled.rawValue {
+                    if (error as NSError).code != GIDSignInError.canceled.rawValue {
                         self.errorMessage = "Google sign-in failed — try again."
                     }
                     return
@@ -123,7 +124,7 @@ final class WSGoogleSignIn: ObservableObject {
     }
 
     private func applySignedInUser(_ user: GIDGoogleUser) {
-        let gmail = user.profile?.email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let gmail = user.profile?.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         guard !gmail.isEmpty else {
             errorMessage = "Google sign-in returned no Gmail — try again."
             return

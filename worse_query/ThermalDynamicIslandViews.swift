@@ -453,11 +453,11 @@ struct DisableThermalView: View {
 
     var body: some View {
         WTGlassPage {
-            ThermalDIWarningCard(showEncryptWarning: true, extraCaveats: [
+            ThermalDIWarningCard(extraCaveats: [
                 wtLang.tr("Disabling thermal protection can make your iPhone overheat. Use it at your own risk."),
                 wtLang.tr("Overheating is bad for the IC (the chip) and can damage it permanently."),
                 wtLang.tr("After disabling thermal protection, battery may show as an unknown part in Settings."),
-            ])
+            ], showEncryptWarning: true)
             .wtMenuTopDropIn()
 
             if WSFeatureLock.requiresPhotoBackup {
