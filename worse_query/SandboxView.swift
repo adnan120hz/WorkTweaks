@@ -552,6 +552,10 @@ struct SandboxView: View {
                             DeployPackageFileSubscriptionsView()
                         }
                         Divider().padding(.leading, 14)
+                        utilityRow("Pro", systemImage: "crown.fill") {
+                            DeployPackageProSubscriptionsView()
+                        }
+                        Divider().padding(.leading, 14)
                         utilityRow("Save Vault", systemImage: "archivebox") {
                             SaveVaultView()
                         }

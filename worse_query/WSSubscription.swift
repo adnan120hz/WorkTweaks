@@ -10,10 +10,15 @@ import Foundation
 // Adnan after paying manually (QRIS; Adnan verifies the
 // payment photo himself, max 1x24 jam). Codes are verified
 // OFFLINE with HMAC-SHA256 — no server, no account —
-// against the Gmail the user is signed in with via Google
-// Sign-In (WSGoogleSignIn.swift). Google login lives ONLY
-// on the Get Subscriptions screen; it is never an app-wide
-// gate.
+// against the Gmail from the deep link that brings the
+// user back from the subscription website (see
+// SubscriptionDeepLink below). There is NO Google login in
+// the app anymore (round 2, 2026-12-11): login happens on
+// the website (https://worktweaks-subscription.vercel.app),
+// which returns the user to the app with a
+// worktweaks://subscribe?code=...&tier=...&email=...
+// link. The app only verifies the code and unlocks the
+// tier — it never signs in to Google itself.
 //
 // Quotas are counters per install, and a use is consumed
 // ONLY when the apply / deploy actually SUCCEEDS —
@@ -116,8 +121,9 @@ enum SubscriptionStore {
 
     /// The Gmail the redeemed code is bound to (lowercased).
     /// Stored so the subscription screen can show it; the
-    /// tier itself survives a Google sign-out (it is per
-    /// install, not per login session).
+    /// tier is per install, not per login session — it is
+    /// set by the deep-link redeem and stays until a
+    /// higher-tier code replaces it.
     static var boundEmail: String? {
         get { UserDefaults.standard.string(forKey: emailKey) }
         set { UserDefaults.standard.set(newValue, forKey: emailKey) }
@@ -223,7 +229,7 @@ enum SubscriptionStore {
     /// .alreadyHigherTier).
     static func redeem(code: String, email: String) -> SubscriptionRedeemResult {
         let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !cleanEmail.isEmpty else { return .needsGoogleSignIn }
+        guard !cleanEmail.isEmpty else { return .needsEmail }
         guard let codeTier = SubscriptionRedeem.validate(code: code, email: cleanEmail) else {
             return .invalid
         }
@@ -238,7 +244,7 @@ enum SubscriptionStore {
 enum SubscriptionRedeemResult {
     case success(SubscriptionTier)
     case invalid
-    case needsGoogleSignIn
+    case needsEmail
     case alreadyHigherTier
 }
 
@@ -367,6 +373,133 @@ enum SubscriptionRedeem {
 // SubscriptionStore.recordAirliftDeploySuccess() directly.
 // Nothing else may use PremiumStore: the old redeem system
 // (codes, wt.premiumUnlocked, isPremium) is gone.
+
+// MARK: - Subscription deep link (APP -> WEB -> APP)
+//
+// Round 2 (2026-12-11): Google Sign-In left the app (it
+// force-closed on device). The flow is now:
+//   app --(Safari)--> https://worktweaks-subscription.vercel.app?tier=plus|pro
+//   web: user pays (QRIS), signs in with the Gmail they
+//        paid with, Adnan verifies and issues a code
+//   web --(worktweaks:// link)--> app: the code is
+//        verified here with the SAME spec-v2 HMAC logic
+//        (SubscriptionRedeem.validate, above — nothing
+//        reimplemented) and the tier unlocks.
+//
+// Link shape (built by the website):
+//   worktweaks://subscribe?code=WT-XXXXXX-XXXXXX&tier=plus|pro&email=xxx@gmail.com
+// The scheme is registered in project.pbxproj
+// (INFOPLIST_KEY_CFBundleURLTypes, "worktweaks") AND
+// re-injected by the CI workflow with PlistBuddy (the
+// pbxproj entry alone did not survive into the 001d7d6c
+// IPA's Info.plist — see build-ipa.yml).
+//
+// Safety: unknown schemes / hosts and links with missing
+// parameters are ignored silently — never a crash, never
+// a stray alert. Only a well-formed subscribe link with
+// all three parameters produces a notice (success or a
+// specific error). The tier param is cross-checked against
+// the tier the code itself validates to: a Plus code
+// handed back with tier=pro is rejected, never silently
+// upgraded. A lower-tier code never downgrades an active
+// tier (SubscriptionStore.redeem enforces that).
+
+@MainActor
+final class SubscriptionDeepLinkHandler: ObservableObject {
+    static let shared = SubscriptionDeepLinkHandler()
+
+    /// The subscription website (same URL the intro and the
+    /// Get Subscriptions cards open in Safari).
+    static let webBaseURL = "https://worktweaks-subscription.vercel.app"
+
+    /// One notice for RootView to show as an alert. Nil =
+    /// no notice (including every safely-ignored URL).
+    struct Notice {
+        let title: String
+        let message: String
+    }
+
+    @Published var notice: Notice?
+
+    private init() {}
+
+    /// Handles an incoming URL. Only worktweaks://subscribe
+    /// links do anything; everything else is ignored.
+    func handle(_ url: URL) {
+        guard url.scheme?.lowercased() == "worktweaks",
+              url.host?.lowercased() == "subscribe",
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { return }
+        let query = components.queryItems ?? []
+        func value(_ name: String) -> String? {
+            query.first(where: { $0.name == name })?.value
+        }
+        // Incomplete link: ignore safely (no crash, no
+        // alert) — the website always sends all three.
+        guard let code = value("code"), !code.isEmpty,
+              let email = value("email"), !email.isEmpty
+        else { return }
+        let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !cleanEmail.isEmpty else { return }
+
+        // The tier the code itself validates to (nil = the
+        // code is wrong for this Gmail, or malformed).
+        guard let codeTier = SubscriptionRedeem.validate(code: code, email: cleanEmail) else {
+            if isMalformed(code) {
+                show(title: "Invalid code",
+                     message: "That code doesn't look right — check the code and try again, or chat Adnan.")
+            } else {
+                show(title: "Code doesn't match this Gmail",
+                     message: "This code was not issued for \(cleanEmail) — open the link from the website while signed in with the Gmail you paid with, or chat Adnan.")
+            }
+            return
+        }
+        // The website also states the tier it sold: it must
+        // agree with the tier the code validates to.
+        if let tierParam = value("tier"),
+           let statedTier = SubscriptionTier(rawValue: tierParam.lowercased()),
+           statedTier != codeTier {
+            show(title: "Code and tier don't match",
+                 message: "This code unlocks \(codeTier.displayName), not \(statedTier.displayName) — open the link from the website again, or chat Adnan.")
+            return
+        }
+        switch SubscriptionStore.redeem(code: code, email: cleanEmail) {
+        case .success(let tier):
+            show(title: "\(tier.displayName) activated",
+                 message: "\(tier.displayName) is now active — thank you! Your code is bound to \(cleanEmail).")
+        case .alreadyHigherTier:
+            show(title: "You already have a higher tier",
+                 message: "This code unlocks \(codeTier.displayName), but you already have \(SubscriptionStore.tier.displayName) active.")
+        case .invalid:
+            // validate() above already passed, so this is
+            // unreachable in practice — kept for exhaustiveness.
+            show(title: "Invalid code",
+                 message: "That code doesn't look right — check the code and try again, or chat Adnan.")
+        case .needsEmail:
+            // Unreachable: the email was guarded non-empty
+            // above. Never a crash, just no notice.
+            return
+        }
+    }
+
+    /// True when the code cannot even be a v2 code (wrong
+    /// length / prefix / characters) — as opposed to a
+    /// well-formed code that simply isn't for this Gmail.
+    private func isMalformed(_ code: String) -> Bool {
+        let n = SubscriptionRedeem.normalized(code)
+        guard n.count == 14, n.hasPrefix("WT") else { return true }
+        let payload = String(n.dropFirst(2))
+        return !payload.allSatisfy({ SubscriptionRedeem.alphabet.contains($0) })
+    }
+
+    private func show(title: String, message: String) {
+        // Translate at notice time, like GetSubscriptionsView
+        // did for its redeem messages — the alert shows the
+        // final text as-is.
+        let lang = WTLangStore.shared
+        notice = Notice(title: lang.tr(title), message: lang.tr(message))
+    }
+}
 
 enum PremiumStore {
     static func recordAirliftDeploySuccess() {

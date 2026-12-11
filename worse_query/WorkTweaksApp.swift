@@ -26,11 +26,17 @@ struct WorkTweaksApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(WTLangStore.shared)
-                // Google Sign-In finishes here: the SDK needs
-                // the OAuth redirect URL (subscription screen
-                // only — Google login is never an app-wide gate).
+                // Subscription deep link (round 2): the website
+                // sends the user back with
+                // worktweaks://subscribe?code=...&tier=...&email=...
+                // — SubscriptionDeepLinkHandler verifies the code
+                // (spec v2, WSSubscription.swift) and unlocks the
+                // tier, or posts a notice RootView shows as an
+                // alert. Unknown URLs are ignored safely inside
+                // the handler. There is NO Google Sign-In in the
+                // app anymore.
                 .onOpenURL { url in
-                    _ = WSGoogleSignIn.handleOpenURL(url)
+                    SubscriptionDeepLinkHandler.shared.handle(url)
                 }
         }
     }

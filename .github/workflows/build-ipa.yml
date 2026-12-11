@@ -108,6 +108,35 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" "$PLIST"
           /usr/libexec/PlistBuddy -c "Print :CFBundleIcons:CFBundleAlternateIcons" "$PLIST"
 
+      # Subscription deep link (round 2, 2026-12-11): the app
+      # must answer worktweaks://subscribe?code=...&tier=...&email=...
+      # from the subscription website. The scheme is ALSO set in
+      # project.pbxproj (INFOPLIST_KEY_CFBundleURLTypes), but the
+      # 001d7d6c IPA proved that entry alone does NOT survive into
+      # the built Info.plist: the Google scheme was in the pbxproj
+      # in both configs, CI run 48773819602 built green, yet the
+      # IPA's Info.plist had NO CFBundleURLTypes at all (scalar
+      # INFOPLIST_KEY values like LSApplicationCategoryType DID
+      # survive — only the nested array-of-dicts URLTypes value
+      # was dropped by Xcode's generated-Info.plist path, with no
+      # error in the log). So this step writes the scheme
+      # deterministically with PlistBuddy, right before packaging,
+      # and prints it so the log proves it landed. Do not remove
+      # this step even if the pbxproj entry starts working.
+      - name: Inject worktweaks URL scheme
+        run: |
+          set -euo pipefail
+          APP_PATH="$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -print -quit)"
+          PLIST="$APP_PATH/Info.plist"
+          echo "Injecting worktweaks URL scheme into $PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0 dict" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleTypeRole string Editor" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string worktweaks" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleURLTypes" "$PLIST"
+
       - name: Package IPA
         run: |
           set -euo pipefail

@@ -364,7 +364,9 @@ struct SupportedReleaseRow: View {
 
     // iOS 27.3 Beta 2 / Beta 3 / RC (24C5049d, 24C5049f, 24C5058a,
     // 24C65): worse_query is patched from beta 2, so App Data does
-    // NOT run here — only the partial-restore features + Airlift.
+    // NOT run here — and there is NO Airlift on these builds
+    // either. Only the partial-restore features run (round 2,
+    // 2026-12-11 — the old "& Airlift" in this label was wrong).
     // Every other partial row (iOS 17/18/26) really is "Only App
     // Data & Airlift" and keeps the old key below, untouched.
     private var isPartialRestoreOnly273: Bool {
@@ -373,7 +375,7 @@ struct SupportedReleaseRow: View {
 
     private var partialSupportLabelKey: String {
         isPartialRestoreOnly273
-            ? "Partially Supported — Only Partial Restore & Airlift"
+            ? "Partially Supported — Only Partial Restore"
             : "Partially Supported — Only App Data & Airlift"
     }
 

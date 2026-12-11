@@ -4,22 +4,27 @@ import SwiftUI
 //
 // The subscription sheet: Plus (Rp 5.000) and Pro
 // (Rp 10.000) cards, manual payment via QRIS, Adnan
-// verifying the payment photo himself (max 1x24 jam),
-// Google Sign-In with the Gmail the buyer paid with, and
-// the Gmail-bound redeem-code field (WSSubscription.swift,
-// spec v2 — a code only validates for the Gmail it was
-// issued to). The app never takes payment itself and holds
-// no account. A valid code activates its tier in
-// UserDefaults ("wt.subscriptionTier"), so it survives
-// restarts. Google login lives ONLY here — never an
-// app-wide gate.
+// verifying the payment photo himself (max 1x24 jam).
+//
+// Round 2 (2026-12-11): there is NO Google Sign-In and NO
+// redeem-code field in the app anymore — login force-closed
+// on device. The flow is APP -> WEB -> APP: the Plus / Pro
+// cards open the subscription website in Safari
+// (https://worktweaks-subscription.vercel.app?tier=...),
+// the user signs in with Google there, and the website
+// sends them back with a worktweaks://subscribe?... deep
+// link that verifies the code (spec v2,
+// WSSubscription.swift) and unlocks the tier. A valid code
+// activates its tier in UserDefaults
+// ("wt.subscriptionTier"), so it survives restarts. The
+// app never takes payment itself and holds no account.
 //
 // Opened from the Sandbox "Get Subscriptions" pill, from
-// the subscription intro (tapping a plan card), and from
-// paywalls (paywall: true shows the "you've used your
-// free uses" line at the top; paywallMessageKey overrides
-// that line, e.g. for a spent Thermal / Dynamic Island
-// free use).
+// the subscription intro's "View the subscription intro
+// again" button, and from paywalls (paywall: true shows
+// the "you've used your free uses" line at the top;
+// paywallMessageKey overrides that line, e.g. for a spent
+// Thermal / Dynamic Island free use).
 //
 // Perk strings use the EXACT same English keys as the
 // subscription intro screen (SubscriptionIntroView.swift),
@@ -33,9 +38,8 @@ struct GetSubscriptionsView: View {
     @Environment(\.dismiss) private var dismiss
 
     /// Active tier, observed so the sheet flips to the
-    /// subscribed state the moment a code redeems.
+    /// subscribed state the moment a deep-link code redeems.
     @AppStorage("wt.subscriptionTier") private var tierRaw = ""
-    @ObservedObject private var googleSignIn = WSGoogleSignIn.shared
 
     /// True when opened from a paywall.
     var paywall: Bool = false
@@ -45,9 +49,6 @@ struct GetSubscriptionsView: View {
     /// the banner shows it instead of the Airlift line.
     var paywallMessageKey: String? = nil
 
-    @State private var code = ""
-    @State private var redeemMessage: String?
-    @State private var redeemIsError = false
     @State private var showSubscriptionIntro = false
 
     /// The exact WhatsApp / Telegram links Adnan gave —
@@ -67,7 +68,7 @@ struct GetSubscriptionsView: View {
             "20× Deploy Package via normal",
             "3× Disable Thermal",
             "3× iOS 18 Icon",
-            "Plus-only repo — 20 Deploy packages",
+            "Plus-only repo — 28 Deploy packages",
         ]
     }
 
@@ -88,7 +89,7 @@ struct GetSubscriptionsView: View {
             "1. Chat Adnan on WhatsApp or Telegram.",
             "2. Pay via QRIS (or ask him for another payment method).",
             "3. He verifies your payment and sends you a code (max 1x24 hours).",
-            "4. Sign in with Google using the Gmail you paid with, then enter the code below.",
+            "4. Tap Get Plus or Get Pro below — the website signs you in with the Gmail you paid with, then sends you back here with your plan activated.",
         ]
     }
 
@@ -145,6 +146,7 @@ struct GetSubscriptionsView: View {
 
                 // MARK: Plus card
                 planCard(
+                    tier: .plus,
                     name: "Plus",
                     price: "Rp 5.000",
                     usdNote: "≈ $0.27",
@@ -155,6 +157,7 @@ struct GetSubscriptionsView: View {
 
                 // MARK: Pro card
                 planCard(
+                    tier: .pro,
                     name: "Pro",
                     price: "Rp 10.000",
                     usdNote: "≈ $0.54",
@@ -213,103 +216,6 @@ struct GetSubscriptionsView: View {
                     .padding(.vertical, 10)
                 }
 
-                // MARK: Google Sign-In (subscription only)
-                WTSectionCard(header: wtLang.tr("Google Sign-In")) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(wtLang.tr("Sign in with the Gmail you paid with — your code is bound to that Gmail."))
-                            .font(.subheadline)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if googleSignIn.isSignedIn, let gmail = googleSignIn.email {
-                            HStack(spacing: 8) {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(.green)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(wtLang.tr("Signed in as"))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                    Text(gmail)
-                                        .font(.subheadline.weight(.semibold))
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                Spacer(minLength: 0)
-                                Button(wtLang.tr("Sign out")) {
-                                    SoundEffects.playTap()
-                                    googleSignIn.signOut()
-                                }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(Color.accentColor)
-                                .font(.subheadline)
-                            }
-                        } else {
-                            Button {
-                                SoundEffects.playTap()
-                                googleSignIn.signIn()
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Text("G")
-                                        .font(.headline.weight(.bold))
-                                        .foregroundStyle(.white)
-                                        .frame(width: 28, height: 28)
-                                        .background(Color.black, in: Circle())
-                                    Text(wtLang.tr("Sign in with Google"))
-                                        .fontWeight(.semibold)
-                                }
-                                .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.large)
-                            .disabled(googleSignIn.isBusy)
-                            if googleSignIn.isBusy {
-                                ProgressView()
-                            }
-                        }
-                        if let error = googleSignIn.errorMessage {
-                            Text(wtLang.tr(error))
-                                .font(.caption)
-                                .foregroundStyle(.red)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                }
-
-                // MARK: Redeem code (Gmail-bound, spec v2)
-                WTSectionCard(header: wtLang.tr("Redeem code")) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        TextField("WT-XXXXXX-XXXXXX", text: $code)
-                            .textInputAutocapitalization(.characters)
-                            .autocorrectionDisabled(true)
-                            .font(.system(.body, design: .monospaced))
-                            .textFieldStyle(.roundedBorder)
-                        Button {
-                            SoundEffects.playTap()
-                            redeemTapped()
-                        } label: {
-                            Text(wtLang.tr("Redeem"))
-                                .fontWeight(.semibold)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || googleSignIn.isBusy)
-                        if googleSignIn.email == nil {
-                            Text(wtLang.tr("Sign in with Google first — the code only works for the Gmail it was issued to."))
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        if let redeemMessage {
-                            Text(redeemMessage)
-                                .font(.caption)
-                                .foregroundStyle(redeemIsError ? .red : .green)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                }
-
                 // MARK: Not Work? Chat here
                 WTSectionCard(header: wtLang.tr("Not Work? Chat here")) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -345,15 +251,22 @@ struct GetSubscriptionsView: View {
             .sheet(isPresented: $showSubscriptionIntro) {
                 SubscriptionIntroView { showSubscriptionIntro = false }
             }
-            .onAppear {
-                googleSignIn.restorePreviousSignIn()
-            }
         }
     }
 
     // MARK: - Plan card
 
-    private func planCard(name: String, price: String, usdNote: String, perks: [String], isActive: Bool, ctaKey: String) -> some View {
+    /// Opens the subscription website in Safari, pre-picked
+    /// to this tier (APP -> WEB -> APP, round 2). The web
+    /// signs the user in with Google and sends them back
+    /// with a worktweaks://subscribe deep link.
+    private func openSubscriptionWebsite(tier: SubscriptionTier) {
+        let urlString = "\(SubscriptionDeepLinkHandler.webBaseURL)?tier=\(tier.codeValue)"
+        guard let url = URL(string: urlString) else { return }
+        UIApplication.shared.open(url)
+    }
+
+    private func planCard(tier: SubscriptionTier, name: String, price: String, usdNote: String, perks: [String], isActive: Bool, ctaKey: String) -> some View {
         WTSectionCard(header: wtLang.tr(name)) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
@@ -380,7 +293,10 @@ struct GetSubscriptionsView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                Link(destination: whatsAppURL) {
+                Button {
+                    SoundEffects.playTap()
+                    openSubscriptionWebsite(tier: tier)
+                } label: {
                     Text(wtLang.tr(ctaKey))
                         .fontWeight(.semibold)
                         .frame(maxWidth: .infinity)
@@ -391,34 +307,6 @@ struct GetSubscriptionsView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-        }
-    }
-
-    // MARK: - Redeem
-
-    /// redeemMessage always holds the final display text
-    /// (already passed through wtLang.tr at tap time), so
-    /// the view shows it as-is.
-    private func redeemTapped() {
-        guard let gmail = googleSignIn.email, !gmail.isEmpty else {
-            redeemIsError = true
-            redeemMessage = wtLang.tr("Sign in with Google first — the code only works for the Gmail it was issued to.")
-            return
-        }
-        switch SubscriptionStore.redeem(code: code, email: gmail) {
-        case .success(let newTier):
-            redeemIsError = false
-            redeemMessage = wtLang.tr("%@ activated — thank you!", newTier.displayName)
-            code = ""
-        case .invalid:
-            redeemIsError = true
-            redeemMessage = wtLang.tr("Invalid redeem code — check the code and that you signed in with the Gmail you paid with, then try again.")
-        case .needsGoogleSignIn:
-            redeemIsError = true
-            redeemMessage = wtLang.tr("Sign in with Google first — the code only works for the Gmail it was issued to.")
-        case .alreadyHigherTier:
-            redeemIsError = true
-            redeemMessage = wtLang.tr("You already have a higher tier than this code.")
         }
     }
 }

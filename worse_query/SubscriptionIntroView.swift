@@ -12,9 +12,14 @@ import SwiftUI
 //
 // The screen never traps the user:
 //   • "Later" skips it and opens the app.
-//   • Tapping a Plus / Pro card only opens the existing
-//     GetSubscriptionsView sheet — closing that sheet
-//     returns here, with "Later" still available.
+//   • Tapping a Plus / Pro card opens the subscription
+//     WEBSITE in Safari (round 2, 2026-12-11 — APP ->
+//     WEB -> APP): the user pays and signs in with Google
+//     on the web, and the web sends them back to the app
+//     with a worktweaks://subscribe?... deep link that
+//     unlocks the tier (WSSubscription.swift). Tapping a
+//     card never opens an in-app sheet anymore, and there
+//     is no Google login in the app at all.
 //   • If the app is killed mid-screen, the intro simply
 //     restarts from the Welcome pages next launch (the
 //     same as quitting mid-gating).
@@ -30,9 +35,10 @@ import SwiftUI
 // onFinish only means "done with this screen"; the caller
 // decides what "done" persists.
 //
-// NO Google Sign-In here — that is the subscription
-// worker's job. NO thermal / backup / aircard code is
-// touched: tapping a card only presents GetSubscriptionsView.
+// NO Google Sign-In here — login happens on the
+// subscription website (round 2). NO thermal / backup /
+// aircard code is touched: tapping a card only opens
+// Safari to the subscription website.
 //
 // Headline wording is the user's, kept exactly as written:
 // "Do you Want Subscriptions And Get All Feature Without
@@ -53,17 +59,34 @@ struct SubscriptionIntroView: View {
 
     /// Called when the user taps "Later" — the caller marks
     /// the intro seen and opens the app. Never called by a
-    /// plan-card tap (that only opens the sheet).
+    /// plan-card tap (that only opens the website in Safari).
     var onFinish: () -> Void
 
     private enum Tier {
         case plus, pro
+
+        /// ?tier= value for the subscription website.
+        var webValue: String {
+            switch self {
+            case .plus: return "plus"
+            case .pro: return "pro"
+            }
+        }
     }
 
     @State private var appeared = false
     @State private var sway = false
-    @State private var showSubscriptions = false
     @State private var selectedTier: Tier? = nil
+
+    /// Opens the subscription website in Safari, pre-picked
+    /// to this tier (APP -> WEB -> APP, round 2). The web
+    /// sends the user back with a worktweaks://subscribe
+    /// deep link that unlocks the tier.
+    private func openSubscriptionWebsite(tier: Tier) {
+        let urlString = "\(SubscriptionDeepLinkHandler.webBaseURL)?tier=\(tier.webValue)"
+        guard let url = URL(string: urlString) else { return }
+        UIApplication.shared.open(url)
+    }
 
     /// The Plus perks — the EXACT English keys used by the
     /// Get Subscriptions screen. Do not reword them here.
@@ -73,7 +96,7 @@ struct SubscriptionIntroView: View {
             "20× Deploy Package via normal",
             "3× Disable Thermal",
             "3× iOS 18 Icon",
-            "Plus-only repo — 20 Deploy packages",
+            "Plus-only repo — 28 Deploy packages",
         ]
     }
 
@@ -194,7 +217,7 @@ struct SubscriptionIntroView: View {
                     Spacer()
                 }
 
-                Text(wtLang.tr("Tap a plan to open Get Subscriptions."))
+                Text(wtLang.tr("Tap a plan to open the subscription website."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -223,9 +246,6 @@ struct SubscriptionIntroView: View {
                     .introLiquidDrop(isActive: appeared, delay: 0.54)
             }
         }
-        .sheet(isPresented: $showSubscriptions) {
-            GetSubscriptionsView(paywall: false)
-        }
         .onAppear {
             withAnimation(.introLiquid) { appeared = true }
             sway = true
@@ -235,12 +255,13 @@ struct SubscriptionIntroView: View {
     // MARK: - Plan card
     //
     // The whole card is one button: tapping it opens the
-    // existing GetSubscriptionsView sheet. The card surface
-    // is .ultraThinMaterial (gaussian-blur glass) with a
-    // tinted border — gold for Pro, the language accent for
-    // Plus — and a tilted party emoji beside the plan name.
-    // The tapped card keeps a stronger border until the
-    // sheet closes, so the user sees which plan they picked.
+    // subscription website in Safari (round 2 — APP ->
+    // WEB -> APP). The card surface is .ultraThinMaterial
+    // (gaussian-blur glass) with a tinted border — gold for
+    // Pro, the language accent for Plus — and a tilted party
+    // emoji beside the plan name. The tapped card keeps a
+    // stronger border until the user leaves the screen, so
+    // they see which plan they picked.
 
     private func planCard(
         tier: Tier,
@@ -256,7 +277,7 @@ struct SubscriptionIntroView: View {
         Button {
             SoundEffects.playTap()
             selectedTier = tier
-            showSubscriptions = true
+            openSubscriptionWebsite(tier: tier)
         } label: {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {

@@ -17,6 +17,12 @@ struct RootView: View {
     /// translated string. Shared singleton, also injected into
     /// the environment by WorkTweaksApp.
     @StateObject private var langStore = WTLangStore.shared
+    /// Subscription deep-link results (round 2): the website
+    /// sends the user back with worktweaks://subscribe?... —
+    /// the handler verifies the code and posts a notice here,
+    /// shown as an alert whatever screen is up (intro, tabs,
+    /// or unsupported). Nil most of the time.
+    @StateObject private var deepLinkNotice = SubscriptionDeepLinkHandler.shared
     /// Persists across launches: the v2.0 Welcome is shown only
     /// until the user taps "Get Started" once (and again only after
     /// a reinstall, which wipes the app's defaults). A new key for
@@ -73,6 +79,17 @@ struct RootView: View {
         // picker and links app-wide.
         .tint(langStore.theme.accent)
         .environmentObject(langStore)
+        // Subscription deep-link notice (round 2): success
+        // ("Plus/Pro activated") or a specific error from
+        // the website's return link. Dismissing clears it.
+        .alert(deepLinkNotice.notice?.title ?? "", isPresented: Binding(
+            get: { deepLinkNotice.notice != nil },
+            set: { if !$0 { deepLinkNotice.notice = nil } }
+        )) {
+            Button(langStore.tr("OK")) { deepLinkNotice.notice = nil }
+        } message: {
+            Text(deepLinkNotice.notice?.message ?? "")
+        }
         // mond: root overlay presenting the respring web view.
         .overlay {
             if respringCenter.show {

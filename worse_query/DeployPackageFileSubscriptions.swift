@@ -18,9 +18,13 @@ import SwiftUI
 // is no GitHub repo and no link out:
 //   Plus repo: the 28 bundled zips below, open to Plus
 //   and Pro subscribers — the package list in this view
-//   IS the Plus repo.
+//   IS the Plus repo. Reached from the Sandbox "Plus" row.
 //   Pro repo: an in-app menu (DeployPackageProSubscriptionsView),
-//   50 bundled zips, Pro subscribers only.
+//   50 bundled zips, Pro subscribers only. Reached from
+//   the Sandbox "Pro" row — NOT from inside this view
+//   anymore (round 2, 2026-12-11): the two repos are
+//   parallel menus, and the Pro repo's name never shows
+//   on the Plus screen.
 //
 // The registry below was EMPTY until fix round 4 (2026-12-10):
 // the 3105 sweep found zero new game/camera packages, and the
@@ -146,11 +150,6 @@ struct DeployPackageFileSubscriptionsView: View {
     /// GetSubscriptionsView.
     static let paywallMessageKey = "Plus repo is for Plus and Pro subscribers only."
 
-    /// Which tier repo this install may open: the Pro
-    /// repo (in-app menu) is Pro only. The Plus repo is
-    /// the package list in this view, open to Plus and Pro.
-    private var canOpenProRepo: Bool { tier == .pro }
-
     var body: some View {
         WTGlassPage {
             WTSectionCard {
@@ -162,15 +161,6 @@ struct DeployPackageFileSubscriptionsView: View {
                     .padding(.vertical, 10)
             }
             .wtMenuTopDropIn()
-
-            // Pro repo: an in-app menu, Pro only. A locked
-            // repo opens Get Subscriptions. (The Plus repo
-            // is the package list below, open to Plus
-            // and Pro, so it needs no card.)
-            repoCard(
-                titleKey: "Pro-only repo — 50 Deploy packages",
-                canOpen: canOpenProRepo
-            )
 
             if tier == .none {
                 // View-level lock: non-subscribers see ONLY
@@ -242,51 +232,6 @@ struct DeployPackageFileSubscriptionsView: View {
         .onAppear {
             entries = SubscriptionPackageStore.loadAll()
             installedBundleIDs = Set(DeployManager.loadHistory().map { $0.receipt.bundleID })
-        }
-    }
-
-    /// The Pro repo card: the repo name + package count,
-    /// and a link into the in-app Pro repo menu
-    /// (DeployPackageProSubscriptionsView, 50 bundled
-    /// zips). Locked for non-Pro tiers: shows a lock
-    /// badge instead, and tapping it opens Get
-    /// Subscriptions.
-    private func repoCard(titleKey: String, canOpen: Bool) -> some View {
-        WTSectionCard {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Text(wtLang.tr(titleKey))
-                        .font(.subheadline.weight(.semibold))
-                        .fixedSize(horizontal: false, vertical: true)
-                    if !canOpen {
-                        HStack(spacing: 3) {
-                            Image(systemName: "lock.fill")
-                            Text(wtLang.tr("Subscription"))
-                        }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.secondary.opacity(0.15), in: Capsule())
-                    }
-                }
-                if canOpen {
-                    NavigationLink {
-                        DeployPackageProSubscriptionsView()
-                    } label: {
-                        Text(wtLang.tr("Open the Pro repo"))
-                            .font(.subheadline.weight(.semibold))
-                    }
-                } else {
-                    Button(wtLang.tr("Get Subscriptions")) {
-                        SoundEffects.playTap()
-                        showSubscriptions = true
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
         }
     }
 
