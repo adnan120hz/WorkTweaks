@@ -301,7 +301,7 @@
 					{
 						CFBundleTypeRole = Editor;
 						CFBundleURLSchemes = (
-							"com.googleusercontent.apps.REPLACE_ME",
+							"com.googleusercontent.apps.928684216747-47eojdatloko1f2sdu5hphqsgn7ksepd",
 						);
 					},
 				);
@@ -381,7 +381,7 @@
 					{
 						CFBundleTypeRole = Editor;
 						CFBundleURLSchemes = (
-							"com.googleusercontent.apps.REPLACE_ME",
+							"com.googleusercontent.apps.928684216747-47eojdatloko1f2sdu5hphqsgn7ksepd",
 						);
 					},
 				);

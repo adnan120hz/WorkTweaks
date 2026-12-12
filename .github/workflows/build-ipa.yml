@@ -135,15 +135,13 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleTypeRole string Editor" "$PLIST"
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" "$PLIST"
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string worktweaks" "$PLIST"
-          # Google Drive OAuth redirect (reversed iOS client ID).
-          # PLACEHOLDER: swap REPLACE_ME for the real reversed
-          # client ID, same value as in project.pbxproj, once
-          # Adnan creates the iOS OAuth client. The matching
-          # client ID constant is in GoogleDriveBackup.swift.
+          # Google Drive OAuth redirect (reversed iOS client ID,
+          # same value as in project.pbxproj; the matching client
+          # ID constant is in GoogleDriveBackup.swift).
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:1 dict" "$PLIST"
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:1:CFBundleTypeRole string Editor" "$PLIST"
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:1:CFBundleURLSchemes array" "$PLIST"
-          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:1:CFBundleURLSchemes:0 string com.googleusercontent.apps.REPLACE_ME" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:1:CFBundleURLSchemes:0 string com.googleusercontent.apps.928684216747-47eojdatloko1f2sdu5hphqsgn7ksepd" "$PLIST"
           /usr/libexec/PlistBuddy -c "Print :CFBundleURLTypes" "$PLIST"
 
       - name: Package IPA

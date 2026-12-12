@@ -32,7 +32,7 @@ enum GoogleDriveConfig {
     // configs) and the "Inject worktweaks URL scheme" CI step
     // in .github/workflows/build-ipa.yml — swap all three.
     // ============================================================
-    static let clientID = "REPLACE_WITH_IOS_OAUTH_CLIENT_ID"
+    static let clientID = "928684216747-47eojdatloko1f2sdu5hphqsgn7ksepd.apps.googleusercontent.com"
 
     static var isConfigured: Bool {
         !clientID.contains("REPLACE")
