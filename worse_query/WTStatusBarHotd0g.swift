@@ -52,8 +52,21 @@ import Foundation
 // Existing classic bytes are merged, never zeroed, so other
 // classic overrides survive, and the carrier archive record
 // is left untouched by clock writes. Emoji / free text OK.
-// NOT offered: date, battery level, wifi overrides and
-// per-item toggles — not faked here.
+// Hide WiFi / Cellular / Status Bar (user orders 2026-12-13
+// "sama hide wifi dan status bar" + "dan celuler"): classic
+// per-item overrides (overrideItemIsEnabled[46] at offset 0,
+// itemIsEnabled[46] at raw offset 0; indices from
+// GoldenNugget-mobile StatusBarModel StatusBarItem, a
+// transcription of SBStatusBarItem). Hide WiFi = item 9
+// cellularDataNetwork (GoldenNugget's row is literally
+// "Disable Wi-Fi icon") + secondary 10. Hide Cellular =
+// signal 4/5 + service 6/7 (both SIMs). No whole-status-bar
+// flag is proven anywhere (v6.1, GoldenNugget, archive), so
+// Hide Status Bar hides every known item (28 named indices)
+// and is labeled that way in the UI. Archive suppressed
+// identifiers stay vpn/location/alarm only — no "wifi" /
+// "cellular" identifier is evidenced, none is invented.
+// NOT offered: date, battery level — not faked here.
 //
 // Transport: hotd0g (Simon Münch / lostfnm, GPL-3.0, claims
 // iOS 15.0–27.3 RC) instead of v6.1's partial restore, so the
@@ -110,6 +123,12 @@ struct WTStatusBarOptions: Equatable {
     var hideVPN = false
     var hideLocation = false
     var hideAlarm = false
+    /// Classic per-item hides (see header evidence).
+    var hideWiFi = false
+    var hideCellular = false
+    /// Hides every known status bar item — no proven
+    /// whole-bar flag exists, labeled honestly in the UI.
+    var hideStatusBar = false
     var battery: WTStatusBarBattery = .unchanged
     /// Custom clock text — classic file, all supported iOS.
     var clockText = WTStatusBarField()
@@ -136,7 +155,20 @@ struct WTStatusBarOptions: Equatable {
     /// renders on iOS 27 too.
     var hasClock: Bool { clockText.set }
 
-    var hasAny: Bool { hasArchiveOverrides || battery != .unchanged || hasClock }
+    /// Classic item indices this selection hides.
+    var hiddenClassicItems: Set<Int> {
+        var items = Set<Int>()
+        if hideWiFi { items.formUnion(WTStatusBarHotd0g.wifiItems) }
+        if hideCellular { items.formUnion(WTStatusBarHotd0g.cellularItems) }
+        if hideStatusBar { items.formUnion(WTStatusBarHotd0g.allKnownItems) }
+        return items
+    }
+
+    var hasClassicHides: Bool { hideWiFi || hideCellular || hideStatusBar }
+
+    var hasAny: Bool {
+        hasArchiveOverrides || battery != .unchanged || hasClock || hasClassicHides
+    }
 
     /// The archive only creates a cellular entry when that SIM's
     /// carrier name is set (the proven v6.1 shape); badge / bars /
@@ -407,6 +439,18 @@ enum WTStatusBarHotd0g {
     static let classicTimeStringRawOffset = 46
     static let classicShortTimeStringRawOffset = 110
     static let classicTimeStringLength = 64
+    /// Classic per-item hide indices (SBStatusBarItem via
+    /// GoldenNugget StatusBarItem). WiFi has no own item:
+    /// item 9 cellularDataNetwork is the Wi-Fi icon row in
+    /// the reference UI; 10 is its secondary-SIM twin.
+    static let wifiItems: Set<Int> = [9, 10]
+    /// Signal strength + carrier service, both SIMs.
+    static let cellularItems: Set<Int> = [4, 5, 6, 7]
+    /// Every named item (gaps are Apple's unused slots).
+    static let allKnownItems: Set<Int> = [
+        0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 12, 13, 16, 17, 18,
+        21, 22, 23, 24, 25, 26, 27, 28, 29, 31, 40, 41, 44,
+    ]
 
     private static var archiveBackupURL: URL {
         MGPaths.backupsDir.appendingPathComponent("hotd0g-statusbar-original.archive")
@@ -444,6 +488,8 @@ enum WTStatusBarHotd0g {
         /// Clock text read from the classic file (all supported iOS,
         /// override flag set); nil otherwise.
         let clockText: String?
+        /// Classic item indices currently overridden to hidden.
+        let classicHiddenItems: Set<Int>
     }
 
     // MARK: Grant ladder
@@ -837,12 +883,32 @@ enum WTStatusBarHotd0g {
                                  rawOffset: classicTimeStringRawOffset)
     }
 
-    /// Apply custom clock text through the classic file.
-    /// Merges into existing bytes (other classic overrides
-    /// survive); a missing file starts from a zeroed struct.
+    /// Item indices currently overridden to hidden in the
+    /// classic file. Caller holds a SpringBoard-dir grant.
+    private static func readClassicHiddenItems() -> Set<Int> {
+        guard let data = currentBytes(classicPath) else { return [] }
+        var hidden = Set<Int>()
+        for index in allKnownItems
+        where index < data.count
+            && classicRawOffset + index < data.count
+            && data[index] != 0
+            && data[classicRawOffset + index] == 0 {
+            hidden.insert(index)
+        }
+        return hidden
+    }
+
+    /// One merged classic-file write for clock text and/or
+    /// per-item hides. Existing bytes are kept whole (other
+    /// classic overrides survive); a missing file starts from
+    /// a zeroed struct. Only the selected items are touched:
+    /// override byte 1 + enabled byte 0 = hidden. Turning a
+    /// hide toggle off takes effect on Remove (which clears
+    /// our item overrides), same as the clock flag.
     /// Returns nil on verified success, else a short reason.
-    private static func applyClock(text: String) -> String? {
-        print("[hotd0g-statusbar] stage: clock apply text=\(text)")
+    private static func applyClassic(clockText: String?,
+                                     hiddenItems: Set<Int>) -> String? {
+        print("[hotd0g-statusbar] stage: classic apply clock=\(String(describing: clockText)) hiddenItems=\(hiddenItems.sorted())")
         if let error = grant(dir: archiveDir, file: classicPath, requireWritable: true) {
             return error
         }
@@ -854,39 +920,55 @@ enum WTStatusBarHotd0g {
         if let original {
             buffer = [UInt8](original)
             if buffer.count < classicStructSize {
-                print("[hotd0g-statusbar] clock merge: existing classic file \(buffer.count) bytes, padding to \(classicStructSize)")
+                print("[hotd0g-statusbar] classic merge: existing classic file \(buffer.count) bytes, padding to \(classicStructSize)")
                 buffer += [UInt8](repeating: 0, count: classicStructSize - buffer.count)
             } else {
-                print("[hotd0g-statusbar] clock merge: existing classic file \(buffer.count) bytes kept whole")
+                print("[hotd0g-statusbar] classic merge: existing classic file \(buffer.count) bytes kept whole")
             }
         } else {
-            print("[hotd0g-statusbar] clock merge: no classic file yet, zeroed struct")
+            print("[hotd0g-statusbar] classic merge: no classic file yet, zeroed struct")
             buffer = [UInt8](repeating: 0, count: classicStructSize)
         }
-        buffer[classicTimeFlagByte] |= classicTimeFlagMask
-        writeClassicString(&buffer, rawOffset: classicTimeStringRawOffset, text: text)
-        writeClassicString(&buffer, rawOffset: classicShortTimeStringRawOffset, text: text)
+        if let clockText {
+            buffer[classicTimeFlagByte] |= classicTimeFlagMask
+            writeClassicString(&buffer, rawOffset: classicTimeStringRawOffset, text: clockText)
+            writeClassicString(&buffer, rawOffset: classicShortTimeStringRawOffset, text: clockText)
+        }
+        for index in hiddenItems {
+            buffer[index] = 1
+            buffer[classicRawOffset + index] = 0
+        }
         if let error = writeVerified(data: Data(buffer), to: classicPath,
                                      original: original, isArchive: false) {
             return error
         }
         // Verify the offsets SpringBoard reads, not just bytes.
-        let onDisk = readClockText()
-        print("[hotd0g-statusbar] clock verify readback=\(String(describing: onDisk)) want=\(text)")
-        guard onDisk == text else {
-            rollback(path: classicPath, original: original, isArchive: false)
-            return "Clock write did not verify at the timeString offset — original restored. See Log."
+        if let clockText {
+            let onDisk = readClockText()
+            print("[hotd0g-statusbar] clock verify readback=\(String(describing: onDisk)) want=\(clockText)")
+            guard onDisk == clockText else {
+                rollback(path: classicPath, original: original, isArchive: false)
+                return "Clock write did not verify at the timeString offset — original restored. See Log."
+            }
+        }
+        if !hiddenItems.isEmpty {
+            let onDisk = readClassicHiddenItems()
+            print("[hotd0g-statusbar] classic hide verify readback=\(onDisk.sorted()) want superset of \(hiddenItems.sorted())")
+            guard hiddenItems.isSubset(of: onDisk) else {
+                rollback(path: classicPath, original: original, isArchive: false)
+                return "Hide write did not verify at the item offsets — original restored. See Log."
+            }
         }
         return nil
     }
 
-    /// Remove = clear overrideTimeString only. Every other
-    /// classic override in the file stays exactly as it was.
+    /// Remove = clear overrideTimeString + our item overrides
+    /// only. Every other classic override stays as it was.
     /// No classic file = nothing to clear (logged, success).
-    private static func removeClock() -> String? {
-        print("[hotd0g-statusbar] stage: clock remove (clear flag only)")
+    private static func removeClassic() -> String? {
+        print("[hotd0g-statusbar] stage: classic remove (clear clock flag + item overrides)")
         guard FileManager.default.fileExists(atPath: classicPath) else {
-            print("[hotd0g-statusbar] clock remove: no classic file, nothing to clear")
+            print("[hotd0g-statusbar] classic remove: no classic file, nothing to clear")
             return nil
         }
         if let error = grant(dir: archiveDir, file: classicPath, requireWritable: true) {
@@ -894,23 +976,28 @@ enum WTStatusBarHotd0g {
         }
         guard let original = currentBytes(classicPath),
               original.count > classicTimeFlagByte else {
-            return "Clock remove failed — classic file unreadable. See Log."
+            return "Classic remove failed — classic file unreadable. See Log."
         }
         var buffer = [UInt8](original)
-        guard buffer[classicTimeFlagByte] & classicTimeFlagMask != 0 else {
-            print("[hotd0g-statusbar] clock remove: flag already clear")
+        let clockWasSet = buffer[classicTimeFlagByte] & classicTimeFlagMask != 0
+        let hiddenBefore = readClassicHiddenItems()
+        buffer[classicTimeFlagByte] &= ~classicTimeFlagMask
+        for index in allKnownItems where index < buffer.count {
+            buffer[index] = 0
+        }
+        if !clockWasSet && hiddenBefore.isEmpty {
+            print("[hotd0g-statusbar] classic remove: clock flag and item overrides already clear")
             return nil
         }
-        buffer[classicTimeFlagByte] &= ~classicTimeFlagMask
         if let error = writeVerified(data: Data(buffer), to: classicPath,
                                      original: original, isArchive: false) {
             return error
         }
-        let stillSet = currentBytes(classicPath)
-            .map { $0.count > classicTimeFlagByte
-                && $0[classicTimeFlagByte] & classicTimeFlagMask != 0 } ?? true
-        print("[hotd0g-statusbar] clock remove verify flagStillSet=\(stillSet)")
-        return stillSet ? "Clock flag did not clear — see Log." : nil
+        let hiddenAfter = readClassicHiddenItems()
+        let clockStillSet = readClockText() != nil
+        print("[hotd0g-statusbar] classic remove verify clockStillSet=\(clockStillSet) hiddenAfter=\(hiddenAfter.sorted())")
+        return (clockStillSet || !hiddenAfter.isEmpty)
+            ? "Classic overrides did not clear — see Log." : nil
     }
 
     // MARK: Public API (live, background-safe)
@@ -933,12 +1020,14 @@ enum WTStatusBarHotd0g {
         var detail = ""
         var archiveCarrier: String?
         var clockText: String?
+        var classicHiddenItems = Set<Int>()
         if let error = grant(dir: archiveDir, file: archivePath, requireWritable: false) {
             detail = error
         } else {
             overridesPresent = FileManager.default.fileExists(atPath: archivePath)
             archiveCarrier = logArchiveOnDisk(stage: "status")
             clockText = readClockText()
+            classicHiddenItems = readClassicHiddenItems()
         }
         var battery: Bool?
         var batteryDetail = ""
@@ -950,13 +1039,14 @@ enum WTStatusBarHotd0g {
                 batteryDetail = "Battery percentage: unknown (Preferences grant failed — carrier still works). See Log."
             }
         }
-        print("[hotd0g-statusbar] status overridesPresent=\(String(describing: overridesPresent)) archiveCarrier=\(String(describing: archiveCarrier)) battery=\(String(describing: battery)) clock=\(String(describing: clockText))")
+        print("[hotd0g-statusbar] status overridesPresent=\(String(describing: overridesPresent)) archiveCarrier=\(String(describing: archiveCarrier)) battery=\(String(describing: battery)) clock=\(String(describing: clockText)) classicHidden=\(classicHiddenItems.sorted())")
         return Status(overridesPresent: overridesPresent,
                       batteryPercentage: battery,
                       detail: detail,
                       batteryDetail: batteryDetail,
                       archiveCarrier: archiveCarrier,
-                      clockText: clockText)
+                      clockText: clockText,
+                      classicHiddenItems: classicHiddenItems)
     }
 
     /// Apply the selected customization. Archive and battery
@@ -1031,24 +1121,28 @@ enum WTStatusBarHotd0g {
             }
         }
 
-        // Clock is decoupled like battery: classic file on
-        // every supported iOS, archive record untouched.
-        var clockApplied = false
-        if options.clockText.set {
-            let text = options.clockText.text
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if let clockError = applyClock(text: text) {
+        // Clock + classic hides are decoupled like battery:
+        // one merged classic-file write, archive untouched.
+        var classicApplied = false
+        if options.clockText.set || options.hasClassicHides {
+            let text = options.clockText.set
+                ? options.clockText.text
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                : nil
+            if let classicError = applyClassic(
+                clockText: text,
+                hiddenItems: options.hiddenClassicItems) {
                 if archiveApplied || batteryApplied {
-                    notes.append(clockError)
+                    notes.append(classicError)
                 } else {
-                    return Result(ok: false, message: "Clock text could not be applied — \(clockError)")
+                    return Result(ok: false, message: "Clock / hide items could not be applied — \(classicError)")
                 }
             } else {
-                clockApplied = true
+                classicApplied = true
             }
         }
 
-        print("[hotd0g-statusbar] apply done archive=\(archiveApplied) battery=\(batteryApplied) clock=\(clockApplied) notes=\(notes)")
+        print("[hotd0g-statusbar] apply done archive=\(archiveApplied) battery=\(batteryApplied) classic=\(classicApplied) notes=\(notes)")
         var message = "Status Bar applied via hotd0g. Respring now to see it — SpringBoard reads the archive when it starts."
         if !notes.isEmpty {
             message += " Note: " + notes.joined(separator: " ")
@@ -1135,11 +1229,11 @@ enum WTStatusBarHotd0g {
             notes.append("Battery percentage restore skipped — Preferences grant failed. See Log.")
         }
 
-        // Clock: clear overrideTimeString only, other classic
-        // overrides stay. Failure is a note — archive removal
-        // already succeeded.
-        if let clockError = removeClock() {
-            notes.append(clockError)
+        // Classic: clear clock flag + item overrides only,
+        // other classic overrides stay. Failure is a note —
+        // archive removal already succeeded.
+        if let classicError = removeClassic() {
+            notes.append(classicError)
         }
 
         clearBackup()

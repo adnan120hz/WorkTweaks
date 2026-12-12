@@ -49,5 +49,10 @@ extension WTStrings {
         "Clock text (max 64)": "Teks jam (maks 64)",
         "Replaces the status bar clock with your text or emoji. Written to the classic statusBarOverrides file and merged with any existing overrides, on iOS 17 to 27.3 RC. Remove clears only the clock flag.": "Mengganti jam di status bar dengan teks atau emoji kamu. Ditulis ke file klasik statusBarOverrides dan digabung dengan override yang sudah ada, di iOS 17 sampai 27.3 RC. Hapus hanya membersihkan flag jam-nya.",
         "Clock: %@": "Jam: %@",
+        "Hide WiFi icon": "Sembunyikan ikon WiFi",
+        "Hide Cellular (signal + carrier)": "Sembunyikan Seluler (sinyal + operator)",
+        "Hide Status Bar (all items)": "Sembunyikan Status Bar (semua item)",
+        "WiFi, Cellular and Status Bar hide through the classic statusBarOverrides item overrides. There is no whole-bar switch, so Hide Status Bar hides every known item (clock, signal, carrier, WiFi, battery and the rest). Turning a hide off takes effect on Remove. Partial — some icons may still show.": "WiFi, Seluler, dan Status Bar disembunyikan lewat override item klasik statusBarOverrides. Tidak ada saklar satu bar penuh, jadi Sembunyikan Status Bar menyembunyikan semua item yang dikenal (jam, sinyal, operator, WiFi, baterai, dan lainnya). Mematikan hide berlaku saat Hapus. Sebagian — beberapa ikon mungkin masih tampil.",
+        "Hidden items: %d": "Item tersembunyi: %d",
     ]
 }

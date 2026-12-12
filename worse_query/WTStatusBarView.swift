@@ -81,6 +81,9 @@ struct WTStatusBarView: View {
         saved.hideVPN = d.bool(forKey: "wt.statusbar.hideVPN")
         saved.hideLocation = d.bool(forKey: "wt.statusbar.hideLocation")
         saved.hideAlarm = d.bool(forKey: "wt.statusbar.hideAlarm")
+        saved.hideWiFi = d.bool(forKey: "wt.statusbar.hideWiFi")
+        saved.hideCellular = d.bool(forKey: "wt.statusbar.hideCellular")
+        saved.hideStatusBar = d.bool(forKey: "wt.statusbar.hideStatusBar")
         saved.battery = WTStatusBarBattery(
             rawValue: d.string(forKey: "wt.statusbar.battery") ?? "") ?? .unchanged
         saved.clockText = field("clock")
@@ -105,6 +108,9 @@ struct WTStatusBarView: View {
         d.set(value.hideVPN, forKey: "wt.statusbar.hideVPN")
         d.set(value.hideLocation, forKey: "wt.statusbar.hideLocation")
         d.set(value.hideAlarm, forKey: "wt.statusbar.hideAlarm")
+        d.set(value.hideWiFi, forKey: "wt.statusbar.hideWiFi")
+        d.set(value.hideCellular, forKey: "wt.statusbar.hideCellular")
+        d.set(value.hideStatusBar, forKey: "wt.statusbar.hideStatusBar")
         d.set(value.battery.rawValue, forKey: "wt.statusbar.battery")
         save("clock", value.clockText)
     }
@@ -271,6 +277,16 @@ struct WTStatusBarView: View {
                     .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
                 Toggle(wtLang.tr("Hide Alarm icon"), isOn: $options.hideAlarm)
                     .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+                Toggle(wtLang.tr("Hide WiFi icon"), isOn: $options.hideWiFi)
+                    .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+                Toggle(wtLang.tr("Hide Cellular (signal + carrier)"), isOn: $options.hideCellular)
+                    .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+                Toggle(wtLang.tr("Hide Status Bar (all items)"), isOn: $options.hideStatusBar)
+                    .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+                Text(wtLang.tr("WiFi, Cellular and Status Bar hide through the classic statusBarOverrides item overrides. There is no whole-bar switch, so Hide Status Bar hides every known item (clock, signal, carrier, WiFi, battery and the rest). Turning a hide off takes effect on Remove. Partial — some icons may still show."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(wtLang.tr("Partial — some icons may still show. Hidden through the archive's suppressed identifiers."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -397,6 +413,9 @@ struct WTStatusBarView: View {
             }
             if let clock = result.clockText, !clock.isEmpty {
                 parts.append(wtLang.tr("Clock: %@", clock))
+            }
+            if !result.classicHiddenItems.isEmpty {
+                parts.append(wtLang.tr("Hidden items: %d", result.classicHiddenItems.count))
             }
             status = parts.joined(separator: " • ")
             batteryNote = result.batteryDetail.isEmpty ? nil : result.batteryDetail
