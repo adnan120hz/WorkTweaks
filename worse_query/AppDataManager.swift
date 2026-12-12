@@ -160,10 +160,34 @@ final class AppDataManager: ObservableObject {
                 self.scanPhase = "Identifying containers…"
             }
 
+            // Exact identification first: LSApplicationWorkspace
+            // maps container path -> bundle ID with no grant
+            // needed. On iOS 27.3 beta 1 both fork paths are
+            // dead (xattr absent, metadata plist unreadable —
+            // device Log 2026-12-12), so this map is what
+            // names the rows there; wtContainerIdentifier
+            // stays as the per-container fallback (and is
+            // still what resolves on versions where the map
+            // comes back empty).
+            let appMap = wtApplicationContainerMap()
+            var resolvedViaMap = 0
+            var resolvedViaFallback = 0
+            var unresolved = 0
+
             var result: [AppContainer] = []
             for (index, path) in unique.enumerated() {
                 let directoryName = (path as NSString).lastPathComponent
-                let bundleID = wtContainerIdentifier(atPath: path)
+                let bundleID: String?
+                if let mapped = appMap[canonicalScanPath(path)] {
+                    bundleID = mapped
+                    resolvedViaMap += 1
+                } else if let fallback = wtContainerIdentifier(atPath: path) {
+                    bundleID = fallback
+                    resolvedViaFallback += 1
+                } else {
+                    bundleID = nil
+                    unresolved += 1
+                }
                 let count = Self.topLevelCount(atPath: path)
                 print("[AppData] container \(directoryName): \(bundleID ?? "no identifier")\(count.map { ", \($0) item(s)" } ?? "")")
                 result.append(AppContainer(
@@ -182,6 +206,7 @@ final class AppDataManager: ObservableObject {
             result.sort {
                 $0.bundleID.localizedCaseInsensitiveCompare($1.bundleID) == .orderedAscending
             }
+            print("[AppData] identification: \(resolvedViaMap) via LS map, \(resolvedViaFallback) via fallback, \(unresolved) unresolved")
 
             let totalElapsed = Date().timeIntervalSince(started)
             DispatchQueue.main.async {

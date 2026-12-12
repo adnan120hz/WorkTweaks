@@ -104,6 +104,13 @@ func wtPathleakChildren(_ root: String) -> [String]? {
 /// Logging stays per-container and never includes file
 /// contents; on 27.0.1 the xattr succeeds first and none of
 /// this runs, so behaviour there is unchanged.
+///
+/// The 27.3 beta 1 Log then proved both paths dead there
+/// (xattr ENOATTR, metadata plist unreadable even under a
+/// direct file grant), so call sites now resolve through
+/// wtApplicationContainerMap() first and this function is
+/// the fallback; its own last resort is the sole
+/// <bundleID>.plist in the container's Library/Preferences.
 func wtContainerIdentifier(atPath path: String) -> String? {
     let handle = consumeExtension(path)
     guard handle > 0 else {
@@ -157,13 +164,14 @@ func wtContainerIdentifier(atPath path: String) -> String? {
     // Both known names failed. List the container under the
     // same grant: the listing proves whether a known-name file
     // exists at all, and surfaces a renamed metadata plist.
-    let entries: [String]
+    var entries: [String] = []
     do {
         entries = try FileManager.default.contentsOfDirectory(atPath: path)
     } catch {
         let nsError = error as NSError
         print("[containers] \(path) listing failed under grant: \(nsError.domain) \(nsError.code)")
-        return nil
+        // Fall through to the Preferences fallback below
+        // instead of giving up here.
     }
 
     // A known-name file exists but would not read under the
@@ -195,7 +203,96 @@ func wtContainerIdentifier(atPath path: String) -> String? {
         }
         print("[containers] \(path) metadata plist \(name) failed: \(result.error ?? "unknown")")
     }
+
+    // Last resort: the container's own Preferences folder.
+    // Most apps keep a <bundleID>.plist there; system and
+    // app-group plists (com.apple.*, group.*) are not the
+    // app's own ID and are excluded. Exactly one candidate
+    // resolves; zero or several return nil — never guess
+    // between candidates, because Deploy writes into the
+    // resolved container and the wrong app is worse than an
+    // unresolved row. Still under the same grant (directory
+    // listings work on 27.3 beta 1 even though file reads
+    // of the metadata plist do not).
+    let preferencesPath = (path as NSString).appendingPathComponent("Library/Preferences")
+    do {
+        let preferenceNames = try FileManager.default.contentsOfDirectory(atPath: preferencesPath)
+        let candidates = preferenceNames.compactMap { name -> String? in
+            guard name.hasSuffix(".plist"), !name.hasPrefix(".") else { return nil }
+            let base = String(name.dropLast(".plist".count))
+            guard base.contains("."),
+                  !base.hasPrefix("com.apple."),
+                  !base.hasPrefix("group.") else { return nil }
+            return base
+        }
+        if candidates.count == 1, let only = candidates.first {
+            print("[containers] \(path) identifier via sole Preferences plist: \(only)")
+            return only
+        }
+        print("[containers] \(path) Preferences fallback: \(candidates.count) candidate(s), not resolving")
+    } catch {
+        let nsError = error as NSError
+        print("[containers] \(path) Preferences listing failed under grant: \(nsError.domain) \(nsError.code)")
+    }
     return nil
+}
+
+/// Exact container identification via LSApplicationWorkspace:
+/// canonical data-container path -> bundle ID for every app
+/// LaunchServices knows. Dynamic ObjC runtime lookup only —
+/// no private framework linking, public SDK only.
+///
+/// Why this exists (device Log, iOS 27.3 beta 1, 2026-12-12):
+/// both fork identifier paths are dead there — the
+/// containermanager xattr is absent (getxattr len -1,
+/// errno 93 ENOATTR) and the metadata plist exists but will
+/// not read even under a direct grant on the file itself
+/// (NSCocoaErrorDomain 257), while grants and directory
+/// listings work fine. All 288 scanned containers came back
+/// as bare UUIDs and Deploy could not find its target.
+/// LSApplicationWorkspace needs no grant at all: each
+/// LSApplicationProxy carries bundleIdentifier and
+/// dataContainerURL, which is exactly the mapping the scan
+/// needs. Keys are canonicalized with canonicalScanPath so
+/// they match pathleak's /private spelling.
+///
+/// Every step is guarded (class lookup, responds(to:) before
+/// each perform / value(forKey:)) and any failure returns
+/// [:] with a Log line — callers fall back to
+/// wtContainerIdentifier, so a version where this breaks
+/// degrades to the old behaviour instead of crashing.
+/// perform returns Unmanaged; takeUnretainedValue is correct
+/// here because defaultWorkspace / allApplications follow
+/// the standard Cocoa ownership convention (not +1).
+func wtApplicationContainerMap() -> [String: String] {
+    guard let workspaceClass = NSClassFromString("LSApplicationWorkspace") else {
+        print("[containers] LSApplicationWorkspace class unavailable — no app container map")
+        return [:]
+    }
+    let classObject = workspaceClass as AnyObject
+    guard classObject.responds(to: Selector("defaultWorkspace")),
+          let workspace = classObject.perform(Selector("defaultWorkspace"))?.takeUnretainedValue() as? NSObject,
+          workspace.responds(to: Selector("allApplications")),
+          let proxies = workspace.perform(Selector("allApplications"))?.takeUnretainedValue() as? [NSObject] else {
+        print("[containers] LSApplicationWorkspace defaultWorkspace/allApplications unavailable — no app container map")
+        return [:]
+    }
+
+    var map: [String: String] = [:]
+    var withContainer = 0
+    for proxy in proxies {
+        guard proxy.responds(to: Selector("bundleIdentifier")),
+              proxy.responds(to: Selector("dataContainerURL")),
+              let bundleID = proxy.value(forKey: "bundleIdentifier") as? String,
+              let containerPath = (proxy.value(forKey: "dataContainerURL") as? NSURL)?.path,
+              !bundleID.isEmpty, !containerPath.isEmpty else {
+            continue
+        }
+        withContainer += 1
+        map[canonicalScanPath(containerPath)] = bundleID
+    }
+    print("[containers] LSApplicationWorkspace: \(proxies.count) app(s), \(withContainer) with a data container, \(map.count) mapped")
+    return map
 }
 
 /// Human-friendly byte size for container/file rows.

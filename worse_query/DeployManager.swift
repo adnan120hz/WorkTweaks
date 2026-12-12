@@ -561,13 +561,35 @@ final class DeployManager: ObservableObject {
     }
 
     /// Match a container under `root` by directory name or by
-    /// the fork's xattr identifier read. Shared by resolution
-    /// and by restore re-resolution. Off-main-thread only —
-    /// the pathleak scan reads inodes one by one.
+    /// identifier. Shared by resolution and by restore
+    /// re-resolution. Off-main-thread only — the pathleak
+    /// scan reads inodes one by one.
+    ///
+    /// Identification is LSApplicationWorkspace map first
+    /// (wtApplicationContainerMap, exact path -> bundle ID):
+    /// on iOS 27.3 beta 1 the fork's xattr is absent and the
+    /// metadata plist will not read even under a direct
+    /// grant (device Log 2026-12-12), so wtContainerIdentifier
+    /// alone resolves nothing there and Deploy reported
+    /// "Target container not found" for installed apps. For
+    /// the Application root the map answers directly and the
+    /// minutes-long pathleak enumeration is skipped entirely;
+    /// AppGroup / System roots are not in the map, so they
+    /// keep the enumeration, with the map checked per child
+    /// before the fallback identifier read.
     static func findContainer(root: String, identifier: String) -> String? {
+        let appMap = wtApplicationContainerMap()
+        if root == AppDataManager.rootPath,
+           let path = appMap.first(where: { $0.value == identifier })?.key {
+            print("[Deploy] \(identifier) resolved via LS map -> \(path)")
+            return path
+        }
         let children = wtPathleakChildren(root) ?? []
         for child in children {
             if (child as NSString).lastPathComponent == identifier {
+                return child
+            }
+            if appMap[canonicalScanPath(child)] == identifier {
                 return child
             }
             if wtContainerIdentifier(atPath: child) == identifier {
