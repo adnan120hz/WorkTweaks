@@ -60,6 +60,11 @@ struct SandboxView: View {
     /// Mascots on/off (fix round 10, Task F): when off, Tweaky
     /// and friends disappear from the UI. On by default.
     @AppStorage("wt.mascotsEnabled") private var mascotsEnabled = false
+    /// Liquid Glass on/off (2026-12-12): rendering stays
+    /// exactly as-is when on; off swaps every glass card
+    /// for a plain solid background (WTGlassCard reads the
+    /// same key). On by default.
+    @AppStorage("wt.liquidGlassEnabled") private var liquidGlassEnabled = true
 
     /// This build's version as recorded in the bundle
     /// (CFBundleShortVersionString), e.g. "3.7" — the same
@@ -383,6 +388,21 @@ struct SandboxView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
+
+                        Divider()
+                            .padding(.vertical, 4)
+
+                        // Liquid Glass — off replaces the glass
+                        // card surface with a plain solid
+                        // background everywhere, live.
+                        VStack(alignment: .leading, spacing: 6) {
+                            Toggle(lang.tr("Liquid Glass"), isOn: $liquidGlassEnabled)
+                                .font(.subheadline.weight(.semibold))
+                                .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+                            Text(lang.tr("Turn off to use plain solid cards instead of Liquid Glass."))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
@@ -392,6 +412,7 @@ struct SandboxView: View {
                     .animation(.wtMenu, value: tweaksUIVersion)
                     .animation(.wtMenu, value: soundEffectsEnabled)
                     .animation(.wtMenu, value: mascotsEnabled)
+                    .animation(.wtMenu, value: liquidGlassEnabled)
                 }
 
                 // Utility menus — each opens its own page.

@@ -64,9 +64,23 @@ extension Animation {
 
 struct WTGlassCard: ViewModifier {
     var cornerRadius: CGFloat = 16
+    /// Liquid Glass on/off (user order 2026-12-12: keep the
+    /// current rendering, only add the turn-off toggle).
+    /// Default ON = the exact surface below, unchanged.
+    /// OFF = plain solid grouped-card background in the same
+    /// shape, so layout/colors/readability stay and only the
+    /// glass rendering goes away. @AppStorage in the one
+    /// central modifier makes every card app-wide switch
+    /// live, no restart, no call-site changes.
+    @AppStorage("wt.liquidGlassEnabled") private var liquidGlassEnabled = true
 
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
+        if !liquidGlassEnabled {
+            content.background(
+                Color(.secondarySystemGroupedBackground),
+                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            )
+        } else if #available(iOS 26.0, *) {
             content.glassEffect(
                 .regular,
                 in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
