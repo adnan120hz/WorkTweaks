@@ -17,14 +17,13 @@ import AirliftFFI
 //     ".." component, so a package cannot escape its target
 //     container or touch another app.
 //
-// Resolution reuses the App Data machinery: the Application
-// scope matches the pathleak scan's containers by their xattr
-// bundle id; the AppGroup and InternalDaemon scopes enumerate
-// their container roots with the fork's pathleak helper
-// (wtPathleakChildren) and match by xattr identifier or
-// directory name.
+// Resolution uses WorkFile's identification: BlobSwap-grant
+// the scope's container root, list its UUID folders, and
+// match each folder's
+// .com.apple.mobile_container_manager.metadata.plist
+// MCMMetadataIdentifier against the manifest identifier.
 //
-// Execution holds ONE grant on the resolved container. Every
+// Execution holds a BlobSwap grant on the resolved container. Every
 // replaced file is first copied into the app's backup store
 // (DeployBackups/<timestamp>-<bundleID>/ in our App Group
 // container, mirroring relative paths) together with a
@@ -437,89 +436,52 @@ final class DeployManager: ObservableObject {
 
     // MARK: Resolution
 
-    /// Resolve the manifest's identifier to a live container.
-    /// Application scope matches the App Data scan results;
-    /// AppGroup / InternalDaemon enumerate their roots with
-    /// the fork's pathleak helper and match by identifier.
-    /// With viaAirlift, an Application target the local scan
-    /// cannot find is looked up over the Airlift tunnel instead
-    /// (al_find_app_container — unproven in-app, same FFI
-    /// family as the proven write call; a failed lookup is an
-    /// honest error, never a guessed path). AppGroup and
-    /// InternalDaemon have no FFI resolver, so they stay
-    /// local-scan only even via Airlift.
+    /// Resolve the manifest's identifier to a live container
+    /// the WorkFile way (BlobSwap grant + metadata plist, see
+    /// findContainer). With viaAirlift, an Application target
+    /// local identification cannot find is looked up over the
+    /// Airlift tunnel instead (al_find_app_container — a
+    /// failed lookup is an honest error, never a guessed
+    /// path). AppGroup and InternalDaemon have no FFI
+    /// resolver, so they stay local only even via Airlift.
     func resolveTarget(package: LoadedDeployPackage, containers: [AppContainer], viaAirlift: Bool = false) {
+        // `containers` (the old App Data scan) is no longer
+        // used for identification — WorkFile's method below
+        // finds the target by itself. The parameter stays so
+        // existing call sites compile unchanged.
+        _ = containers
         resolvedContainerPath = nil
         resolveError = nil
 
-        if package.scope == "Application" {
-            // Exact scan match first.
-            if let match = containers.first(where: { $0.bundleID == package.bundleID }) {
-                resolvedContainerPath = match.path
-                print("[Deploy] resolved \(package.bundleID) -> \(match.path)")
-                return
-            }
-            // A typed plain bundle ID also matches the one
-            // container whose scanned identifier is that ID
-            // plus a team suffix (the WorkTweaks container
-            // itself: cc.forcequit.worse-query.<TEAMID>).
-            // Only when exactly one container matches.
-            let prefixed = containers.filter { $0.bundleID.hasPrefix(package.bundleID + ".") }
-            if prefixed.count == 1, let match = prefixed.first {
-                resolvedContainerPath = match.path
-                print("[Deploy] resolved \(package.bundleID) -> \(match.path) (team-suffixed identifier)")
-                return
-            }
-            // No scan match — enumerate the Application root
-            // directly. The scan can be empty or stale (the
-            // same gap PosterBoard's searchRoot closed in
-            // v4.3.1), and without this fallback Deploy can
-            // never resolve. Slow, on a background queue.
-            let target = package.bundleID
-            isResolving = true
-            print("[Deploy] no scan match for \(target) — enumerating the Application containers root directly…")
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                var found = Self.findContainer(root: AppDataManager.rootPath, identifier: target)
-                if found == nil, viaAirlift {
-                    // Local enumeration failed (expected on
-                    // iOS 17/18, where there is no escape to
-                    // enumerate with): ask the tunnel.
-                    print("[Deploy] direct enumeration found nothing for \(target) — trying the Airlift tunnel lookup…")
-                    found = Self.findContainerViaAirlift(bundleID: target)
-                }
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    self.isResolving = false
-                    if let found {
-                        self.resolvedContainerPath = found
-                        print("[Deploy] resolved \(target) -> \(found) (direct enumeration)")
-                    } else if viaAirlift {
-                        self.resolveError = "Target container not found for \(target) — not in the local scan and the Airlift tunnel lookup failed too."
-                        print("[Deploy] no Application container matches \(target) — not in the scan, not in a direct enumeration, not over the tunnel")
-                    } else {
-                        self.resolveError = "Target container not found for \(target)"
-                        print("[Deploy] no Application container matches \(target) — not in the scan and not in a direct enumeration")
-                    }
-                }
-            }
-            return
+        let root: String
+        switch package.scope {
+        case "Application":
+            root = "/private/var/mobile/Containers/Data/Application"
+        case "AppGroup":
+            root = "/private/var/mobile/Containers/Shared/AppGroup"
+        default:
+            root = "/private/var/mobile/Containers/Data/System"
         }
 
-        let root = package.scope == "AppGroup"
-            ? "/var/mobile/Containers/Shared/AppGroup"
-            : "/var/mobile/Containers/Data/System"
         isResolving = true
-        print("[Deploy] resolving \(package.bundleID) under \(root) (pathleak)…")
+        print("[Deploy] resolving \(package.bundleID) under \(root) (BlobSwap + metadata plist)…")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let found = Self.findContainer(root: root, identifier: package.bundleID)
+            var found = Self.findContainer(root: root, identifier: package.bundleID)
+            if found == nil, viaAirlift, package.scope == "Application" {
+                // WorkFile identification found nothing (on
+                // iOS 17/18 the local grant may not reach):
+                // ask the Airlift tunnel, as before.
+                print("[Deploy] BlobSwap identification found nothing for \(package.bundleID) — trying the Airlift tunnel lookup…")
+                found = Self.findContainerViaAirlift(bundleID: package.bundleID)
+            }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isResolving = false
                 if let found {
                     self.resolvedContainerPath = found
                     print("[Deploy] resolved \(package.bundleID) -> \(found)")
-                } else if viaAirlift {
-                    self.resolveError = "Target container not found for \(package.bundleID) — Airlift cannot look up \(package.scope) targets over the tunnel (only Application targets); the local container scan must find it."
+                } else if viaAirlift, package.scope != "Application" {
+                    self.resolveError = "Target container not found for \(package.bundleID) — Airlift cannot look up \(package.scope) targets over the tunnel (only Application targets)."
                     print("[Deploy] no container under \(root) matches \(package.bundleID) — Airlift has no resolver for this scope")
                 } else {
                     self.resolveError = "Target container not found for \(package.bundleID)"
@@ -560,41 +522,47 @@ final class DeployManager: ObservableObject {
         return path.isEmpty ? nil : path
     }
 
-    /// Match a container under `root` by directory name or by
-    /// identifier. Shared by resolution and by restore
-    /// re-resolution. Off-main-thread only — the pathleak
-    /// scan reads inodes one by one.
-    ///
-    /// Identification is LSApplicationWorkspace map first
-    /// (wtApplicationContainerMap, exact path -> bundle ID):
-    /// on iOS 27.3 beta 1 the fork's xattr is absent and the
-    /// metadata plist will not read even under a direct
-    /// grant (device Log 2026-12-12), so wtContainerIdentifier
-    /// alone resolves nothing there and Deploy reported
-    /// "Target container not found" for installed apps. For
-    /// the Application root the map answers directly and the
-    /// minutes-long pathleak enumeration is skipped entirely;
-    /// AppGroup / System roots are not in the map, so they
-    /// keep the enumeration, with the map checked per child
-    /// before the fallback identifier read.
+    /// WorkFile's container identification, verbatim in
+    /// approach: BlobSwap-grant the container root, list its
+    /// UUID folders, read each folder's
+    /// .com.apple.mobile_container_manager.metadata.plist and
+    /// match MCMMetadataIdentifier against `identifier`.
+    /// Exact match wins; a typed plain bundle ID also matches
+    /// the ONE container whose identifier is that ID plus a
+    /// team suffix (this app's own container), as before.
+    /// Blocks (grant + listing); background queue only.
     static func findContainer(root: String, identifier: String) -> String? {
-        let appMap = wtApplicationContainerMap()
-        if root == AppDataManager.rootPath,
-           let path = appMap.first(where: { $0.value == identifier })?.key {
-            print("[Deploy] \(identifier) resolved via LS map -> \(path)")
-            return path
+        // BlobSwap only grants /private/var/mobile/... paths;
+        // normalize the /var/mobile/... spelling older call
+        // sites (restore receipts) still pass.
+        var root = root
+        if root.hasPrefix("/var/") {
+            root = "/private" + root
         }
-        let children = wtPathleakChildren(root) ?? []
-        for child in children {
-            if (child as NSString).lastPathComponent == identifier {
-                return child
+        _ = WFBlobSwap.grantBlocking(path: root)
+        guard let uuids = try? FileManager.default.contentsOfDirectory(atPath: root) else {
+            print("[Deploy] could not list \(root) after BlobSwap grant")
+            return nil
+        }
+        var prefixed: [String] = []
+        for uuid in uuids {
+            let metadataPath = "\(root)/\(uuid)/.com.apple.mobile_container_manager.metadata.plist"
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: metadataPath)),
+                  let plist = try? PropertyListSerialization.propertyList(
+                      from: data, options: [], format: nil) as? [String: Any],
+                  let found = plist["MCMMetadataIdentifier"] as? String else {
+                continue
             }
-            if appMap[canonicalScanPath(child)] == identifier {
-                return child
+            if found == identifier {
+                return "\(root)/\(uuid)"
             }
-            if wtContainerIdentifier(atPath: child) == identifier {
-                return child
+            if found.hasPrefix(identifier + ".") {
+                prefixed.append("\(root)/\(uuid)")
             }
+        }
+        if prefixed.count == 1 {
+            print("[Deploy] \(identifier) resolved via metadata plist (team-suffixed identifier) -> \(prefixed[0])")
+            return prefixed[0]
         }
         return nil
     }
@@ -817,10 +785,8 @@ final class DeployManager: ObservableObject {
         // 1. Backup first, when the container can be read
         // locally at all. The grant is held across the whole
         // deploy so the post-write size check can use it too.
-        let handle = consumeExtension(containerPath)
-        let hadGrant = handle > 0
-        print("[Deploy] Airlift grant for \(containerPath) -> \(handle)")
-        defer { if hadGrant { releaseExtension(handle) } }
+        let hadGrant = WFBlobSwap.grantBlocking(path: containerPath)
+        print("[Deploy] Airlift BlobSwap grant for \(containerPath) -> \(hadGrant)")
         let backupUnavailable = !hadGrant
 
         var existedBefore: [String: Bool] = [:]
@@ -1196,15 +1162,14 @@ final class DeployManager: ObservableObject {
         let folderName = "\(timestampStamp())-\(package.bundleID.replacingOccurrences(of: "/", with: "_"))"
         let backupDir = storeRoot.appendingPathComponent(folderName, isDirectory: true)
 
-        let handle = consumeExtension(containerPath)
-        print("[Deploy] grant for \(containerPath) -> \(handle)")
-        guard handle > 0 else {
+        let granted = WFBlobSwap.grantBlocking(path: containerPath)
+        print("[Deploy] BlobSwap grant for \(containerPath) -> \(granted)")
+        guard granted else {
             return DeployRunResult(
-                lines: [DeployRunLine(path: "", ok: false, message: "The sandbox extension for the target container was refused (code \(handle)) — nothing was deployed.")],
+                lines: [DeployRunLine(path: "", ok: false, message: "BlobSwap could not grant access to the target container — nothing was deployed.")],
                 receiptFolderName: nil
             )
         }
-        defer { releaseExtension(handle) }
 
         do {
             try FileManager.default.createDirectory(at: backupDir, withIntermediateDirectories: true)
@@ -1377,17 +1342,18 @@ final class DeployManager: ObservableObject {
         if !recordedExists {
             print("[Deploy] recorded container \(containerPath) no longer exists — re-resolving by bundle ID")
             let resolved: String?
+            _ = containers
             switch receipt.scope {
             case "Application":
-                resolved = containers.first(where: { $0.bundleID == receipt.bundleID })?.path
+                resolved = findContainer(root: "/private/var/mobile/Containers/Data/Application", identifier: receipt.bundleID)
             case "AppGroup":
-                resolved = findContainer(root: "/var/mobile/Containers/Shared/AppGroup", identifier: receipt.bundleID)
+                resolved = findContainer(root: "/private/var/mobile/Containers/Shared/AppGroup", identifier: receipt.bundleID)
             default:
-                resolved = findContainer(root: "/var/mobile/Containers/Data/System", identifier: receipt.bundleID)
+                resolved = findContainer(root: "/private/var/mobile/Containers/Data/System", identifier: receipt.bundleID)
             }
             guard let resolved else {
                 return DeployRunResult(
-                    lines: [DeployRunLine(path: "", ok: false, message: "Target container not found for \(receipt.bundleID) — the recorded container is gone and re-resolution found nothing. For Application scope, open App Data and let the container scan finish, then restore again.")],
+                    lines: [DeployRunLine(path: "", ok: false, message: "Target container not found for \(receipt.bundleID) — the recorded container is gone and re-resolution found nothing.")],
                     receiptFolderName: nil
                 )
             }
@@ -1395,15 +1361,14 @@ final class DeployManager: ObservableObject {
             print("[Deploy] re-resolved \(receipt.bundleID) -> \(containerPath)")
         }
 
-        let handle = consumeExtension(containerPath)
-        print("[Deploy] grant for restore on \(containerPath) -> \(handle)")
-        guard handle > 0 else {
+        let granted = WFBlobSwap.grantBlocking(path: containerPath)
+        print("[Deploy] BlobSwap grant for restore on \(containerPath) -> \(granted)")
+        guard granted else {
             return DeployRunResult(
-                lines: [DeployRunLine(path: "", ok: false, message: "The sandbox extension for the target container was refused (code \(handle)) — nothing was restored.")],
+                lines: [DeployRunLine(path: "", ok: false, message: "BlobSwap could not grant access to the target container — nothing was restored.")],
                 receiptFolderName: nil
             )
         }
-        defer { releaseExtension(handle) }
 
         var lines: [DeployRunLine] = []
         for file in receipt.files {

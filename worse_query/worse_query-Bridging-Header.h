@@ -6,3 +6,5 @@
 #include "pathleak.h"
 #include "TaskEntitlements.h"
 #include <CommonCrypto/CommonCrypto.h>
+#include "blob_swap.h"
+#include "bookmark.h"

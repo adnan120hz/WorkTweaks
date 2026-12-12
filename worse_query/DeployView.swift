@@ -574,7 +574,7 @@ struct DeployPreviewSection: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(wtLang.tr("Resolving the target container…"))
                                         .font(.subheadline)
-                                    Text(package.scope == "Application" ? appDataManager.scanPhase : wtLang.tr("Enumerating containers with pathleak — this can take a while."))
+                                    Text(wtLang.tr("Identifying the container — this can take a while."))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -907,20 +907,12 @@ struct DeployPreviewSection: View {
 
     /// Resolve the presented package's target by itself:
     /// the manifest names the target, the destinations come
-    /// from the zip — v5 has no location picking. The
-    /// Application scope waits for the App Data scan when
-    /// it has not run yet.
+    /// from the zip — v5 has no location picking.
+    /// Identification is WorkFile's (BlobSwap grant +
+    /// metadata plist inside DeployManager), so it no longer
+    /// waits for an App Data scan.
     private func autoResolve() {
         guard let package else { return }
-        if package.scope == "Application", appDataManager.containers.isEmpty, !appDataManager.didScan {
-            // The Application scope resolves against the App
-            // Data scan — run it first, resolve when it lands.
-            wantsResolve = true
-            if !appDataManager.isScanning {
-                appDataManager.rescan()
-            }
-            return
-        }
         deployManager.resolveTarget(package: package, containers: appDataManager.containers, viaAirlift: method == .airlift)
     }
 }
