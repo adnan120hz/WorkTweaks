@@ -538,6 +538,13 @@ struct SandboxView: View {
                         utilityRow(lang.tr("Daemons"), systemImage: "cpu.fill") {
                             DaemonsView()
                         }
+                        Divider().padding(.leading, 14)
+                        // Status Bar is its own menu here in
+                        // Sandbox, separate from Tweaks (user
+                        // correction 2026-12-13).
+                        utilityRow(lang.tr("Status Bar"), systemImage: "bell.slash") {
+                            WTStatusBarView()
+                        }
                     }
                 }
 

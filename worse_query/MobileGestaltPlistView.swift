@@ -1013,16 +1013,7 @@ struct SiriGuideCard: View {
 /// CacheExtra.
 struct SilentIconGuideCard: View {
     @ObservedObject var manager: GestaltManager
-    @EnvironmentObject private var wtLang: WTLangStore
     @State private var expanded = false
-    // hotd0g automatic apply (WTStatusBarHotd0g), shown only
-    // when the wt.hotd0gEnabled flag is on. Flag off = the
-    // manual guide below, exactly as before, and no hotd0g
-    // call is ever made.
-    @AppStorage("wt.hotd0gEnabled") private var hotd0gEnabled = false
-    @State private var hotd0gBusy = false
-    @State private var hotd0gStatus: String?
-    @State private var hotd0gMessage: String?
 
     /// The user's own steps, verbatim in order.
     private static let steps: [String] = [
@@ -1046,9 +1037,6 @@ struct SilentIconGuideCard: View {
             Text("A manual guide — add the silent icon to the Status Bar by changing one character in Mobile Gestalt.plist.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if hotd0gEnabled {
-                hotd0gSection
-            }
             Button {
                 SoundEffects.playTap()
                 expanded.toggle()
@@ -1091,83 +1079,6 @@ struct SilentIconGuideCard: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .wtGlassCard(cornerRadius: 14).wtGlowEdge(cornerRadius: 14)
-        .onAppear {
-            // Only when the flag is on; flag off makes no
-            // hotd0g call and shows the guide as before.
-            if hotd0gEnabled { refreshHotd0gStatus() }
-        }
-    }
-
-    /// Automatic apply/remove via hotd0g — same line-101 edit
-    /// as the manual guide, written through the hotd0g grant
-    /// (works where worse_query is patched, iOS 27.3 beta 2+,
-    /// if the token proves read-write on device).
-    private var hotd0gSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(wtLang.tr("hotd0g is on: apply the silent icon automatically instead of editing line 101 by hand. A backup is made first. Restart required."))
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if let hotd0gStatus {
-                Text(hotd0gStatus)
-                    .font(.caption.weight(.semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(spacing: 12) {
-                Button {
-                    SoundEffects.playTap()
-                    runHotd0g(enabled: true)
-                } label: {
-                    Label(wtLang.tr("Apply via hotd0g"), systemImage: "bell.slash")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
-                }
-                .buttonStyle(.plain)
-                .disabled(hotd0gBusy)
-                Button {
-                    SoundEffects.playTap()
-                    runHotd0g(enabled: false)
-                } label: {
-                    Label(wtLang.tr("Remove via hotd0g"), systemImage: "bell")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
-                }
-                .buttonStyle(.plain)
-                .disabled(hotd0gBusy)
-                if hotd0gBusy {
-                    ProgressView()
-                }
-            }
-            if let hotd0gMessage {
-                Text(hotd0gMessage)
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private func refreshHotd0gStatus() {
-        hotd0gStatus = wtLang.tr("Checking status…")
-        WTStatusBarHotd0g.currentState { state in
-            switch state {
-            case .on:
-                hotd0gStatus = wtLang.tr("Silent icon: on")
-            case .off:
-                hotd0gStatus = wtLang.tr("Silent icon: off")
-            case .unknown(let why):
-                hotd0gStatus = wtLang.tr("Silent icon: unknown")
-                hotd0gMessage = why
-            }
-        }
-    }
-
-    private func runHotd0g(enabled: Bool) {
-        hotd0gBusy = true
-        hotd0gMessage = nil
-        WTStatusBarHotd0g.set(enabled: enabled) { result in
-            hotd0gBusy = false
-            hotd0gMessage = result.message
-            if result.ok { refreshHotd0gStatus() }
-        }
     }
 }
 

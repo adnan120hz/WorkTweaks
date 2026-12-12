@@ -18,9 +18,10 @@ import Foundation
 // un-stat-able paths like the SystemGroup gestalt directory,
 // so this file applies the same line-101 edit through
 // WTHotd0g instead. Everything here is behind
-// wt.hotd0gEnabled (default OFF): with the flag off the card
-// shows the manual guide exactly as before and nothing here
-// is called.
+// wt.hotd0gEnabled (default OFF): with the flag off the
+// separate Status Bar menu (Sandbox, not Tweaks) only
+// explains the feature and nothing here is called. The
+// guide-only silent icon card in Tweaks stays manual.
 //
 // Honesty rules, same as the Siri patch:
 //  * The exact byte behind "E -> A" is not documented in the
@@ -183,17 +184,17 @@ enum WTStatusBarHotd0g {
         guard let loaded else {
             return Result(ok: false, message: error ?? "hotd0g load failed.")
         }
-        guard let chunk = chunk(in: loaded.cacheData as Data) else {
+        guard let currentChunk = chunk(in: loaded.cacheData as Data) else {
             return Result(ok: false, message: "CacheData is too short for line 101.")
         }
 
         let newChunk: Data
         if enabled {
-            guard let flipped = flippedChunk(chunk) else {
+            guard let flipped = flippedChunk(currentChunk) else {
                 if case .on = state(cacheData: loaded.cacheData as Data) {
                     return Result(ok: true, message: "Silent icon is already on.")
                 }
-                let eCount = base64Line(chunk).filter { $0 == "E" }.count
+                let eCount = base64Line(currentChunk).filter { $0 == "E" }.count
                 return Result(ok: false, message: "Line 101 has \(eCount) \"E\" letters, not exactly one — refusing to guess. Edit it by hand with the guide below.")
             }
             newChunk = flipped
@@ -206,7 +207,7 @@ enum WTStatusBarHotd0g {
                   let backupChunk = self.chunk(in: backupCache) else {
                 return Result(ok: false, message: "No hotd0g silent-icon backup found — nothing to revert to.")
             }
-            if backupChunk == chunk {
+            if backupChunk == currentChunk {
                 return Result(ok: true, message: "Silent icon is already off.")
             }
             newChunk = backupChunk
