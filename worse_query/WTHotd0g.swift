@@ -103,6 +103,18 @@ enum WTHotd0g {
         return dict(hd_status(path))
     }
 
+    static func exists(path: String) -> Bool {
+        status(path: path)["exists"] as? Bool ?? false
+    }
+
+    static func readable(path: String) -> Bool {
+        status(path: path)["readable"] as? Bool ?? false
+    }
+
+    static func writable(path: String) -> Bool {
+        status(path: path)["writable"] as? Bool ?? false
+    }
+
     static func list(path: String) -> [[AnyHashable: Any]] {
         return dict(hd_list(path))["entries"] as? [[AnyHashable: Any]] ?? []
     }

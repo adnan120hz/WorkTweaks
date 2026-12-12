@@ -36,6 +36,10 @@ import Foundation
 // NOT offered (no repo evidence / v6.1 scope note): time/date,
 // battery level, wifi overrides and per-item toggles do not
 // survive in this archive format, so they are not faked here.
+// Clock checked again 2026-12-13 (user asked for a fillable
+// status-bar clock): wt-v61-restore has no time/date entry
+// class or key at all and explicitly excludes it, so no clock
+// UI is wired until a proven format exists.
 //
 // Transport: hotd0g (Simon Münch / lostfnm, GPL-3.0, claims
 // iOS 15.0–27.3 RC) instead of v6.1's partial restore, so the
@@ -372,35 +376,108 @@ enum WTStatusBarHotd0g {
         let detail: String
     }
 
-    // MARK: Grant
+    // MARK: Grant ladder
 
-    /// Connect + grant one directory (fid route first — these
-    /// paths are not stat-able from the sandbox — then the plain
-    /// path grant). Every stage logs. When `requireWritable` is
-    /// true a non-read-write token is an honest refusal, never a
-    /// write attempt.
-    private static func grant(dir: String, requireWritable: Bool) -> String? {
+    /// Per-session grant cache. A consumed scope persists
+    /// process-wide, so a successful ladder never needs to run
+    /// again (no repeated inode sweep / carrier probe when the
+    /// menu re-checks status). Failures are cached only for
+    /// read-only status checks; a write attempt always retries,
+    /// since an earlier grant may have unlocked a route.
+    private static var grantCache: [String: String?] = [:]
+    private static let grantCacheLock = NSLock()
+
+    /// Connect + grant access to `dir`/`file` through the ladder:
+    /// fid grant on the dir, path grant on the parent Library,
+    /// path grant on the dir, path grant on the file itself (if
+    /// it exists), photos route (only applicable under Media /
+    /// Containers — logged and skipped otherwise). Every attempt
+    /// logs token class + writable; first read-write win stops
+    /// the ladder. All-fail returns an honest error listing
+    /// every attempt. `requireWritable` never weakens: a
+    /// non-read-write token is a refusal, not a write attempt.
+    private static func grant(dir: String, file: String,
+                              requireWritable: Bool) -> String? {
+        let cacheKey = "\(dir)|\(requireWritable)"
+        grantCacheLock.lock()
+        if let cached = grantCache[cacheKey] {
+            grantCacheLock.unlock()
+            print("[hotd0g-statusbar] grant cache hit \(dir) writable=\(requireWritable) ok=\(cached == nil)")
+            return cached
+        }
+        grantCacheLock.unlock()
+
+        let result = grantLadder(dir: dir, file: file,
+                                 requireWritable: requireWritable)
+        if result == nil || !requireWritable {
+            grantCacheLock.lock()
+            grantCache[cacheKey] = .some(result)  // .some(nil) = cached success, plain nil would delete the key
+            grantCacheLock.unlock()
+        }
+        return result
+    }
+
+    private static func grantLadder(dir: String, file: String,
+                                    requireWritable: Bool) -> String? {
         print("[hotd0g-statusbar] stage: connect")
         guard WTHotd0g.connect() else {
             return "hotd0g could not connect to VoiceShortcuts.xpc."
         }
-        print("[hotd0g-statusbar] stage: grant fid \(dir)")
-        var grant = WTHotd0g.grantViaFid(path: dir)
-        print("[hotd0g-statusbar] fid grant ok=\(grant.ok) class=\(grant.tokenClass) writable=\(grant.writable) stage=\(grant.stage) \(grant.detail)")
-        if !grant.ok {
-            print("[hotd0g-statusbar] stage: grant path fallback \(dir)")
-            grant = WTHotd0g.grant(path: dir)
-            print("[hotd0g-statusbar] path grant ok=\(grant.ok) class=\(grant.tokenClass) writable=\(grant.writable) stage=\(grant.stage) \(grant.detail)")
+        var attempts: [String] = []
+
+        func accept(_ name: String, _ grant: WTHotd0g.GrantResult) -> Bool {
+            let dirWritable = WTHotd0g.writable(path: dir)
+            let fileWritable = WTHotd0g.writable(path: file)
+            print("[hotd0g-statusbar] attempt \(name): ok=\(grant.ok) class=\(grant.tokenClass) grantWritable=\(grant.writable) dirWritable=\(dirWritable) fileWritable=\(fileWritable) stage=\(grant.stage) \(grant.detail)")
+            attempts.append("\(name): ok=\(grant.ok) class=\(grant.tokenClass) stage=\(grant.stage) \(grant.detail)")
+            guard grant.ok else { return false }
+            if requireWritable {
+                return grant.tokenClass == "read-write"
+                    && (grant.writable || dirWritable || fileWritable)
+            }
+            return true
         }
-        guard grant.ok else {
-            return "hotd0g grant failed for \(dir) (\(grant.stage)): \(grant.detail)"
-        }
-        if requireWritable {
-            guard grant.tokenClass == "read-write", grant.writable else {
-                return "hotd0g token for \(dir) is not read-write (class \(grant.tokenClass), writable \(grant.writable)) — refusing to write. See Log."
+
+        let parent = (dir as NSString).deletingLastPathComponent
+        let ladder: [(String, () -> WTHotd0g.GrantResult)] = [
+            ("fid \(dir)", { WTHotd0g.grantViaFid(path: dir) }),
+            ("path parent \(parent)", { WTHotd0g.grant(path: parent) }),
+            ("path dir \(dir)", { WTHotd0g.grant(path: dir) }),
+        ]
+        for (name, run) in ladder {
+            print("[hotd0g-statusbar] stage: grant \(name)")
+            if accept(name, run()) {
+                print("[hotd0g-statusbar] grant won via \(name)")
+                return nil
             }
         }
-        return nil
+
+        if WTHotd0g.exists(path: file) {
+            print("[hotd0g-statusbar] stage: grant path file \(file)")
+            if accept("path file \(file)", WTHotd0g.grant(path: file)) {
+                print("[hotd0g-statusbar] grant won via path file")
+                return nil
+            }
+        } else {
+            print("[hotd0g-statusbar] attempt path file: skipped, \(file) does not exist yet")
+            attempts.append("path file: skipped (file does not exist yet)")
+        }
+
+        if dir.hasPrefix("/private/var/mobile/Media")
+            || dir.hasPrefix("/private/var/mobile/Containers") {
+            print("[hotd0g-statusbar] stage: grant photos \(dir)")
+            if accept("photos \(dir)", WTHotd0g.grantViaPhotos(path: dir)) {
+                print("[hotd0g-statusbar] grant won via photos")
+                return nil
+            }
+        } else {
+            print("[hotd0g-statusbar] attempt photos: not applicable, shim route only reaches Media/Containers, not \(dir)")
+            attempts.append("photos: not applicable (Media/Containers only)")
+        }
+
+        let summary = attempts.joined(separator: "; ")
+        print("[hotd0g-statusbar] grant ladder FAILED for \(dir): \(summary)")
+        return "hotd0g grant failed for \(dir) — attempts: \(summary). See Log."
     }
 
     // MARK: Backup of originals (first write only)
@@ -499,12 +576,12 @@ enum WTStatusBarHotd0g {
     }
 
     private static func statusSync() -> Status {
-        if let error = grant(dir: archiveDir, requireWritable: false) {
+        if let error = grant(dir: archiveDir, file: archivePath, requireWritable: false) {
             return Status(overridesPresent: nil, batteryPercentage: nil, detail: error)
         }
         let present = FileManager.default.fileExists(atPath: archivePath)
         var battery: Bool?
-        if grant(dir: preferencesDir, requireWritable: false) == nil,
+        if grant(dir: preferencesDir, file: springboardPlistPath, requireWritable: false) == nil,
            let data = currentBytes(springboardPlistPath),
            let dict = try? PropertyListSerialization.propertyList(
                from: data, options: [], format: nil) as? [String: Any] {
@@ -533,11 +610,11 @@ enum WTStatusBarHotd0g {
             return Result(ok: false, message: error)
         }
         if options.hasArchiveOverrides,
-           let error = grant(dir: archiveDir, requireWritable: true) {
+           let error = grant(dir: archiveDir, file: archivePath, requireWritable: true) {
             return Result(ok: false, message: error)
         }
         if options.battery != .unchanged,
-           let error = grant(dir: preferencesDir, requireWritable: true) {
+           let error = grant(dir: preferencesDir, file: springboardPlistPath, requireWritable: true) {
             return Result(ok: false, message: error)
         }
         if let error = ensureBackup() {
@@ -605,10 +682,10 @@ enum WTStatusBarHotd0g {
     }
 
     private static func removeSync() -> Result {
-        if let error = grant(dir: archiveDir, requireWritable: true) {
+        if let error = grant(dir: archiveDir, file: archivePath, requireWritable: true) {
             return Result(ok: false, message: error)
         }
-        if let error = grant(dir: preferencesDir, requireWritable: true) {
+        if let error = grant(dir: preferencesDir, file: springboardPlistPath, requireWritable: true) {
             return Result(ok: false, message: error)
         }
         let manifest = loadManifest()

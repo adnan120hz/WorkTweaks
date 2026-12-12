@@ -884,23 +884,95 @@ NSDictionary *hd_inode_sweep(unsigned long long maxInodes, double seconds) {
 
 /// A carrier bookmark plus the two identifier components we must reuse verbatim: the
 /// prefix (ignored by the daemon but structurally required) and a REAL domain UUID.
+///
+/// Device fix 2026-12-13 (iOS 27.0.1, LiveContainer): Mobile Documents cannot be
+/// lstat'd from this sandbox (errno=2), so the original single-candidate carrier
+/// never built — and dispatch_once cached that failure for the whole process,
+/// killing every fid/photos grant with "no carrier bookmark" even though the
+/// inode sweep had already succeeded. Two changes:
+///  1. Candidates are probed in order; missing/unbookmarkable ones are skipped
+///     with a log line instead of poisoning the route.
+///  2. Only success is cached. A failed probe retries on the next call (an
+///     earlier grant may have unlocked a candidate in the meantime).
+/// A candidate whose bookmark already carries an fp: record (0x2070) is
+/// preferred — its blob prefix is real. Otherwise any bookmarkable path works
+/// as the structural carrier: RebuildWithKey can ADD the 0x2070 record, the
+/// blob prefix is ignored by the daemon (structurally required only, so a
+/// base64 32-byte zero blob is synthesized), and both callers override the
+/// domain to empty (fid= and Photos traversal), so the carrier's own domain
+/// is never used.
 static BOOL FPCarrier(NSData **outBM, NSString **outBlob, NSString **outDomain) {
     static NSData *bm; static NSString *blob, *dom;
+    static NSLock *lock;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        hd_grant(@"/private/var/mobile/Library/Mobile Documents");
-        NSString *e = nil;
-        NSData *b = BookmarkFor(@"/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs", &e);
-        NSData *rec = BMRecordFor(b, 0x2070, NULL);
-        NSString *fpid = rec ? [[NSString alloc] initWithData:rec encoding:NSUTF8StringEncoding] : nil;
-        NSArray *p = [fpid componentsSeparatedByString:@"/"];
-        if (p.count >= 4) { bm = b; blob = p[1]; dom = p[3]; }
-    });
-    if (!bm) return NO;
-    if (outBM) *outBM = bm;
-    if (outBlob) *outBlob = blob;
-    if (outDomain) *outDomain = dom;
-    return YES;
+    dispatch_once(&once, ^{ lock = [NSLock new]; });
+    [lock lock];
+    if (!bm) {
+        NSMutableArray<NSString *> *candidates = [NSMutableArray arrayWithArray:@[
+            @"/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs",
+            @"/private/var/mobile/Library/Mobile Documents",
+            @"/private/var/mobile/Media",
+            @"/private/var/mobile/Library/SpringBoard",
+            @"/private/var/mobile/Library",
+            @"/private/var/mobile",
+        ]];
+        NSString *home = NSHomeDirectory();
+        if (home.length) {
+            [candidates addObject:[home stringByAppendingPathComponent:@"Documents"]];
+            [candidates addObject:home];
+        }
+        NSData *fallbackBM = nil;
+        NSString *fallbackPath = nil;
+        for (NSString *path in candidates) {
+            struct stat st;
+            if (lstat(path.fileSystemRepresentation, &st) != 0) {
+                L(@"carrier candidate %@ -> cannot lstat errno=%d, skipped", path, errno);
+                continue;
+            }
+            // Unlock attempt for the iCloud candidates: consuming a scope for
+            // Mobile Documents can make CloudDocs bookmarkable. Harmless
+            // (honest EPERM in the log) when the daemon refuses.
+            if ([path hasSuffix:@"com~apple~CloudDocs"])
+                hd_grant(@"/private/var/mobile/Library/Mobile Documents");
+            NSString *e = nil;
+            NSData *b = BookmarkFor(path, &e);
+            if (!b.length) {
+                L(@"carrier candidate %@ -> bookmark failed %@, skipped", path, e ?: @"?");
+                continue;
+            }
+            NSData *rec = BMRecordFor(b, 0x2070, NULL);
+            NSString *fpid = rec ? [[NSString alloc] initWithData:rec
+                                                         encoding:NSUTF8StringEncoding] : nil;
+            NSArray *p = [fpid componentsSeparatedByString:@"/"];
+            if (p.count >= 4 && [p[0] isEqualToString:@"fp:"] && [p[1] length]) {
+                bm = b; blob = p[1]; dom = p[3];
+                L(@"carrier %@ -> real fp: record, blob %lu chars", path,
+                  (unsigned long)blob.length);
+                break;
+            }
+            L(@"carrier candidate %@ -> bookmark ok (%lu B) but no fp: record",
+              path, (unsigned long)b.length);
+            if (!fallbackBM) { fallbackBM = b; fallbackPath = path; }
+        }
+        if (!bm && fallbackBM) {
+            bm = fallbackBM;
+            // 32 zero bytes, base64 — same shape as a real blob prefix.
+            blob = [[NSMutableData dataWithLength:32]
+                       base64EncodedStringWithOptions:0];
+            dom = @"";
+            L(@"carrier %@ -> synthesized fp: prefix (0x2070 added by rebuild)",
+              fallbackPath);
+        }
+        if (!bm) L(@"carrier -> NO candidate bookmarkable, fid/photos routes unavailable");
+    }
+    BOOL ok = bm != nil;
+    if (ok) {
+        if (outBM) *outBM = bm;
+        if (outBlob) *outBlob = blob;
+        if (outDomain) *outDomain = dom;
+    }
+    [lock unlock];
+    return ok;
 }
 
 
