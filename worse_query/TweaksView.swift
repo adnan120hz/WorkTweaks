@@ -628,10 +628,14 @@ struct TweaksView: View {
     // beside a fixed 150pt Sections card) is gone: at Large
     // Text it already broke, and the v8.0 revamp left it
     // visually unchanged.
+    // v9.0 polish: breathing-room pass over the whole tab
+    // (section gaps, card padding, corner radii each up a
+    // step) so the menu feels less cramped — structure,
+    // order and behavior unchanged.
 
     private var libraryView: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 24) {
                 WTPageHeader(
                     kicker: "WORKTWEAKS • TWEAK LIBRARY",
                     title: wtLang.tr("Explore tweaks"),
@@ -664,7 +668,7 @@ struct TweaksView: View {
                 Color.clear.frame(height: WTTabBarClearance.height(verticalSizeClass: verticalSizeClass, dynamicTypeSize: dynamicTypeSize, portrait: 32))
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 16)
+            .padding(.vertical, 20)
         }
         .scrollIndicators(.hidden)
         .background(Color(.systemGroupedBackground))
@@ -701,7 +705,7 @@ struct TweaksView: View {
     /// behind it.
     private var aestheticSingleColumnView: some View {
         ScrollView {
-            VStack(spacing: 12) {
+            VStack(spacing: 16) {
                 // Fix round 10, item 5: the same top-only
                 // gravity drop-in as the New UI's header.
                 identityMiniCard.wtMenuTopDropIn()
@@ -727,7 +731,7 @@ struct TweaksView: View {
                 Color.clear.frame(height: 56)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 16)
+            .padding(.vertical, 20)
             .animation(.easeInOut(duration: 0.25), value: aestheticSelectedSection)
         }
         .scrollIndicators(.hidden)
@@ -740,7 +744,7 @@ struct TweaksView: View {
         // the first cards — see body). Title first, then the
         // two columns below it, so both columns start clear
         // of the title at every text size.
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 16) {
             Text("WorkTweaks")
                 .font(.system(size: 34, weight: .bold))
                 .lineLimit(1)
@@ -753,9 +757,9 @@ struct TweaksView: View {
                 // scroll.
                 .wtMenuTopDropIn()
             GeometryReader { proxy in
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: 14) {
                     ScrollView {
-                        VStack(spacing: 12) {
+                        VStack(spacing: 14) {
                             statusCard
 
                             if manager.isEmpty || !manager.isValid {
@@ -809,7 +813,7 @@ struct TweaksView: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 16)
+        .padding(.vertical, 20)
         .background(Color(.systemGroupedBackground))
     }
 
@@ -823,7 +827,7 @@ struct TweaksView: View {
     // name, version, device model, and iOS version + build.
     // Quiet and display-only — no buttons.
     private var identityMiniCard: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 4) {
             Text("WorkTweaks")
                 .font(.subheadline.weight(.semibold))
             Text(wtLang.tr("Version %@", appVersion))
@@ -844,7 +848,7 @@ struct TweaksView: View {
     /// The Sections picker card: one row per section, the
     /// selected one filled in the accent color.
     private var sectionsCard: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             Text(wtLang.tr("Sections"))
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -872,7 +876,7 @@ struct TweaksView: View {
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 9)
+                    .padding(.vertical, 10)
                     .background(
                         aestheticSelectedSection == section ? Color.accentColor : Color.clear,
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -891,7 +895,7 @@ struct TweaksView: View {
     // they switch tabs instead of selecting a section. App Data
     // lives in the Sandbox tab's Utilities menu.
     private var menusCard: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             Text(wtLang.tr("Menus"))
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -920,7 +924,7 @@ struct TweaksView: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 9)
+            .padding(.vertical, 10)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -943,7 +947,7 @@ struct TweaksView: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 14)
+            .padding(.vertical, 15)
             .wtGlassCard(cornerRadius: 999)
         }
         .buttonStyle(.plain)
@@ -956,7 +960,7 @@ struct TweaksView: View {
             .font(.system(size: 13, weight: .semibold))
             .tracking(1.2)
             .foregroundStyle(.primary)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 16)
     }
 
     // MARK: Featured card
@@ -970,7 +974,7 @@ struct TweaksView: View {
     @ViewBuilder
     private var featuredSection: some View {
         if let tweak = featuredTweak {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 14) {
                 sectionLabel(wtLang.tr("Featured"))
                 featuredCard(tweak: tweak)
             }
@@ -982,7 +986,7 @@ struct TweaksView: View {
     /// arrow that opens its explanation, and the subtype
     /// picker under it.
     private func featuredCard(tweak: GestaltTweak) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
                 Circle()
                     .fill(Color.accentColor)
@@ -1031,9 +1035,9 @@ struct TweaksView: View {
             // featured card, as in the old layout.
             subtypeCard
         }
-        .padding(18)
+        .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .wtGlassCard(cornerRadius: 20)
+        .wtGlassCard(cornerRadius: 22)
     }
 
     // MARK: Browse by category
@@ -1048,7 +1052,7 @@ struct TweaksView: View {
     }
 
     private var browseSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             sectionLabel(wtLang.tr("Browse by category"))
             ForEach(browseCategories) { section in
                 NavigationLink {
@@ -1076,7 +1080,7 @@ struct TweaksView: View {
                 .foregroundStyle(Color.accentColor)
                 .frame(width: 44, height: 44)
                 .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(section.title)
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.primary)
@@ -1090,8 +1094,8 @@ struct TweaksView: View {
                 .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .wtGlassCard(cornerRadius: 16)
+        .padding(.vertical, 16)
+        .wtGlassCard(cornerRadius: 18)
         .contentShape(Rectangle())
     }
 
@@ -1102,7 +1106,7 @@ struct TweaksView: View {
     @ViewBuilder
     private func categoryPage(for section: TweakSection) -> some View {
         ScrollView {
-            LazyVStack(spacing: 12) {
+            LazyVStack(spacing: 14) {
                 sectionCards(for: section)
 
                 // Bottom clearance so the last card can scroll
@@ -1131,7 +1135,7 @@ struct TweaksView: View {
     // MARK: Apply & revert
 
     private var actionsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             sectionLabel(TweakSection.applyRevert.title)
             actionsBlock
         }
@@ -1188,7 +1192,7 @@ struct TweaksView: View {
             .wtHeroDropIn(delay: 0.08)
 
             ScrollView {
-                LazyVStack(spacing: 12) {
+                LazyVStack(spacing: 14) {
                     searchResultCards
                 }
                 .padding(16)
@@ -1278,9 +1282,9 @@ struct TweaksView: View {
                 ProgressView()
             }
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .wtGlassCard(cornerRadius: 14)
+        .wtGlassCard(cornerRadius: 16)
     }
 
     private var statusIcon: String {
@@ -1309,7 +1313,7 @@ struct TweaksView: View {
     // "Do not reboot!" warning card (shown when the loaded
     // MobileGestalt plist is empty or invalid).
     private var warningCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Label {
                 Text(wtLang.tr("Do not reboot! Your MobileGestalt.plist seems to be %@.", wtLang.tr(manager.isEmpty ? "empty" : "invalid")))
                     .font(.subheadline)
@@ -1321,9 +1325,9 @@ struct TweaksView: View {
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .wtGlassCard(cornerRadius: 14)
+        .wtGlassCard(cornerRadius: 16)
     }
 
     // MARK: Section cards (left column)
@@ -1405,9 +1409,9 @@ struct TweaksView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
-            .padding(14)
+            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .wtGlassCard(cornerRadius: 14)
+            .wtGlassCard(cornerRadius: 16)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1463,9 +1467,9 @@ struct TweaksView: View {
             .pickerStyle(.menu)
             .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .wtGlassCard(cornerRadius: 14)
+        .wtGlassCard(cornerRadius: 16)
     }
 
     /// Device Artwork: Custom Device Name toggle + field.
@@ -1488,9 +1492,9 @@ struct TweaksView: View {
         // The name field slides in/out with the toggle
         // instead of snapping (v8.0 menu motion).
         .animation(.wtMenu, value: manager.enableDeviceName)
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .wtGlassCard(cornerRadius: 14)
+        .wtGlassCard(cornerRadius: 16)
     }
 
     /// Device Artwork: Custom Region Model toggle + field.
@@ -1519,9 +1523,9 @@ struct TweaksView: View {
         // The suffix field slides in/out with the toggle
         // instead of snapping (v8.0 menu motion).
         .animation(.wtMenu, value: manager.enableCustomRegion)
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .wtGlassCard(cornerRadius: 14)
+        .wtGlassCard(cornerRadius: 16)
     }
 
     /// Device Artwork: Custom Model toggle + field.
@@ -1549,9 +1553,9 @@ struct TweaksView: View {
         // The model field slides in/out with the toggle
         // instead of snapping (v8.0 menu motion).
         .animation(.wtMenu, value: manager.enableCustomModel)
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .wtGlassCard(cornerRadius: 14)
+        .wtGlassCard(cornerRadius: 16)
     }
 
     /// Eligibility: the device-model spoofing picker.
@@ -1602,9 +1606,9 @@ struct TweaksView: View {
             .pickerStyle(.menu)
             .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .wtGlassCard(cornerRadius: 14)
+        .wtGlassCard(cornerRadius: 16)
     }
 
     /// Write Method: "Persist after reboot" (atomic_write).
@@ -1622,15 +1626,15 @@ struct TweaksView: View {
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .wtGlassCard(cornerRadius: 14)
+        .wtGlassCard(cornerRadius: 16)
     }
 
     // MARK: Actions (Apply / Respring / Revert)
 
     private var actionsBlock: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 14) {
             actionCardButton(title: wtLang.tr("Apply Tweaks"), systemImage: "checkmark.circle") {
                 manager.apply()
                 console.output += "\n(mg) Apply finished — see the Log for the write result.\n"
@@ -1661,9 +1665,9 @@ struct TweaksView: View {
                 Spacer(minLength: 0)
             }
             .foregroundStyle(destructive ? Color.red : Color.accentColor)
-            .padding(14)
+            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .wtGlassCard(cornerRadius: 14)
+            .wtGlassCard(cornerRadius: 16)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1672,7 +1676,7 @@ struct TweaksView: View {
     // MARK: Footer links + credits line
 
     private var footerLinks: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 14) {
             NavigationLink {
                 TutorialsView()
             } label: {
@@ -1717,9 +1721,9 @@ struct TweaksView: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.tertiary)
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .wtGlassCard(cornerRadius: 14)
+        .wtGlassCard(cornerRadius: 16)
         .contentShape(Rectangle())
     }
 
@@ -1748,7 +1752,7 @@ struct TweakCard: View {
     @State private var showFixAppleIntelligenceGuide = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 6) {
                 RowIcon(systemImage: tweak.icon)
                 Spacer(minLength: 0)
@@ -1797,9 +1801,9 @@ struct TweakCard: View {
                 }
             }
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .wtGlassCard(cornerRadius: 14)
+        .wtGlassCard(cornerRadius: 16)
         .alert(wtLang.tr("Fix Status Bar"), isPresented: $showFixStatusBarGuide) {
             Button(wtLang.tr("OK")) { }
         } message: {

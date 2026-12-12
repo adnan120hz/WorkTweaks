@@ -1,12 +1,14 @@
 import Foundation
 
-// MARK: - Thermal / Dynamic Island free-use + tier quotas
+// MARK: - Thermal / Dynamic Island / Daemons free-use + tier quotas
 //
-// Disable Thermal, Enable Thermal, and Disable Dynamic
-// Island are each FREE ONLY 1 time (one free use each,
-// counted separately per action). After that one free use,
-// the action needs a subscription — Plus or Pro
-// (SubscriptionStore, WSSubscription.swift).
+// Disable Thermal, Enable Thermal, Disable Dynamic Island,
+// and Daemons (the safe/small-saving list) are each FREE
+// ONLY 1 time (one free use each, counted separately per
+// action). After that one free use, the action needs a
+// subscription — Plus or Pro (SubscriptionStore,
+// WSSubscription.swift). The Daemons bigger-saving list has
+// NO free use at all: Plus gets 2 applies, Pro unlimited.
 //
 // Tier quotas (successful runs only; see WSSubscription.swift
 // for the full quota table):
@@ -18,6 +20,15 @@ import Foundation
 //                           "subscription = unlimited" rule.
 //   Disable Dynamic Island: unlimited for any subscriber.
 //                           Same note as Enable Thermal.
+//   Daemons (safe list):    Plus +3 uses after the free use
+//                           (4 total), Pro unlimited — the
+//                           Disable Thermal shape.
+//   Daemons (bigger-saving list): NO free use; Plus 2
+//                           applies, Pro unlimited. Counted
+//                           only when an apply actually
+//                           changes the bigger-saving
+//                           selection (engine-owned, see
+//                           WSRestoreEngine).
 // Pro is unlimited for every action here.
 //
 // Counters follow the Deploy counter pattern: a plain
@@ -27,7 +38,7 @@ import Foundation
 // local-counter behavior as the Airlift counter. The free
 // use comes first, then the tier quota: one counter counts
 // every successful use, checked as
-// uses < freeUsesPerAction + plusAdditionalUses (Plus) or
+// uses < action.freeUses + plusAdditionalUses (Plus) or
 // unlimited (Pro, or a subscriber-only action).
 //
 // Gate enforcement: callers MUST check
@@ -43,14 +54,28 @@ import Foundation
 
 enum ThermalDIFreeUse {
 
-    /// Free uses per action. One per action, not shared.
-    static let freeUsesPerAction = 1
-
     /// One gated action. Each has its own counter.
     enum Action: String, CaseIterable {
         case disableThermal
         case enableThermal
         case disableDynamicIsland
+        /// Daemons Apply overall (the safe/small-saving list
+        /// rides on this counter).
+        case daemons
+        /// Daemons bigger-saving list changes. No free use.
+        case daemonsBiggerSaving
+
+        /// Free uses for this action, before any subscription
+        /// quota. One per action, not shared — except the
+        /// bigger-saving daemons, which have none.
+        var freeUses: Int {
+            switch self {
+            case .disableThermal, .enableThermal, .disableDynamicIsland, .daemons:
+                return 1
+            case .daemonsBiggerSaving:
+                return 0
+            }
+        }
 
         /// UserDefaults key for this action's use counter.
         /// Same "wt." prefix and naming style as the Deploy
@@ -60,6 +85,8 @@ enum ThermalDIFreeUse {
             case .disableThermal: return "wt.disableThermalUseCount"
             case .enableThermal: return "wt.enableThermalUseCount"
             case .disableDynamicIsland: return "wt.disableDynamicIslandUseCount"
+            case .daemons: return "wt.daemonsUseCount"
+            case .daemonsBiggerSaving: return "wt.daemonsBiggerSavingUseCount"
             }
         }
 
@@ -72,6 +99,8 @@ enum ThermalDIFreeUse {
             case .disableThermal: return 3
             case .enableThermal: return nil
             case .disableDynamicIsland: return nil
+            case .daemons: return 3
+            case .daemonsBiggerSaving: return 2
             }
         }
 
@@ -87,6 +116,10 @@ enum ThermalDIFreeUse {
                 return "Enable Thermal is free 1 time. After that, you need an active subscription for unlimited use."
             case .disableDynamicIsland:
                 return "Disable Dynamic Island is free 1 time. After that, you need an active subscription for unlimited use."
+            case .daemons:
+                return "Daemons is free 1 time. Plus gives 3 more uses; Pro is unlimited."
+            case .daemonsBiggerSaving:
+                return "The bigger-saving daemons are for Plus and Pro. Plus gives 2 applies; Pro is unlimited."
             }
         }
     }
@@ -98,7 +131,7 @@ enum ThermalDIFreeUse {
 
     /// Free uses left for this action (0 or 1).
     static func freeUsesLeft(for action: Action) -> Int {
-        max(0, freeUsesPerAction - uses(for: action))
+        max(0, action.freeUses - uses(for: action))
     }
 
     /// True when this install may run this action: Pro
@@ -109,7 +142,7 @@ enum ThermalDIFreeUse {
         if SubscriptionStore.isPro { return true }
         if SubscriptionStore.isPlus, action.plusAdditionalUses == nil { return true }
         let extra = SubscriptionStore.isPlus ? (action.plusAdditionalUses ?? 0) : 0
-        return uses(for: action) < freeUsesPerAction + extra
+        return uses(for: action) < action.freeUses + extra
     }
 
     /// Counts one SUCCESSFUL run of this action. Callers

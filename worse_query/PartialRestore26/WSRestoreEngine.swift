@@ -197,6 +197,28 @@ final class WSRestoreEngine {
         case "disable-thermal": WSDaemonState.thermalOn = true
         case "enable-thermal": WSDaemonState.thermalOn = false
         case "block-ota": WSDaemonState.otaOn = true
+        case "daemons":
+            if let daemons = feature as? WSDaemonsFeature {
+                // Bigger-saving quota (Plus 2 applies, Pro
+                // unlimited, no free use): counted here, not
+                // in the view, because only the engine knows
+                // the exact selection that just landed. An
+                // apply counts only when it CHANGES the
+                // bigger-saving selection to a different
+                // non-empty set — re-applying the same set
+                // while changing safe-list toggles is free,
+                // and turning the whole list back off is
+                // free. The overall Daemons counter is
+                // recorded by the menu's apply section, like
+                // Disable Thermal's.
+                let biggerSaving = Set(WSDaemonKeys.biggerSaving)
+                let appliedBigger = daemons.disabledLabels.intersection(biggerSaving)
+                let rememberedBigger = WSDaemonState.daemonsDisabled.intersection(biggerSaving)
+                if !appliedBigger.isEmpty, appliedBigger != rememberedBigger {
+                    ThermalDIFreeUse.recordSuccess(for: .daemonsBiggerSaving)
+                }
+                WSDaemonState.daemonsDisabled = daemons.disabledLabels
+            }
         default: break
         }
 

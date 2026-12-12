@@ -1,6 +1,6 @@
 // WSFeature.swift — WorkTweaks
 //
-// The five features: what each one writes, and nothing else.
+// The six features: what each one writes, and nothing else.
 //
 // A feature is a pure function: current on-device file contents in,
 // backup payloads out. No UI, no transport, no side effects in this
@@ -38,7 +38,7 @@
 
 import Foundation
 
-/// Domains used by the five features.
+/// Domains used by the six features.
 enum WSDomain {
     /// /var/db/... — system daemons (owner 0/0).
     static let database = "DatabaseDomain"
@@ -176,7 +176,7 @@ struct WSDisableThermalFeature: WSFeature {
     }
 
     func payloads(currentFiles: [String: Data], ios27: Bool) throws -> [WSTweakPayload] {
-        let dict = WSDaemonState.disabledPlist(thermal: true, ota: WSDaemonState.otaOn)
+        let dict = WSDaemonState.disabledPlist(thermal: true, ota: WSDaemonState.otaOn, daemons: WSDaemonState.daemonsDisabled)
         return [WSTweakPayload(
             domain: WSThermalFeature.domain,
             relativePath: WSThermalFeature.relativePath,
@@ -202,7 +202,7 @@ struct WSEnableThermalFeature: WSFeature {
     }
 
     func payloads(currentFiles: [String: Data], ios27: Bool) throws -> [WSTweakPayload] {
-        let dict = WSDaemonState.disabledPlist(thermal: false, ota: WSDaemonState.otaOn)
+        let dict = WSDaemonState.disabledPlist(thermal: false, ota: WSDaemonState.otaOn, daemons: WSDaemonState.daemonsDisabled)
         return [WSTweakPayload(
             domain: WSThermalFeature.domain,
             relativePath: WSThermalFeature.relativePath,
@@ -297,10 +297,65 @@ struct WSBlockOTAFeature: WSFeature {
     }
 
     func payloads(currentFiles: [String: Data], ios27: Bool) throws -> [WSTweakPayload] {
-        let dict = WSDaemonState.disabledPlist(thermal: WSDaemonState.thermalOn, ota: true)
+        let dict = WSDaemonState.disabledPlist(thermal: WSDaemonState.thermalOn, ota: true, daemons: WSDaemonState.daemonsDisabled)
         return [WSTweakPayload(
             domain: WSOTAFeature.domain,
             relativePath: WSOTAFeature.relativePath,
+            contents: try WSPlistFile.data(from: dict),
+            owner: (0, 0)
+        )]
+    }
+}
+
+// MARK: - Daemons (battery saving)
+
+/// The Daemons feature writes the same daemon file as thermal
+/// and OTA (DatabaseDomain /
+/// com.apple.xpc.launchd/disabled.plist, owner 0/0), so it
+/// shares their location constants' shape.
+enum WSDaemonsFeatureLocation {
+    static let domain = WSDomain.database
+    static let relativePath = "com.apple.xpc.launchd/disabled.plist"
+}
+
+/// Daemons — per-daemon toggles (34 labels in two categories,
+/// WSDaemonKeys.biggerSaving / safeSmallSaving) written into
+/// `disabled.plist` to stop background daemons using battery.
+/// The file is written WHOLE — all 124 keys (the 104 allowed
+/// keys plus the 20 Daemons extra labels) `false`, the
+/// selected daemons `true` — with the remembered thermal and
+/// OTA selections merged in, so applying this never silently
+/// undoes them, and their applies merge this selection back.
+///
+/// `disabledLabels` is the menu's current toggle state,
+/// already entitlement-filtered by the menu (a non-subscriber
+/// can never put a bigger-saving label in here — those
+/// toggles are locked). On a successful Apply the engine
+/// persists it as the remembered selection and counts the
+/// bigger-saving quota when that selection changed
+/// (WSRestoreEngine).
+struct WSDaemonsFeature: WSFeature {
+    let id = "daemons"
+    let displayName = "Daemons"
+    let isRisky = false
+    let effectDescription =
+        "Disables the selected background daemons so they stop " +
+        "using battery. Requires a reboot."
+    var touchedPaths: [(domain: String, relativePath: String)] {
+        [(domain: WSDaemonsFeatureLocation.domain, relativePath: WSDaemonsFeatureLocation.relativePath)]
+    }
+
+    /// Labels to disable, from the menu's toggles.
+    var disabledLabels: Set<String>
+
+    func payloads(currentFiles: [String: Data], ios27: Bool) throws -> [WSTweakPayload] {
+        let dict = WSDaemonState.disabledPlist(
+            thermal: WSDaemonState.thermalOn,
+            ota: WSDaemonState.otaOn,
+            daemons: disabledLabels)
+        return [WSTweakPayload(
+            domain: WSDaemonsFeatureLocation.domain,
+            relativePath: WSDaemonsFeatureLocation.relativePath,
             contents: try WSPlistFile.data(from: dict),
             owner: (0, 0)
         )]

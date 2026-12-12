@@ -237,6 +237,24 @@ extension WTStrings {
         "Already have LocalDevVPN installed? Connecting it works too — Loopback is the replacement now that Local Dev VPN is gone from the App Store.": "Sudah memasang LocalDevVPN? Menghubungkannya juga bisa — Loopback adalah penggantinya sekarang setelah Local Dev VPN tidak ada lagi di App Store.",
     ]
 
+    // Daemons feature strings (v9.0, 2026-12-12, hand-edit,
+    // same situation as the Guide D keys above). Indonesian
+    // only; the other 18 non-English languages fall back to
+    // English (tr() returns the key when missing).
+    static let newStrings4ID: [String: String] = [
+        "v8.0 Feature": "Fitur v8.0",
+        "v9.0 Feature": "Fitur v9.0",
+        "Daemons is locked": "Daemons terkunci",
+        "Bigger battery saving": "Hemat baterai lebih terasa",
+        "Safe — small saving": "Aman — hematnya kecil",
+        "Plus/Pro subscribers only": "Khusus pelanggan Plus/Pro",
+        "Plus limit used — Pro is unlimited": "Jatah Plus habis — Pro tanpa batas",
+        "Disable background daemons to save battery — dozens of tweaks, one switch each.": "Nonaktifkan daemon latar belakang untuk menghemat baterai — puluhan tweak, satu sakelar untuk masing-masing.",
+        "The daemons you switch on stop running in the background, so they stop using battery. Your thermal and OTA settings are kept when this applies.": "Daemon yang kamu nyalakan berhenti berjalan di latar belakang, jadi berhenti memakai baterai. Pengaturan thermal dan OTA kamu tetap dipertahankan saat ini diterapkan.",
+        "Daemons is free 1 time. Plus gives 3 more uses; Pro is unlimited.": "Daemons gratis 1 kali. Plus memberi 3 kali lagi; Pro tanpa batas.",
+        "The bigger-saving daemons are for Plus and Pro. Plus gives 2 applies; Pro is unlimited.": "Daemon hemat besar khusus Plus dan Pro. Plus memberi 2 kali apply; Pro tanpa batas.",
+    ]
+
     // Round-2 strings for Vietnamese — 57 keys
     static let newStrings2Vi: [String: String] = [
 

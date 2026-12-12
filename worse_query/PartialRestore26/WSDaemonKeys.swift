@@ -55,6 +55,91 @@ enum WSDaemonKeys {
         "com.apple.softwareupdateservicesd",
         "com.apple.mobile.NRDUpdated",
     ]
+
+    // MARK: Daemons feature (v9.0, battery saving)
+    //
+    // Two per-daemon toggle lists. Only 14 of the 34 labels are
+    // inside `allowedKeys` above (A: duetexpertd,
+    // spotlightknowledged, spotlightknowledged.updater, newsd,
+    // gamed; B: analyticsd, diagnosticd, feedbackd, tipsd,
+    // triald, audioanalyticsd, wifianalyticsd,
+    // UsageTrackingAgent, hangreporter). The other 20 are new
+    // keys (`extraLabels` below) merged into the written dict,
+    // which therefore grows from 104 to 124 keys. `allowedKeys`
+    // itself stays verbatim.
+
+    /// Category A — bigger battery saving (19). Subscriber-only
+    /// in the menu (Plus/Pro); no free use.
+    static let biggerSaving = [
+        "com.apple.photoanalysisd",
+        "com.apple.mediaanalysisd",
+        "com.apple.photosface",
+        "com.apple.intelligencetasksd",
+        "com.apple.knowledgeconstructiond",
+        "com.apple.suggestd",
+        "com.apple.duetexpertd",
+        "com.apple.proactiveeventtrackerd",
+        "com.apple.spotlightknowledged",
+        "com.apple.spotlightknowledged.updater",
+        "com.apple.siriknowledged",
+        "com.apple.ospredictiond",
+        "com.apple.weatherd",
+        "com.apple.newsd",
+        "com.apple.backgroundassets.user",
+        "com.apple.languageassetd",
+        "com.apple.peopled",
+        "com.apple.watchlistd",
+        "com.apple.gamed",
+    ]
+
+    /// Category B — safe, small saving (15). Free 1 apply, then
+    /// Plus +3 (4 total), Pro unlimited — the Disable Thermal
+    /// quota shape (ThermalDIFreeUse.Action.daemons).
+    static let safeSmallSaving = [
+        "com.apple.analyticsd",
+        "com.apple.analyticsagent",
+        "com.apple.diagnosticd",
+        "com.apple.feedbackd",
+        "com.apple.tipsd",
+        "com.apple.triald",
+        "com.apple.metrickitd",
+        "com.apple.audioanalyticsd",
+        "com.apple.geoanalyticsd",
+        "com.apple.wifianalyticsd",
+        "com.apple.inputanalyticsd",
+        "com.apple.UsageTrackingAgent",
+        "com.apple.PerformanceTrace.ptpassivecollectiond",
+        "com.apple.enhancedloggingd",
+        "com.apple.hangreporter",
+    ]
+
+    /// The 20 Daemons labels that are NOT in `allowedKeys`.
+    /// Written into the dict alongside the 104, `false` unless
+    /// their toggle is on — the same explicit-false rule as the
+    /// allowed keys, so switching a daemon off and applying
+    /// anything clears its previous override.
+    static let extraLabels = [
+        "com.apple.photoanalysisd",
+        "com.apple.mediaanalysisd",
+        "com.apple.photosface",
+        "com.apple.intelligencetasksd",
+        "com.apple.knowledgeconstructiond",
+        "com.apple.suggestd",
+        "com.apple.proactiveeventtrackerd",
+        "com.apple.siriknowledged",
+        "com.apple.ospredictiond",
+        "com.apple.weatherd",
+        "com.apple.backgroundassets.user",
+        "com.apple.languageassetd",
+        "com.apple.peopled",
+        "com.apple.watchlistd",
+        "com.apple.analyticsagent",
+        "com.apple.metrickitd",
+        "com.apple.geoanalyticsd",
+        "com.apple.inputanalyticsd",
+        "com.apple.PerformanceTrace.ptpassivecollectiond",
+        "com.apple.enhancedloggingd",
+    ]
 }
 
 /// The daemon selections this app has applied, remembered locally.
@@ -84,18 +169,36 @@ enum WSDaemonState {
         set { UserDefaults.standard.set(newValue, forKey: "wt.daemonOTAOn") }
     }
 
-    /// The whole `disabled.plist` dict the reference engine writes:
-    /// every allowed key `false`, then the enabled groups `true`.
+    /// The Daemons feature's remembered selection: the labels
+    /// currently switched on (disabled on the device). Only
+    /// labels the user was entitled to apply are ever stored
+    /// here — the bigger-saving toggles are locked whenever
+    /// their quota cannot be used, so a free user's selection
+    /// can never gain a subscriber-only label, and this merge
+    /// can never write one for them.
+    static var daemonsDisabled: Set<String> {
+        get {
+            Set(UserDefaults.standard.stringArray(forKey: "wt.daemonsDisabled") ?? [])
+        }
+        set {
+            UserDefaults.standard.set(Array(newValue).sorted(), forKey: "wt.daemonsDisabled")
+        }
+    }
+
+    /// The whole `disabled.plist` dict: every allowed key and
+    /// every Daemons extra label `false` (124 keys), then the
+    /// enabled groups and the selected daemons `true`.
     /// "Write explicit false values too: omitting the last
     /// switched-off group would leave the previous disabled
     /// override on the device."
-    static func disabledPlist(thermal: Bool, ota: Bool) -> [String: Any] {
+    static func disabledPlist(thermal: Bool, ota: Bool, daemons: Set<String>) -> [String: Any] {
         var dict: [String: Any] = Dictionary(
-            uniqueKeysWithValues: WSDaemonKeys.allowedKeys.map { ($0, false) })
+            uniqueKeysWithValues: (WSDaemonKeys.allowedKeys + WSDaemonKeys.extraLabels).map { ($0, false) })
         if thermal { dict[WSDaemonKeys.thermal] = true }
         if ota {
             for label in WSDaemonKeys.ota { dict[label] = true }
         }
+        for label in daemons { dict[label] = true }
         return dict
     }
 }

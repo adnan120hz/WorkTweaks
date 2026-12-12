@@ -522,6 +522,18 @@ struct SandboxView: View {
                     }
                 }
 
+                WTSectionCard(header: lang.tr("v9.0 Feature"), headerIcon: "arrow.triangle.2.circlepath") {
+                    VStack(alignment: .leading, spacing: 0) {
+                        // No HIGH RISK badge on this row (same
+                        // treatment as the Disable OTA menu
+                        // itself): utilityRow, not
+                        // highRiskUtilityRow.
+                        utilityRow(lang.tr("Daemons"), systemImage: "cpu.fill") {
+                            DaemonsView()
+                        }
+                    }
+                }
+
                 WTSectionCard(header: lang.tr("Diagnostics"), headerIcon: "stethoscope") {
                     VStack(alignment: .leading, spacing: 0) {
                         utilityRow("Battery & Thermal", systemImage: "battery.100") {

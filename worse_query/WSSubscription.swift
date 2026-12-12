@@ -41,6 +41,10 @@ import Foundation
 //                    ThermalDIFreeUse.Action.plusAdditionalUses.
 //   Disable Dynamic Island: free 1, then unlimited for any
 //                    subscriber. Same note as Enable Thermal.
+//   Daemons (safe list): free 1, then Plus +3 (4 total),
+//                    Pro unlimited.
+//   Daemons (bigger-saving list): no free use; Plus 2
+//                    applies, Pro unlimited.
 //   iOS 18 Icon:     no free use, Plus 3, Pro unlimited.
 //
 // The free uses come FIRST, then the tier quota. One
