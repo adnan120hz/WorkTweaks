@@ -253,13 +253,12 @@ struct AppDataView: View {
                 Button(wtLang.tr("Rescan")) {
                     manager.rescan()
                 }
-                // Rescan is the Normal pathleak scan: outside
-                // iOS 26.0–27.3 beta 1 the escape is unavailable
-                // and the scan can only produce bare UUIDs, so
-                // the button is disabled there (the orange gate
-                // reason in the Containers card explains why;
-                // Airlift resolve still works).
-                .disabled(manager.isScanning || !SupportInfo.normalDeployAvailable)
+                // Rescan runs the Normal pathleak scan where
+                // the escape works (iOS 26.0–27.3 beta 1) and
+                // re-lists from the LSApplicationWorkspace map
+                // everywhere else, so it stays enabled on
+                // iOS 17/18 and 27.3 beta 2+ too.
+                .disabled(manager.isScanning)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -371,6 +370,11 @@ struct AppDataDirectoryView: View {
                         Text(wtLang.tr("The sandbox extension for this container's directory was refused — the result code is in the Log."))
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        if !SupportInfo.normalDeployAvailable {
+                            Text(wtLang.tr("On this iOS version containers can be listed but not opened — browsing needs iOS 26.0–27.3 beta 1. Deploy via Airlift still writes into them."))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)

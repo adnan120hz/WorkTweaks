@@ -83,9 +83,10 @@ final class AppDataManager: ObservableObject {
 
     /// The scan method the App Data page is showing. Defaults
     /// to Normal where the escape works, otherwise Airlift
-    /// where the tunnel works (iOS 17/18); on 27.3 beta 2+
-    /// neither works and both methods show their honest
-    /// "not available" reason.
+    /// where the tunnel works (iOS 17/18). The container list
+    /// itself populates on every version — pathleak where
+    /// the escape works, the LS map where it does not; only
+    /// opening a container is escape-bound.
     @Published var scanMethod: ScanMethod = SupportInfo.normalDeployAvailable ? .normal : .airlift
     /// A Via-Airlift resolve in flight.
     @Published var isResolvingAirlift = false
@@ -123,18 +124,59 @@ final class AppDataManager: ObservableObject {
         guard !isScanning else { return }
         // The Normal pathleak scan needs the escape, which only
         // works on iOS 26.0–27.3 beta 1 (the same gate Deploy
-        // uses). Outside that range pathleak still finds the
-        // container UUID directories but every grant is refused,
-        // so the list filled with bare UUIDs and no app names
-        // (iOS 17/18, 27.3 beta 2+). Refuse the scan there and
-        // leave the list untouched — Airlift-resolved containers
-        // survive — with didScan set so scanIfNeeded() does not
-        // retry (and re-log) on every appearance. Airlift resolve
-        // is the way to identify containers on those versions.
+        // uses). Outside that range (iOS 17/18, 27.3 beta 2+)
+        // pathleak still finds the container UUID directories
+        // but every grant is refused, so the list filled with
+        // bare UUIDs and no app names. Identification no
+        // longer needs the escape, though: the
+        // LSApplicationWorkspace map names every app's
+        // container with no grant at all, so list from the map
+        // there instead of leaving App Data empty. Opening a
+        // listed container still needs the grant and will fail
+        // honestly in the browser; Deploy via Airlift remains
+        // the write path on those versions.
         guard SupportInfo.normalDeployAvailable else {
-            didScan = true
-            scanSummary = "Normal scan unavailable on \(SupportInfo.deviceSummary) — resolve containers via Airlift instead."
-            print("[AppData] Normal scan skipped — escape unavailable on \(SupportInfo.deviceSummary); use Via Airlift")
+            isScanning = true
+            didScan = false
+            scanSummary = nil
+            scanPhase = "Listing installed apps…"
+            print("[AppData] escape unavailable on \(SupportInfo.deviceSummary) — listing containers from the LS map instead of pathleak")
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let self else { return }
+                let appMap = wtApplicationContainerMap()
+                var result = appMap.map { path, bundleID in
+                    AppContainer(
+                        path: path,
+                        bundleID: bundleID,
+                        directoryName: (path as NSString).lastPathComponent,
+                        itemCount: nil
+                    )
+                }
+                result.sort {
+                    $0.bundleID.localizedCaseInsensitiveCompare($1.bundleID) == .orderedAscending
+                }
+                DispatchQueue.main.async {
+                    // Same merge as the Normal scan:
+                    // Airlift-resolved containers survive,
+                    // same path wins over the Airlift entry.
+                    var merged = result
+                    for existing in self.containers where self.airliftResolvedIDs.contains(existing.bundleID) {
+                        if !merged.contains(where: { $0.path == existing.path }) {
+                            merged.append(existing)
+                        }
+                    }
+                    merged.sort {
+                        $0.bundleID.localizedCaseInsensitiveCompare($1.bundleID) == .orderedAscending
+                    }
+                    self.containers = merged
+                    self.isScanning = false
+                    self.didScan = true
+                    self.scanSummary = merged.isEmpty
+                        ? "No apps could be listed on \(SupportInfo.deviceSummary)."
+                        : "\(merged.count) app(s) listed — opening containers needs Via Airlift on this iOS."
+                    print("[AppData] LS-map listing finished: \(merged.count) container(s) on \(SupportInfo.deviceSummary)")
+                }
+            }
             return
         }
         isScanning = true

@@ -277,6 +277,10 @@ extension WTStrings {
         "Community install quota used up": "Kuota instalasi Komunitas habis",
         "You have used all 7 free Community installs. Enter the unlimited code in the Community menu to keep installing.": "Kamu sudah memakai semua 7 instalasi Komunitas gratis. Masukkan kode unlimited di menu Komunitas untuk lanjut menginstal.",
         "Community install quota used up — enter the unlimited code in the Community menu.": "Kuota instalasi Komunitas habis — masukkan kode unlimited di menu Komunitas.",
+        // App Data listing on iOS 17/18 / 27.3 beta 2+ (2026-12-12):
+        // containers list from the LS map, opening still needs
+        // the escape.
+        "On this iOS version containers can be listed but not opened — browsing needs iOS 26.0–27.3 beta 1. Deploy via Airlift still writes into them.": "Di versi iOS ini container bisa didaftar tapi tidak bisa dibuka — browsing butuh iOS 26.0–27.3 beta 1. Deploy via Airlift tetap bisa menulis ke dalamnya.",
     ]
 
     // Round-2 strings for Vietnamese — 57 keys
