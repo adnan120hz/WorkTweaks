@@ -20,7 +20,6 @@ struct WTStatusBarView: View {
     @State private var status: String?
     @State private var batteryNote: String?
     @State private var message: String?
-    @State private var showRespringChoice = false
     @State private var loadedSavedOptions = false
     @State private var didPrefillFromDisk = false
 
@@ -50,12 +49,6 @@ struct WTStatusBarView: View {
         }
         .onChange(of: options) { _, newValue in
             if loadedSavedOptions { saveOptions(newValue) }
-        }
-        .confirmationDialog(wtLang.tr("Status Bar Updated"), isPresented: $showRespringChoice, titleVisibility: .visible) {
-            Button(wtLang.tr("Respring")) { RespringCenter.shared.trigger() }
-            Button(wtLang.tr("Later"), role: .cancel) { }
-        } message: {
-            Text(wtLang.tr("SpringBoard reads the Status Bar archive when it starts — respring now to see the change."))
         }
     }
 
@@ -124,7 +117,7 @@ struct WTStatusBarView: View {
                 Text(wtLang.tr("Customize the Status Bar: carrier name, service badge, signal bars, network label, hidden icons, battery percentage and clock text."))
                     .font(.subheadline.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
-                Text(wtLang.tr("Supports iOS 17 to 27.3 RC via hotd0g. This is separate from the Tweaks menu. A backup of the originals is made first, and every write is verified. Respring or restart to see the change."))
+                Text(wtLang.tr("Supports iOS 17 to 27.3 RC via hotd0g. This is separate from the Tweaks menu. A backup of the originals is made first, and every write is verified. Apply resprings automatically to show the change."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -479,6 +472,21 @@ struct WTStatusBarView: View {
         }
     }
 
+    /// Auto-respring after a successful Apply/Remove (user order
+    /// 2026-12-13 "pas apply langsung respring" — no choice
+    /// dialog). result.ok is true when the archive/classic write
+    /// succeeded, including partial notes (e.g. battery skipped);
+    /// hard failures return ok=false and never reach here. Short
+    /// delay so the success message shows and the Log flushes.
+    private func autoRespring(after result: WTStatusBarHotd0g.Result) {
+        guard result.ok else { return }
+        message = result.message + " " + wtLang.tr("Respringing…")
+        print("[hotd0g-statusbar] auto-respring after success: \(result.message)")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            RespringCenter.shared.trigger()
+        }
+    }
+
     private func runApply() {
         busy = true
         message = nil
@@ -487,11 +495,7 @@ struct WTStatusBarView: View {
             message = result.message
             if result.ok {
                 refreshStatus()
-                // SpringBoard reads the archive at start: offer
-                // the respring right away (user order 2026-12-13
-                // "harus nya ada pas apply respring juga"), only
-                // after write+verify succeeded.
-                showRespringChoice = true
+                autoRespring(after: result)
             }
         }
     }
@@ -504,7 +508,7 @@ struct WTStatusBarView: View {
             message = result.message
             if result.ok {
                 refreshStatus()
-                showRespringChoice = true
+                autoRespring(after: result)
             }
         }
     }

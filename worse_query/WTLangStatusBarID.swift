@@ -22,7 +22,7 @@ import Foundation
 extension WTStrings {
     static let newStringsStatusBarID: [String: String] = [
         "Customize the Status Bar: carrier name, service badge, signal bars, network label, hidden icons, battery percentage and clock text.": "Kustomisasi Status Bar: nama operator, badge layanan, bar sinyal, label jaringan, ikon tersembunyi, persentase baterai, dan teks jam.",
-        "Supports iOS 17 to 27.3 RC via hotd0g. This is separate from the Tweaks menu. A backup of the originals is made first, and every write is verified. Respring or restart to see the change.": "Mendukung iOS 17 sampai 27.3 RC via hotd0g. Ini terpisah dari menu Tweaks. Backup file aslinya dibuat dulu, dan setiap penulisan diverifikasi. Respring atau restart untuk melihat perubahannya.",
+        "Supports iOS 17 to 27.3 RC via hotd0g. This is separate from the Tweaks menu. A backup of the originals is made first, and every write is verified. Apply resprings automatically to show the change.": "Mendukung iOS 17 sampai 27.3 RC via hotd0g. Ini terpisah dari menu Tweaks. Backup file aslinya dibuat dulu, dan setiap penulisan diverifikasi. Apply langsung respring otomatis untuk melihat perubahannya.",
         "This iOS version is outside the hotd0g range (iOS 17 to 27.3 RC), so Status Bar customization is not available here.": "Versi iOS ini di luar rentang hotd0g (iOS 17 sampai 27.3 RC), jadi kustomisasi Status Bar tidak tersedia di sini.",
         "Service badge (Primary)": "Badge layanan (Utama)",
         "Service badge (Secondary)": "Badge layanan (Sekunder)",
@@ -41,8 +41,7 @@ extension WTStrings {
         "Battery percentage: on": "Persentase baterai: aktif",
         "Battery percentage: off": "Persentase baterai: nonaktif",
         "Status Bar": "Status Bar",
-        "Status Bar Updated": "Status Bar Diperbarui",
-        "SpringBoard reads the Status Bar archive when it starts — respring now to see the change.": "SpringBoard membaca arsip Status Bar saat mulai — respring sekarang untuk melihat perubahannya.",
+        "Respringing…": "Respring…",
         "Carrier in archive: %@": "Operator di arsip: %@",
         "Clock Text": "Teks Jam",
         "Custom clock text": "Teks jam kustom",
