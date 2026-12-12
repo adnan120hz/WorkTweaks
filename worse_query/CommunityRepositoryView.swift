@@ -326,6 +326,7 @@ struct CommunityTierBadge: View {
 
 struct CommunityRepositoryView: View {
     @EnvironmentObject private var wtLang: WTLangStore
+    @Environment(\.openURL) private var openURL
     @AppStorage("wt.communityInstallsUsed") private var communityInstallsUsed = 0
     @AppStorage("wt.communityUnlimited") private var communityUnlimited = false
 
@@ -359,6 +360,32 @@ struct CommunityRepositoryView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(installsLeft > 0 ? Color.primary : Color.orange)
                     }
+
+                    // Delete/manage lives on the web: the app has
+                    // no Google sign-in, so it cannot prove
+                    // ownership here. The builder page does.
+                    Divider()
+                    Button {
+                        SoundEffects.playTap()
+                        if let url = URL(string: "https://worktweaks-subscription.vercel.app/community") {
+                            openURL(url)
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Label(wtLang.tr("Manage / Delete my repository"), systemImage: "trash")
+                                .font(.caption.weight(.semibold))
+                            Spacer()
+                            Image(systemName: "arrow.up.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Text(wtLang.tr("Delete your own packages or repository on the web — sign in with the Google account that uploaded them."))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)

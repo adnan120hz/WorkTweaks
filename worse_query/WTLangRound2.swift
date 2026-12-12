@@ -322,6 +322,8 @@ extension WTStrings {
         "This is a paid package. Buying from the seller is coming soon — it cannot be installed from here yet.": "Ini package berbayar. Beli dari penjualnya segera hadir — belum bisa diinstall dari sini.",
         "Download the .tindes file, then save it to Files or open it with your PosterBoard tool.": "Unduh file .tindes-nya, lalu simpan ke Files atau buka dengan tool PosterBoard kamu.",
         "Download .tindes": "Unduh .tindes",
+        "Manage / Delete my repository": "Kelola / Hapus repository saya",
+        "Delete your own packages or repository on the web — sign in with the Google account that uploaded them.": "Hapus package atau repository milikmu di web — masuk dengan akun Google yang mengunggahnya.",
     ]
 
     // Round-2 strings for Vietnamese — 57 keys
