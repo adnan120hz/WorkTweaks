@@ -34,12 +34,15 @@ import Foundation
 //    whole file with a one-key plist; this does not).
 //
 // Clock text (user order 2026-12-13 "tambah ganti teks di
-// clock status bar"; research ~/workspace/
-// statusbar-clock-research.md): NO proven time entry exists in
-// the iOS 27+ archive (STStatusBarData carries cellular
-// entries only), and a guessed entry risks SpringBoard
-// dropping the whole record — carrier included. So clock text
-// uses the proven classic mechanism on iOS <= 26 only: binary
+// clock status bar"): NO proven time entry exists in the
+// iOS 27+ archive (STStatusBarData carries cellular entries
+// only), and a guessed entry risks SpringBoard dropping the
+// whole record — carrier included. But user evidence
+// 2026-12-13 (screenshots: clock replaced by a watermelon
+// emoji + custom carriers, confirmed "itu ios 27") shows the
+// classic file still renders on iOS 27. So clock text uses
+// the classic mechanism on ALL supported iOS (17–27.3 RC):
+// binary
 // `Library/SpringBoard/statusBarOverrides` (lowercase s),
 // StatusBarOverrideData 3944 bytes, raw struct at offset 64,
 // overrideTimeString bitfield offset 44 bit 16 (= byte 46
@@ -47,8 +50,8 @@ import Foundation
 // shortTimeString raw offset 110 (absolute 174). Layout from
 // GoldenNugget-mobile StatusBarModel.swift serialiseClassic().
 // Existing classic bytes are merged, never zeroed, so other
-// classic overrides survive. On iOS 27+ the Clock card is
-// disabled with an honest note; nothing is written.
+// classic overrides survive, and the carrier archive record
+// is left untouched by clock writes. Emoji / free text OK.
 // NOT offered: date, battery level, wifi overrides and
 // per-item toggles — not faked here.
 //
@@ -108,7 +111,7 @@ struct WTStatusBarOptions: Equatable {
     var hideLocation = false
     var hideAlarm = false
     var battery: WTStatusBarBattery = .unchanged
-    /// Custom clock text — classic file, iOS <= 26 only.
+    /// Custom clock text — classic file, all supported iOS.
     var clockText = WTStatusBarField()
 
     var suppressedIdentifiers: Set<String> {
@@ -128,12 +131,10 @@ struct WTStatusBarOptions: Equatable {
             || !suppressedIdentifiers.isEmpty
     }
 
-    /// Clock only counts where the classic file is read
-    /// (iOS <= 26); on 27+ a persisted clock toggle must not
-    /// enable Apply for a write that will never happen.
-    var hasClock: Bool {
-        clockText.set && SupportInfo.classicStatusBarClockSupported
-    }
+    /// Clock counts on every supported iOS (17–27.3 RC):
+    /// user evidence 2026-12-13 shows the classic file
+    /// renders on iOS 27 too.
+    var hasClock: Bool { clockText.set }
 
     var hasAny: Bool { hasArchiveOverrides || battery != .unchanged || hasClock }
 
@@ -389,7 +390,7 @@ enum WTStatusBarHotd0g {
     static let springboardPlistPath = "/private/var/mobile/Library/Preferences/com.apple.springboard.plist"
     static let preferencesDir = "/private/var/mobile/Library/Preferences"
     static let batteryKey = "SBShowBatteryPercentage"
-    /// Classic binary overrides (iOS <= 26), lowercase s.
+    /// Classic binary overrides (all supported iOS), lowercase s.
     /// Same SpringBoard dir as the archive, so the same
     /// proven fid grant covers it.
     static let classicPath = "/private/var/mobile/Library/SpringBoard/statusBarOverrides"
@@ -440,7 +441,7 @@ enum WTStatusBarHotd0g {
         let batteryDetail: String
         /// Carrier name decoded from the archive on disk, if any.
         let archiveCarrier: String?
-        /// Clock text read from the classic file (iOS <= 26,
+        /// Clock text read from the classic file (all supported iOS,
         /// override flag set); nil otherwise.
         let clockText: String?
     }
@@ -767,7 +768,7 @@ enum WTStatusBarHotd0g {
                                          "com.apple.springboard" as CFString) as? NSNumber)?.boolValue
     }
 
-    // MARK: Classic clock text (iOS <= 26 only)
+    // MARK: Classic clock text (all supported iOS)
 
     private struct ClassicBackupManifest: Codable {
         var classicExisted: Bool
@@ -824,11 +825,10 @@ enum WTStatusBarHotd0g {
 
     /// Current clock override from the classic file, if the
     /// flag is set. Caller must already hold a SpringBoard-dir
-    /// grant; iOS 27+ never reads this file, so it is not
-    /// consulted there.
+    /// grant. Read on iOS 27+ too (classic file renders
+    /// there, user evidence 2026-12-13).
     private static func readClockText() -> String? {
-        guard SupportInfo.classicStatusBarClockSupported,
-              let data = currentBytes(classicPath),
+        guard let data = currentBytes(classicPath),
               data.count > classicTimeFlagByte,
               data[classicTimeFlagByte] & classicTimeFlagMask != 0 else {
             return nil
@@ -843,10 +843,6 @@ enum WTStatusBarHotd0g {
     /// Returns nil on verified success, else a short reason.
     private static func applyClock(text: String) -> String? {
         print("[hotd0g-statusbar] stage: clock apply text=\(text)")
-        guard SupportInfo.classicStatusBarClockSupported else {
-            print("[hotd0g-statusbar] clock skipped: iOS 27+ archive has no proven time entry")
-            return "clock text skipped — not supported on iOS 27+ (the archive carries carrier only)."
-        }
         if let error = grant(dir: archiveDir, file: classicPath, requireWritable: true) {
             return error
         }
@@ -1036,8 +1032,7 @@ enum WTStatusBarHotd0g {
         }
 
         // Clock is decoupled like battery: classic file on
-        // iOS <= 26, honest skip note on 27+ (toggle disabled
-        // there, so this only fires for a persisted selection).
+        // every supported iOS, archive record untouched.
         var clockApplied = false
         if options.clockText.set {
             let text = options.clockText.text

@@ -282,18 +282,14 @@ enum SupportInfo {
         return true
     }
 
-    /// Classic status-bar clock text: only iOS 26 and below
-    /// read the binary `Library/SpringBoard/statusBarOverrides`
-    /// struct that carries `overrideTimeString` + `timeString`.
-    /// iOS 27+ uses `StatusBarOverrides.archive`
-    /// (STStatusBarData), which has no proven time entry — the
-    /// Clock card shows an honest unsupported note there and
-    /// never writes a guessed archive entry (research
-    /// 2026-12-13, ~/workspace/statusbar-clock-research.md).
-    static var classicStatusBarClockSupported: Bool {
-        let major = Int(deviceVersion.split(separator: ".").first ?? "") ?? 0
-        return major > 0 && major < 27
-    }
+    /// Classic status-bar clock text: the binary
+    /// `Library/SpringBoard/statusBarOverrides` struct carrying
+    /// `overrideTimeString` + `timeString`. Earlier research
+    /// assumed iOS 27+ ignored it, but user evidence
+    /// 2026-12-13 (clock replaced by emoji on iOS 27) shows it
+    /// still renders there — so clock follows the same
+    /// 17–27.3 RC range as the rest of the Status Bar menu
+    /// (hotd0gStatusBarSupported); no separate gate.
 
     /// "iOS 27.0.1 (24A446)" — for status lines and the
     /// unsupported screen.

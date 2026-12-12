@@ -302,31 +302,22 @@ struct WTStatusBarView: View {
         }
     }
 
-    // MARK: Clock text (classic file, iOS <= 26 only)
+    // MARK: Clock text (classic file, all supported iOS)
 
     private var clockCard: some View {
         WTSectionCard(header: wtLang.tr("Clock Text"), headerIcon: "clock") {
             VStack(alignment: .leading, spacing: 12) {
-                if SupportInfo.classicStatusBarClockSupported {
-                    Toggle(wtLang.tr("Custom clock text"), isOn: $options.clockText.set)
-                        .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
-                    if options.clockText.set {
-                        TextField(wtLang.tr("Clock text (max 64)"), text: $options.clockText.text)
-                            .textFieldStyle(.roundedBorder)
-                            .autocorrectionDisabled()
-                    }
-                    Text(wtLang.tr("Replaces the status bar clock with your text. Written to the classic statusBarOverrides file and merged with any existing overrides. Remove clears only the clock flag."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Toggle(wtLang.tr("Custom clock text"), isOn: .constant(false))
-                        .disabled(true)
-                    Text(wtLang.tr("Clock text is not supported on iOS 27+ — the Status Bar archive there carries carrier entries only, and no proven clock format exists for it. Carrier, badge, bars and network label above still work."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                Toggle(wtLang.tr("Custom clock text"), isOn: $options.clockText.set)
+                    .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+                if options.clockText.set {
+                    TextField(wtLang.tr("Clock text (max 64)"), text: $options.clockText.text)
+                        .textFieldStyle(.roundedBorder)
+                        .autocorrectionDisabled()
                 }
+                Text(wtLang.tr("Replaces the status bar clock with your text or emoji. Written to the classic statusBarOverrides file and merged with any existing overrides, on iOS 17 to 27.3 RC. Remove clears only the clock flag."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -47,8 +47,7 @@ extension WTStrings {
         "Clock Text": "Teks Jam",
         "Custom clock text": "Teks jam kustom",
         "Clock text (max 64)": "Teks jam (maks 64)",
-        "Replaces the status bar clock with your text. Written to the classic statusBarOverrides file and merged with any existing overrides. Remove clears only the clock flag.": "Mengganti jam di status bar dengan teks kamu. Ditulis ke file klasik statusBarOverrides dan digabung dengan override yang sudah ada. Hapus hanya membersihkan flag jam-nya.",
-        "Clock text is not supported on iOS 27+ — the Status Bar archive there carries carrier entries only, and no proven clock format exists for it. Carrier, badge, bars and network label above still work.": "Teks jam tidak didukung di iOS 27+ — arsip Status Bar di sana hanya membawa entri operator, dan belum ada format jam yang terbukti untuknya. Operator, badge, bar sinyal, dan label jaringan di atas tetap berfungsi.",
+        "Replaces the status bar clock with your text or emoji. Written to the classic statusBarOverrides file and merged with any existing overrides, on iOS 17 to 27.3 RC. Remove clears only the clock flag.": "Mengganti jam di status bar dengan teks atau emoji kamu. Ditulis ke file klasik statusBarOverrides dan digabung dengan override yang sudah ada, di iOS 17 sampai 27.3 RC. Hapus hanya membersihkan flag jam-nya.",
         "Clock: %@": "Jam: %@",
     ]
 }
