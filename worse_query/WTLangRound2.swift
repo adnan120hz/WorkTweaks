@@ -283,6 +283,28 @@ extension WTStrings {
         "On this iOS version containers can be listed but not opened — browsing needs iOS 26.0–27.3 beta 1. Deploy via Airlift still writes into them.": "Di versi iOS ini container bisa didaftar tapi tidak bisa dibuka — browsing butuh iOS 26.0–27.3 beta 1. Deploy via Airlift tetap bisa menulis ke dalamnya.",
     ]
 
+    // Google Drive backup upload strings (2026-12-12).
+    // Indonesian only; the other 18 non-English languages
+    // fall back to English.
+    static let newStrings7ID: [String: String] = [
+        "Google Drive": "Google Drive",
+        "Upload the backed-up photos and videos to the WorkTweaks Backup folder in your own Google Drive. The copies on this iPhone stay where they are.": "Unggah foto dan video yang sudah dicadangkan ke folder WorkTweaks Backup di Google Drive milikmu sendiri. Salinan di iPhone ini tetap di tempatnya.",
+        "Google Drive is not configured yet.": "Google Drive belum dikonfigurasi.",
+        "Sign in to Google Drive": "Masuk ke Google Drive",
+        "Sign out of Google Drive": "Keluar dari Google Drive",
+        "Upload to Google Drive": "Unggah ke Google Drive",
+        "Uploading %d of %d (%d%%)": "Mengunggah %d dari %d (%d%%)",
+        "Signed in to Google Drive.": "Sudah masuk ke Google Drive.",
+        "Signed out of Google Drive.": "Sudah keluar dari Google Drive.",
+        "Sign in to Google Drive first.": "Masuk ke Google Drive dulu.",
+        "Google sign-in expired or was revoked. Sign in again.": "Login Google kedaluwarsa atau dicabut. Masuk lagi.",
+        "Google sign-in was cancelled.": "Login Google dibatalkan.",
+        "Your Google Drive is full. Free up space and try again.": "Google Drive kamu penuh. Kosongkan ruang lalu coba lagi.",
+        "Network error: %@": "Error jaringan: %@",
+        "Upload cancelled.": "Unggahan dibatalkan.",
+        "Uploaded %d file(s) to Google Drive, %d already there.": "Mengunggah %d file ke Google Drive, %d sudah ada di sana.",
+    ]
+
     // Round-2 strings for Vietnamese — 57 keys
     static let newStrings2Vi: [String: String] = [
 

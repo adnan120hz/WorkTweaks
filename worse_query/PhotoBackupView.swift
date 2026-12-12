@@ -131,6 +131,8 @@ struct PhotoBackupView: View {
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
                     }
+
+                    GoogleDriveUploadCard()
                 }
                 .padding(16)
             }
@@ -327,6 +329,8 @@ struct PhotoRestoreView: View {
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+
+                    GoogleDriveUploadCard()
                 }
                 .padding(16)
             }

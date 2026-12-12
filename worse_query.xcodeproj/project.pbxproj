@@ -298,6 +298,12 @@
 							"worktweaks",
 						);
 					},
+					{
+						CFBundleTypeRole = Editor;
+						CFBundleURLSchemes = (
+							"com.googleusercontent.apps.REPLACE_ME",
+						);
+					},
 				);
 				INFOPLIST_KEY_NSBonjourServices = (
 					"_remotepairing-pairable-host._tcp",
@@ -370,6 +376,12 @@
 						CFBundleTypeRole = Editor;
 						CFBundleURLSchemes = (
 							"worktweaks",
+						);
+					},
+					{
+						CFBundleTypeRole = Editor;
+						CFBundleURLSchemes = (
+							"com.googleusercontent.apps.REPLACE_ME",
 						);
 					},
 				);
