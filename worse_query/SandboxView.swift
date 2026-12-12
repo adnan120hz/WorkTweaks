@@ -18,13 +18,12 @@ import SwiftUI
 //
 // Every Sandbox card/box keeps its 3D glass line look and gains
 // a neat light-blue glowing edge: a light-blue gradient stroke
-// plus a soft blue shadow glow. One reusable modifier so the
-// banner slides and every Sandbox section card match exactly.
-// Tasteful in light and dark mode — the stroke is a mid light
-// blue at partial opacity, never a saturated neon. WTSectionCard
+// plus a soft blue shadow glow. One reusable modifier so every
+// Sandbox section card matches exactly. Tasteful in light and
+// dark mode — the stroke is a mid light blue at partial
+// opacity, never a saturated neon. WTSectionCard
 // (SharedUI.swift) applies it to its card surface when a call
-// site passes glowEdge: true; the banner slides apply it
-// directly with their larger corner radius.
+// site passes glowEdge: true.
 
 struct WTGlowEdge: ViewModifier {
     var cornerRadius: CGFloat = 16
@@ -68,11 +67,6 @@ struct SandboxView: View {
     @ObservedObject var console: Console
     @EnvironmentObject private var lang: WTLangStore
     @Environment(\.openURL) private var openURL
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    /// Banner pager page (0 identity, 1 support, 2 features).
-    /// No auto-advance — the user swipes; page dots show where
-    /// they are.
-    @State private var bannerPage = 0
     /// Automatic update detection (fix round 10, Task H): the
     /// shared checker runs once per launch from RootView; this
     /// view only observes its result for the notice below.
@@ -114,26 +108,11 @@ struct SandboxView: View {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
     }
 
-    /// Translated support line for banner slide 2, e.g.
-    /// "Supported iOS • iOS 27.0.1 (24A446)". Potential is
-    /// checked FIRST: iOS 27.3 beta 2 / beta 3 / RC are also
-    /// isPartiallySupported (their rows stay partial for every
-    /// gate), but their label is "Potential Supported".
-    private var supportLine: String {
-        if SupportInfo.isPotentialSupported {
-            return lang.tr("Potential Supported iOS • %@", SupportInfo.deviceSummary)
-        }
-        if SupportInfo.isPartiallySupported {
-            return lang.tr("Partially Supported iOS • %@", SupportInfo.deviceSummary)
-        }
-        if SupportInfo.isSupported {
-            return lang.tr("Supported iOS • %@", SupportInfo.deviceSummary)
-        }
-        return lang.tr("Unsupported iOS • %@", SupportInfo.deviceSummary)
-    }
-
     /// Translated support value for the device card's Support
-    /// row. Potential first, same reason as supportLine.
+    /// row. Potential is checked FIRST: iOS 27.3 beta 2 /
+    /// beta 3 / RC are also isPartiallySupported (their rows
+    /// stay partial for every gate), but their label is
+    /// "Potential Supported".
     private var supportValue: String {
         if SupportInfo.isPotentialSupported { return lang.tr("Potential Supported") }
         if SupportInfo.isPartiallySupported { return lang.tr("Partially Supported") }
@@ -141,366 +120,63 @@ struct SandboxView: View {
         return lang.tr("Unsupported")
     }
 
-    /// Slideable top banner (2026-12-12): a 3-slide pager
-    /// (swipe, page dots, no auto-advance) replacing the single
-    /// indigo/purple banner, which repeated the device card's
-    /// Model / iOS / Support facts. Each fact now lives once:
-    ///   slide 1 — identity + subscription only, in a light
-    ///     card matching the menu cards around it (adaptive
-    ///     system colors, dark-mode safe — no indigo/purple);
-    ///   slide 2 — iOS support status for this device plus the
-    ///     supported-range summary;
-    ///   slide 3 — headline feature showcase.
-    /// The device card below keeps the Model / iOS Version /
-    /// Build / Support detail rows and Language. All three
-    /// slides share one height and the light-blue glowing
-    /// edge (wtGlowEdge). Mascot clusters (Apple logo +
-    /// iPhone-outline SF Symbols only) follow the Mascots
-    /// toggle exactly. Sandbox-only — WTPageHeader in
+    /// Sandbox-local header, restored to the v8.0 top
+    /// (2026-12-12: the slideable banner is deleted by user
+    /// order — "bagian banner hapus aja deh bagian atas kayak
+    /// v8.0 tapi tetap dengan efek cahaya"). Mirrors
+    /// WTPageHeader (13pt semibold kicker with 1.5 tracking in
+    /// the accent color, 34pt bold title) with the
+    /// subscription pill sitting tight beside the big title,
+    /// exactly the v8.0 arrangement. The pill shows the active
+    /// tier ("Plus" / "Pro", with a checkmark seal) when
+    /// subscribed, otherwise "Get Subscriptions", and opens
+    /// the same subscriptions sheet with the same tap sound.
+    /// No support subtitle: the device card below carries the
+    /// Model / iOS Version / Build / Support rows, and each
+    /// fact shows once. Sandbox-only — WTPageHeader in
     /// SharedUI.swift is untouched, so no other tab changes.
-    private var sandboxBanner: some View {
-        TabView(selection: $bannerPage) {
-            bannerIdentitySlide.tag(0)
-            bannerSupportSlide.tag(1)
-            bannerFeaturesSlide.tag(2)
-        }
-        .tabViewStyle(.page(indexDisplayMode: .always))
-        // Dots sit on their own capsule so they stay visible
-        // on the light first slide as well as the gradients.
-        .indexViewStyle(.page(backgroundDisplayMode: .always))
-        .frame(height: bannerHeight)
-    }
-
-    /// One shared slide height, growing with Dynamic Type so
-    /// slide 2's range lines never clip at Large Text (the
-    /// pager needs a definite height; the slides themselves
-    /// are maxHeight: .infinity inside it).
-    private var bannerHeight: CGFloat {
-        if dynamicTypeSize >= .accessibility1 { return 460 }
-        if dynamicTypeSize >= .xxxLarge { return 360 }
-        if dynamicTypeSize >= .xxLarge { return 320 }
-        return 238
-    }
-
-    /// Slide 1: app icon, WorkTweaks name, version chip,
-    /// language version label, update notice, and the Get
-    /// Subscriptions / tier pill — on the same light card
-    /// surface as the menu cards around it
-    /// (secondarySystemGroupedBackground over the grouped page
-    /// background, primary/secondary text), so it follows the
-    /// surrounding colors in light AND dark mode. No support
-    /// or device lines here anymore (slide 2 / device card).
-    private var bannerIdentitySlide: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                // The real icon artwork for the current
-                // language — the same PNGs as the home-screen
-                // alternate icons, so the banner follows the
-                // language live, in sync with the home-screen
-                // icon switch.
-                Image(uiImage: WTHeaderIcon.image(for: lang.language))
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 52, height: 52)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(Color(.separator).opacity(0.6), lineWidth: 1)
-                    }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("WORKTWEAKS • SANDBOX")
-                        .font(.system(size: 11, weight: .semibold))
-                        .tracking(1.5)
-                        .foregroundStyle(Color.accentColor)
+    private var sandboxHeader: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("WORKTWEAKS • SANDBOX")
+                    .font(.system(size: 13, weight: .semibold))
+                    .tracking(1.5)
+                    .foregroundStyle(Color.accentColor)
+                HStack(spacing: 8) {
+                    Text("Sandbox")
+                        .font(.system(size: 34, weight: .bold))
+                        // One line, always — the pill beside it
+                        // must not squeeze the title until it
+                        // wraps; it shrinks slightly instead
+                        // (v8.0 fix round 10, item 3).
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Button {
+                        SoundEffects.playTap()
+                        showSubscriptions = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            if SubscriptionStore.hasSubscription {
+                                Image(systemName: "checkmark.seal.fill")
+                            }
+                            Text(SubscriptionStore.hasSubscription
+                                ? (SubscriptionTier(rawValue: subscriptionTierRaw) ?? .none).displayName
+                                : lang.tr("Get Subscriptions"))
+                        }
+                        .font(.caption.weight(.semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                    Text("WorkTweaks")
-                        .font(.system(size: 30, weight: .bold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    Text(lang.language.versionLabel)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 8)
-                // Version chip, from the bundle — the same
-                // source the old identity card read.
-                Text("v\(appVersion)")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color(.tertiarySystemGroupedBackground), in: Capsule())
-                    .overlay {
-                        Capsule()
-                            .stroke(Color(.separator).opacity(0.6), lineWidth: 1)
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.accentColor.opacity(0.12), in: Capsule())
                     }
-            }
-
-            // Update notice (fix round 10, Task H): shown
-            // only when a newer release exists on GitHub.
-            // Tapping opens the release page in Safari;
-            // nothing is downloaded or installed.
-            if updateChecker.updateAvailable, let latest = updateChecker.latestVersion {
-                Button {
-                    SoundEffects.playTap()
-                    if let url = updateChecker.latestReleaseURL {
-                        openURL(url)
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.down.circle.fill")
-                        Text(lang.tr("Update available: v%@ — tap to view the release.", latest))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.green)
-                }
-                .buttonStyle(.plain)
-            }
-
-            Spacer(minLength: 0)
-
-            HStack(alignment: .bottom, spacing: 10) {
-                // The pill shows the active tier ("Plus" /
-                // "Pro", with a checkmark seal) when
-                // subscribed, otherwise "Get Subscriptions",
-                // and opens the same subscriptions sheet.
-                Button {
-                    SoundEffects.playTap()
-                    showSubscriptions = true
-                } label: {
-                    HStack(spacing: 4) {
-                        if SubscriptionStore.hasSubscription {
-                            Image(systemName: "checkmark.seal.fill")
-                        }
-                        Text(SubscriptionStore.hasSubscription
-                            ? (SubscriptionTier(rawValue: subscriptionTierRaw) ?? .none).displayName
-                            : lang.tr("Get Subscriptions"))
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .foregroundStyle(Color.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(Color.accentColor, in: Capsule())
-                    .shadow(color: Color(red: 0.35, green: 0.72, blue: 1.0).opacity(0.35), radius: 6, x: 0, y: 3)
-                }
-                .buttonStyle(.plain)
-                Spacer(minLength: 0)
-                // Mascot cluster, bottom-trailing: Apple logo
-                // + iPhone outlines, symbols only.
-                bannerMascots(color: Color.accentColor.opacity(0.65), large: true)
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 16)
-        // Room for the page dots below the pill row.
-        .padding(.bottom, 30)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background {
-            ZStack {
-                // Light card surface matching the menu cards
-                // around the banner; adaptive, so dark mode
-                // gets the dark card, never a hardcoded white.
-                Color(.secondarySystemGroupedBackground)
-                // Faint light-blue wash tying the slide to the
-                // glowing edge — a tint, not a colored banner.
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.45, green: 0.78, blue: 1.0).opacity(0.14),
-                        Color.clear,
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .wtGlowEdge(cornerRadius: 24)
-        // Inset so the glow is not clipped by the pager page.
-        .padding(.horizontal, 4)
-        .padding(.vertical, 4)
-    }
-
-    /// Slide 2: iOS support info — this device's support
-    /// status (supportLine) and the supported-range summary,
-    /// reusing SupportInfo's ranges. Blue/teal gradient (a
-    /// different color from slide 1 is fine here). The
-    /// potential range and, on a potential device, the status
-    /// line itself render in pale green.
-    private var bannerSupportSlide: some View {
-        // Fixed pale green for this dark gradient: the adaptive
-        // wtPotentialSupported would resolve to its darker
-        // light-mode value here and lose contrast.
-        let paleGreen = Color(red: 0.68, green: 0.92, blue: 0.72)
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                Text(lang.tr("Supported iOS Versions"))
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(Color.white)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                bannerMascots(color: Color.white.opacity(0.55), large: false)
-            }
-
-            HStack(alignment: .center, spacing: 6) {
-                Image(systemName: SupportInfo.isSupported ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                Text(supportLine)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(SupportInfo.isPotentialSupported ? paleGreen : Color.white)
-
-            VStack(alignment: .leading, spacing: 5) {
-                bannerRangeLine(
-                    systemImage: "checkmark.circle.fill",
-                    text: lang.tr("Full support: iOS 27.0 beta 1–27.3 beta 1"),
-                    color: Color.white.opacity(0.88)
-                )
-                bannerRangeLine(
-                    systemImage: "circle.lefthalf.filled",
-                    text: lang.tr("Partially Supported: iOS 17, 18 and 26 — App Data & Airlift"),
-                    color: Color.white.opacity(0.88)
-                )
-                bannerRangeLine(
-                    systemImage: "sparkles",
-                    text: lang.tr("Potential Supported: iOS 27.3 beta 2, beta 3 and RC — partial restore, App Data may work"),
-                    color: paleGreen
-                )
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 16)
-        .padding(.bottom, 30)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.03, green: 0.42, blue: 0.52),
-                    Color(red: 0.05, green: 0.34, blue: 0.74),
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .wtGlowEdge(cornerRadius: 24)
-        .padding(.horizontal, 4)
-        .padding(.vertical, 4)
-    }
-
-    /// One supported-range line on banner slide 2.
-    private func bannerRangeLine(systemImage: String, text: String, color: Color) -> some View {
-        HStack(alignment: .top, spacing: 6) {
-            Image(systemName: systemImage)
-                .font(.caption.weight(.semibold))
-                .padding(.top, 1)
-            Text(text)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .font(.caption.weight(.medium))
-        .foregroundStyle(color)
-    }
-
-    /// Slide 3: headline feature showcase — existing
-    /// localized feature names with their menu SF Symbols,
-    /// on an emerald gradient. Showcase only: the rows are
-    /// not buttons, the real menus stay below.
-    private var bannerFeaturesSlide: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 10) {
-                Text(lang.tr("Features"))
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(Color.white)
-                Spacer(minLength: 0)
-                bannerMascots(color: Color.white.opacity(0.55), large: false)
-            }
-
-            LazyVGrid(
-                columns: [
-                    GridItem(.flexible(), spacing: 8),
-                    GridItem(.flexible(), spacing: 8),
-                ],
-                spacing: 8
-            ) {
-                bannerFeatureChip(systemImage: "slider.horizontal.3", title: lang.tr("Tweaks"))
-                bannerFeatureChip(systemImage: "cpu.fill", title: lang.tr("Daemons"))
-                bannerFeatureChip(systemImage: "shippingbox.fill", title: lang.tr("Deploy Package"))
-                bannerFeatureChip(systemImage: "person.2.fill", title: lang.tr("Community"))
-                bannerFeatureChip(systemImage: "folder.fill", title: lang.tr("App Data"))
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 16)
-        .padding(.bottom, 30)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.04, green: 0.50, blue: 0.36),
-                    Color(red: 0.03, green: 0.38, blue: 0.48),
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .wtGlowEdge(cornerRadius: 24)
-        .padding(.horizontal, 4)
-        .padding(.vertical, 4)
-    }
-
-    /// One feature chip on banner slide 3.
-    private func bannerFeatureChip(systemImage: String, title: String) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: systemImage)
-                .font(.subheadline.weight(.semibold))
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-            Spacer(minLength: 0)
-        }
-        .foregroundStyle(Color.white)
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
-        .background(Color.white.opacity(0.16), in: Capsule())
-        .overlay {
-            Capsule()
-                .stroke(Color.white.opacity(0.25), lineWidth: 1)
-        }
-    }
-
-    /// Mascot cluster for a banner slide: several Apple-logo
-    /// + iPhone-outline SF Symbols (symbols only, never
-    /// photos), slightly overlapping on one baseline.
-    /// Decoration only, hidden entirely when the Mascots
-    /// toggle is off — same switch as every other mascot.
-    @ViewBuilder
-    private func bannerMascots(color: Color, large: Bool) -> some View {
-        if mascotsEnabled {
-            HStack(alignment: .bottom, spacing: large ? -5 : -4) {
-                Image(systemName: "apple.logo")
-                    .font(.system(size: large ? 24 : 18, weight: .medium))
-                Image(systemName: "iphone.gen1")
-                    .font(.system(size: large ? 30 : 22, weight: .light))
-                Image(systemName: "iphone")
-                    .font(.system(size: large ? 38 : 27, weight: .light))
-                if large {
-                    Image(systemName: "apple.logo")
-                        .font(.system(size: 18, weight: .medium))
+                    .buttonStyle(.plain)
+                    Spacer(minLength: 0)
                 }
             }
-            .foregroundStyle(color)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     var body: some View {
@@ -511,24 +187,98 @@ struct SandboxView: View {
             // WTScrollScaleEffect). Motion only — no layout,
             // content, or wording change.
             WTGlassPage(scrollScaleEffect: true) {
-                // Slideable top banner (2026-12-12): 3 slides —
-                // identity + subscription (light card), iOS
-                // support status, feature showcase — with page
-                // dots and the glowing edge. Sandbox-only;
-                // WTPageHeader in SharedUI.swift is untouched.
+                // Header block (v8.0 top, restored 2026-12-12
+                // after the banner was deleted): kicker + big
+                // "Sandbox" title + subscription pill beside
+                // the title. Sandbox-only; WTPageHeader in
+                // SharedUI.swift is untouched.
                 // Item 19: same top drop-in as WTPageHeader
                 // (fix round 9, item 7: the menu-switch
                 // gravity motion — top only, never the whole
                 // page, never the scroll).
-                sandboxBanner.wtMenuTopDropIn()
+                sandboxHeader.wtMenuTopDropIn()
 
-                // Device card: the device detail rows live
-                // here and only here (banner slide 1 is
-                // identity + subscription, slide 2 is the
-                // support status summary) — plus the language
-                // picker row and the mascot row, unchanged.
+                // Identity + device card (v8.0 front door,
+                // with the light-blue glowing edge): app icon,
+                // name, version, language version label and
+                // the update notice on top; the device detail
+                // rows live here and only here — plus the
+                // language picker row and the mascot row,
+                // unchanged.
                 WTSectionCard(glowEdge: true) {
                     VStack(alignment: .leading, spacing: 0) {
+                        // Front door identity (v8.0): app icon,
+                        // name and version, "{Language} Version"
+                        // under the name, and the update notice.
+                        // No support line here — the Support row
+                        // below carries it, once.
+                        HStack(spacing: 14) {
+                            // The real icon artwork for the
+                            // current language — the same PNGs
+                            // as the home-screen alternate
+                            // icons, so the box follows the
+                            // language live, in sync with the
+                            // home-screen icon switch.
+                            Image(uiImage: WTHeaderIcon.image(for: lang.language))
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 64, height: 64)
+                                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            VStack(alignment: .leading, spacing: 3) {
+                                // One Text with mixed fonts, so
+                                // the version sits exactly on the
+                                // "WorkTweaks" baseline. Version
+                                // is a small caption (v8.0 fix
+                                // round 4, item 1). lineLimit /
+                                // minimumScaleFactor go OUTSIDE
+                                // the parens: they are View-level
+                                // modifiers, and the `+` needs
+                                // both sides to be Text.
+                                (Text("WorkTweaks")
+                                    .font(.title3.weight(.semibold))
+                                + Text(" v\(appVersion)")
+                                    .font(.caption)
+                                    .foregroundStyle(lang.theme.accent))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                Text(lang.language.versionLabel)
+                                    // Wraps to two lines at large
+                                    // Dynamic Type sizes instead
+                                    // of truncating.
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                // Update notice (fix round 10,
+                                // Task H): shown only when a newer
+                                // release exists on GitHub.
+                                // Tapping opens the release page
+                                // in Safari; nothing is
+                                // downloaded or installed.
+                                if updateChecker.updateAvailable, let latest = updateChecker.latestVersion {
+                                    Button {
+                                        SoundEffects.playTap()
+                                        if let url = updateChecker.latestReleaseURL {
+                                            openURL(url)
+                                        }
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: "arrow.down.circle.fill")
+                                            Text(lang.tr("Update available: v%@ — tap to view the release.", latest))
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.green)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 14)
+
+                        Divider()
+                            .padding(.leading, 14)
+
                         // Compact device details, from the same data
                         // the support gate already computes. Rows
                         // only (v8.0 fix round 2): the front-photo
