@@ -33,13 +33,24 @@ import Foundation
 //    existing plist so other keys survive (v6.1 replaced the
 //    whole file with a one-key plist; this does not).
 //
-// NOT offered (no repo evidence / v6.1 scope note): time/date,
-// battery level, wifi overrides and per-item toggles do not
-// survive in this archive format, so they are not faked here.
-// Clock checked again 2026-12-13 (user asked for a fillable
-// status-bar clock): wt-v61-restore has no time/date entry
-// class or key at all and explicitly excludes it, so no clock
-// UI is wired until a proven format exists.
+// Clock text (user order 2026-12-13 "tambah ganti teks di
+// clock status bar"; research ~/workspace/
+// statusbar-clock-research.md): NO proven time entry exists in
+// the iOS 27+ archive (STStatusBarData carries cellular
+// entries only), and a guessed entry risks SpringBoard
+// dropping the whole record — carrier included. So clock text
+// uses the proven classic mechanism on iOS <= 26 only: binary
+// `Library/SpringBoard/statusBarOverrides` (lowercase s),
+// StatusBarOverrideData 3944 bytes, raw struct at offset 64,
+// overrideTimeString bitfield offset 44 bit 16 (= byte 46
+// bit 0), timeString char[64] raw offset 46 (absolute 110),
+// shortTimeString raw offset 110 (absolute 174). Layout from
+// GoldenNugget-mobile StatusBarModel.swift serialiseClassic().
+// Existing classic bytes are merged, never zeroed, so other
+// classic overrides survive. On iOS 27+ the Clock card is
+// disabled with an honest note; nothing is written.
+// NOT offered: date, battery level, wifi overrides and
+// per-item toggles — not faked here.
 //
 // Transport: hotd0g (Simon Münch / lostfnm, GPL-3.0, claims
 // iOS 15.0–27.3 RC) instead of v6.1's partial restore, so the
@@ -97,6 +108,8 @@ struct WTStatusBarOptions: Equatable {
     var hideLocation = false
     var hideAlarm = false
     var battery: WTStatusBarBattery = .unchanged
+    /// Custom clock text — classic file, iOS <= 26 only.
+    var clockText = WTStatusBarField()
 
     var suppressedIdentifiers: Set<String> {
         var set = Set<String>()
@@ -115,7 +128,14 @@ struct WTStatusBarOptions: Equatable {
             || !suppressedIdentifiers.isEmpty
     }
 
-    var hasAny: Bool { hasArchiveOverrides || battery != .unchanged }
+    /// Clock only counts where the classic file is read
+    /// (iOS <= 26); on 27+ a persisted clock toggle must not
+    /// enable Apply for a write that will never happen.
+    var hasClock: Bool {
+        clockText.set && SupportInfo.classicStatusBarClockSupported
+    }
+
+    var hasAny: Bool { hasArchiveOverrides || battery != .unchanged || hasClock }
 
     /// The archive only creates a cellular entry when that SIM's
     /// carrier name is set (the proven v6.1 shape); badge / bars /
@@ -130,6 +150,10 @@ struct WTStatusBarOptions: Equatable {
         if !secondaryCarrierName.set,
            secondaryServiceBadge.set || secondarySignalBars.set || secondaryDataNetworkType.set {
             return "Badge, signal bars and network label for the secondary line need the secondary carrier name turned on too — they are stored on the same entry. Set the carrier name (it can be your current one) and Apply again."
+        }
+        if hasClock,
+           clockText.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Clock text is turned on but empty — type the clock text first, or turn it off."
         }
         return nil
     }
@@ -365,6 +389,23 @@ enum WTStatusBarHotd0g {
     static let springboardPlistPath = "/private/var/mobile/Library/Preferences/com.apple.springboard.plist"
     static let preferencesDir = "/private/var/mobile/Library/Preferences"
     static let batteryKey = "SBShowBatteryPercentage"
+    /// Classic binary overrides (iOS <= 26), lowercase s.
+    /// Same SpringBoard dir as the archive, so the same
+    /// proven fid grant covers it.
+    static let classicPath = "/private/var/mobile/Library/SpringBoard/statusBarOverrides"
+    /// StatusBarOverrideData layout (GoldenNugget reference):
+    /// 3944-byte struct, raw values at offset 64.
+    static let classicStructSize = 3944
+    static let classicRawOffset = 64
+    /// overrideTimeString: bitfield offset 44 bit 16, i.e.
+    /// absolute bit 368 = byte 46, bit 0.
+    static let classicTimeFlagByte = 46
+    static let classicTimeFlagMask: UInt8 = 0x01
+    /// timeString char[64] raw offset 46; shortTimeString
+    /// char[64] raw offset 110. Absolute = raw + 64.
+    static let classicTimeStringRawOffset = 46
+    static let classicShortTimeStringRawOffset = 110
+    static let classicTimeStringLength = 64
 
     private static var archiveBackupURL: URL {
         MGPaths.backupsDir.appendingPathComponent("hotd0g-statusbar-original.archive")
@@ -374,6 +415,12 @@ enum WTStatusBarHotd0g {
     }
     private static var backupManifestURL: URL {
         MGPaths.backupsDir.appendingPathComponent("hotd0g-statusbar-backup.json")
+    }
+    private static var classicBackupURL: URL {
+        MGPaths.backupsDir.appendingPathComponent("hotd0g-statusbar-classic-original.bin")
+    }
+    private static var classicBackupManifestURL: URL {
+        MGPaths.backupsDir.appendingPathComponent("hotd0g-statusbar-classic-backup.json")
     }
 
     struct Result {
@@ -393,6 +440,9 @@ enum WTStatusBarHotd0g {
         let batteryDetail: String
         /// Carrier name decoded from the archive on disk, if any.
         let archiveCarrier: String?
+        /// Clock text read from the classic file (iOS <= 26,
+        /// override flag set); nil otherwise.
+        let clockText: String?
     }
 
     // MARK: Grant ladder
@@ -550,6 +600,8 @@ enum WTStatusBarHotd0g {
         try? fm.removeItem(at: archiveBackupURL)
         try? fm.removeItem(at: plistBackupURL)
         try? fm.removeItem(at: backupManifestURL)
+        try? fm.removeItem(at: classicBackupURL)
+        try? fm.removeItem(at: classicBackupManifestURL)
     }
 
     // MARK: Verified write helpers
@@ -715,6 +767,156 @@ enum WTStatusBarHotd0g {
                                          "com.apple.springboard" as CFString) as? NSNumber)?.boolValue
     }
 
+    // MARK: Classic clock text (iOS <= 26 only)
+
+    private struct ClassicBackupManifest: Codable {
+        var classicExisted: Bool
+    }
+
+    /// Snapshot the classic file before the first clock write.
+    /// Separate manifest from the archive backup: a device may
+    /// have applied carrier long before ever touching clock,
+    /// and the pristine classic bytes must still be captured
+    /// before our first edit. Never overwritten once present.
+    private static func ensureClassicBackup() -> String? {
+        if FileManager.default.fileExists(atPath: classicBackupManifestURL.path) {
+            return nil
+        }
+        print("[hotd0g-statusbar] stage: backup classic original")
+        let existed = FileManager.default.fileExists(atPath: classicPath)
+        do {
+            if existed {
+                let data = try Data(contentsOf: URL(fileURLWithPath: classicPath))
+                try data.write(to: classicBackupURL, options: [.withoutOverwriting])
+            }
+            let manifest = ClassicBackupManifest(classicExisted: existed)
+            try JSONEncoder().encode(manifest).write(to: classicBackupManifestURL)
+        } catch {
+            return "Clock backup failed: \(error.localizedDescription) — clock was not written."
+        }
+        print("[hotd0g-statusbar] classic backup done existed=\(existed)")
+        return nil
+    }
+
+    /// Write a NUL-padded char[64] at a raw-struct offset.
+    /// Text is cut on a UTF-8 boundary to 63 bytes so the
+    /// field always ends with a NUL.
+    private static func writeClassicString(_ buffer: inout [UInt8],
+                                           rawOffset: Int, text: String) {
+        let start = classicRawOffset + rawOffset
+        guard start + classicTimeStringLength <= buffer.count else { return }
+        var bytes = Array(text.utf8.prefix(classicTimeStringLength - 1))
+        while let last = bytes.last, last & 0xC0 == 0x80 {
+            bytes.removeLast()
+        }
+        for index in 0..<classicTimeStringLength {
+            buffer[start + index] = index < bytes.count ? bytes[index] : 0
+        }
+    }
+
+    private static func readClassicString(_ buffer: [UInt8], rawOffset: Int) -> String? {
+        let start = classicRawOffset + rawOffset
+        guard start + classicTimeStringLength <= buffer.count else { return nil }
+        let field = buffer[start..<(start + classicTimeStringLength)]
+        let end = field.firstIndex(of: 0) ?? field.endIndex
+        return String(bytes: Array(field[field.startIndex..<end]), encoding: .utf8)
+    }
+
+    /// Current clock override from the classic file, if the
+    /// flag is set. Caller must already hold a SpringBoard-dir
+    /// grant; iOS 27+ never reads this file, so it is not
+    /// consulted there.
+    private static func readClockText() -> String? {
+        guard SupportInfo.classicStatusBarClockSupported,
+              let data = currentBytes(classicPath),
+              data.count > classicTimeFlagByte,
+              data[classicTimeFlagByte] & classicTimeFlagMask != 0 else {
+            return nil
+        }
+        return readClassicString([UInt8](data),
+                                 rawOffset: classicTimeStringRawOffset)
+    }
+
+    /// Apply custom clock text through the classic file.
+    /// Merges into existing bytes (other classic overrides
+    /// survive); a missing file starts from a zeroed struct.
+    /// Returns nil on verified success, else a short reason.
+    private static func applyClock(text: String) -> String? {
+        print("[hotd0g-statusbar] stage: clock apply text=\(text)")
+        guard SupportInfo.classicStatusBarClockSupported else {
+            print("[hotd0g-statusbar] clock skipped: iOS 27+ archive has no proven time entry")
+            return "clock text skipped — not supported on iOS 27+ (the archive carries carrier only)."
+        }
+        if let error = grant(dir: archiveDir, file: classicPath, requireWritable: true) {
+            return error
+        }
+        if let error = ensureClassicBackup() {
+            return error
+        }
+        let original = currentBytes(classicPath)
+        var buffer: [UInt8]
+        if let original {
+            buffer = [UInt8](original)
+            if buffer.count < classicStructSize {
+                print("[hotd0g-statusbar] clock merge: existing classic file \(buffer.count) bytes, padding to \(classicStructSize)")
+                buffer += [UInt8](repeating: 0, count: classicStructSize - buffer.count)
+            } else {
+                print("[hotd0g-statusbar] clock merge: existing classic file \(buffer.count) bytes kept whole")
+            }
+        } else {
+            print("[hotd0g-statusbar] clock merge: no classic file yet, zeroed struct")
+            buffer = [UInt8](repeating: 0, count: classicStructSize)
+        }
+        buffer[classicTimeFlagByte] |= classicTimeFlagMask
+        writeClassicString(&buffer, rawOffset: classicTimeStringRawOffset, text: text)
+        writeClassicString(&buffer, rawOffset: classicShortTimeStringRawOffset, text: text)
+        if let error = writeVerified(data: Data(buffer), to: classicPath,
+                                     original: original, isArchive: false) {
+            return error
+        }
+        // Verify the offsets SpringBoard reads, not just bytes.
+        let onDisk = readClockText()
+        print("[hotd0g-statusbar] clock verify readback=\(String(describing: onDisk)) want=\(text)")
+        guard onDisk == text else {
+            rollback(path: classicPath, original: original, isArchive: false)
+            return "Clock write did not verify at the timeString offset — original restored. See Log."
+        }
+        return nil
+    }
+
+    /// Remove = clear overrideTimeString only. Every other
+    /// classic override in the file stays exactly as it was.
+    /// No classic file = nothing to clear (logged, success).
+    private static func removeClock() -> String? {
+        print("[hotd0g-statusbar] stage: clock remove (clear flag only)")
+        guard FileManager.default.fileExists(atPath: classicPath) else {
+            print("[hotd0g-statusbar] clock remove: no classic file, nothing to clear")
+            return nil
+        }
+        if let error = grant(dir: archiveDir, file: classicPath, requireWritable: true) {
+            return error
+        }
+        guard let original = currentBytes(classicPath),
+              original.count > classicTimeFlagByte else {
+            return "Clock remove failed — classic file unreadable. See Log."
+        }
+        var buffer = [UInt8](original)
+        guard buffer[classicTimeFlagByte] & classicTimeFlagMask != 0 else {
+            print("[hotd0g-statusbar] clock remove: flag already clear")
+            return nil
+        }
+        buffer[classicTimeFlagByte] &= ~classicTimeFlagMask
+        if let error = writeVerified(data: Data(buffer), to: classicPath,
+                                     original: original, isArchive: false) {
+            return error
+        }
+        let stillSet = currentBytes(classicPath)
+            .map { $0.count > classicTimeFlagByte
+                && $0[classicTimeFlagByte] & classicTimeFlagMask != 0 } ?? true
+        print("[hotd0g-statusbar] clock remove verify flagStillSet=\(stillSet)")
+        return stillSet ? "Clock flag did not clear — see Log." : nil
+    }
+
     // MARK: Public API (live, background-safe)
 
     /// Current state, read through the grant. A read-only token
@@ -734,11 +936,13 @@ enum WTStatusBarHotd0g {
         var overridesPresent: Bool?
         var detail = ""
         var archiveCarrier: String?
+        var clockText: String?
         if let error = grant(dir: archiveDir, file: archivePath, requireWritable: false) {
             detail = error
         } else {
             overridesPresent = FileManager.default.fileExists(atPath: archivePath)
             archiveCarrier = logArchiveOnDisk(stage: "status")
+            clockText = readClockText()
         }
         var battery: Bool?
         var batteryDetail = ""
@@ -750,12 +954,13 @@ enum WTStatusBarHotd0g {
                 batteryDetail = "Battery percentage: unknown (Preferences grant failed — carrier still works). See Log."
             }
         }
-        print("[hotd0g-statusbar] status overridesPresent=\(String(describing: overridesPresent)) archiveCarrier=\(String(describing: archiveCarrier)) battery=\(String(describing: battery))")
+        print("[hotd0g-statusbar] status overridesPresent=\(String(describing: overridesPresent)) archiveCarrier=\(String(describing: archiveCarrier)) battery=\(String(describing: battery)) clock=\(String(describing: clockText))")
         return Status(overridesPresent: overridesPresent,
                       batteryPercentage: battery,
                       detail: detail,
                       batteryDetail: batteryDetail,
-                      archiveCarrier: archiveCarrier)
+                      archiveCarrier: archiveCarrier,
+                      clockText: clockText)
     }
 
     /// Apply the selected customization. Archive and battery
@@ -830,7 +1035,25 @@ enum WTStatusBarHotd0g {
             }
         }
 
-        print("[hotd0g-statusbar] apply done archive=\(archiveApplied) battery=\(batteryApplied) notes=\(notes)")
+        // Clock is decoupled like battery: classic file on
+        // iOS <= 26, honest skip note on 27+ (toggle disabled
+        // there, so this only fires for a persisted selection).
+        var clockApplied = false
+        if options.clockText.set {
+            let text = options.clockText.text
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let clockError = applyClock(text: text) {
+                if archiveApplied || batteryApplied {
+                    notes.append(clockError)
+                } else {
+                    return Result(ok: false, message: "Clock text could not be applied — \(clockError)")
+                }
+            } else {
+                clockApplied = true
+            }
+        }
+
+        print("[hotd0g-statusbar] apply done archive=\(archiveApplied) battery=\(batteryApplied) clock=\(clockApplied) notes=\(notes)")
         var message = "Status Bar applied via hotd0g. Respring now to see it — SpringBoard reads the archive when it starts."
         if !notes.isEmpty {
             message += " Note: " + notes.joined(separator: " ")
@@ -915,6 +1138,13 @@ enum WTStatusBarHotd0g {
             let synced = CFPreferencesAppSynchronize("com.apple.springboard" as CFString)
             print("[hotd0g-statusbar] remove battery cfpreferences clear synchronized=\(synced) readback=\(String(describing: readBattery()))")
             notes.append("Battery percentage restore skipped — Preferences grant failed. See Log.")
+        }
+
+        // Clock: clear overrideTimeString only, other classic
+        // overrides stay. Failure is a note — archive removal
+        // already succeeded.
+        if let clockError = removeClock() {
+            notes.append(clockError)
         }
 
         clearBackup()

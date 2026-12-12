@@ -37,6 +37,7 @@ struct WTStatusBarView: View {
                 signalCard
                 hideIconsCard
                 batteryCard
+                clockCard
                 applyCard
             }
         }
@@ -82,6 +83,7 @@ struct WTStatusBarView: View {
         saved.hideAlarm = d.bool(forKey: "wt.statusbar.hideAlarm")
         saved.battery = WTStatusBarBattery(
             rawValue: d.string(forKey: "wt.statusbar.battery") ?? "") ?? .unchanged
+        saved.clockText = field("clock")
         options = saved
     }
 
@@ -104,6 +106,7 @@ struct WTStatusBarView: View {
         d.set(value.hideLocation, forKey: "wt.statusbar.hideLocation")
         d.set(value.hideAlarm, forKey: "wt.statusbar.hideAlarm")
         d.set(value.battery.rawValue, forKey: "wt.statusbar.battery")
+        save("clock", value.clockText)
     }
 
     // MARK: Intro + status
@@ -111,7 +114,7 @@ struct WTStatusBarView: View {
     private var introCard: some View {
         WTSectionCard(header: wtLang.tr("Status Bar"), headerIcon: "antenna.radiowaves.left.and.right") {
             VStack(alignment: .leading, spacing: 10) {
-                Text(wtLang.tr("Customize the Status Bar: carrier name, service badge, signal bars, network label, hidden icons and battery percentage."))
+                Text(wtLang.tr("Customize the Status Bar: carrier name, service badge, signal bars, network label, hidden icons, battery percentage and clock text."))
                     .font(.subheadline.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
                 Text(wtLang.tr("Supports iOS 17 to 27.3 RC via hotd0g. This is separate from the Tweaks menu. A backup of the originals is made first, and every write is verified. Respring or restart to see the change."))
@@ -299,6 +302,37 @@ struct WTStatusBarView: View {
         }
     }
 
+    // MARK: Clock text (classic file, iOS <= 26 only)
+
+    private var clockCard: some View {
+        WTSectionCard(header: wtLang.tr("Clock Text"), headerIcon: "clock") {
+            VStack(alignment: .leading, spacing: 12) {
+                if SupportInfo.classicStatusBarClockSupported {
+                    Toggle(wtLang.tr("Custom clock text"), isOn: $options.clockText.set)
+                        .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+                    if options.clockText.set {
+                        TextField(wtLang.tr("Clock text (max 64)"), text: $options.clockText.text)
+                            .textFieldStyle(.roundedBorder)
+                            .autocorrectionDisabled()
+                    }
+                    Text(wtLang.tr("Replaces the status bar clock with your text. Written to the classic statusBarOverrides file and merged with any existing overrides. Remove clears only the clock flag."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Toggle(wtLang.tr("Custom clock text"), isOn: .constant(false))
+                        .disabled(true)
+                    Text(wtLang.tr("Clock text is not supported on iOS 27+ — the Status Bar archive there carries carrier entries only, and no proven clock format exists for it. Carrier, badge, bars and network label above still work."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     // MARK: Apply / Remove
 
     private var applyCard: some View {
@@ -369,6 +403,9 @@ struct WTStatusBarView: View {
                 parts.append(battery
                     ? wtLang.tr("Battery percentage: on")
                     : wtLang.tr("Battery percentage: off"))
+            }
+            if let clock = result.clockText, !clock.isEmpty {
+                parts.append(wtLang.tr("Clock: %@", clock))
             }
             status = parts.joined(separator: " • ")
             batteryNote = result.batteryDetail.isEmpty ? nil : result.batteryDetail
