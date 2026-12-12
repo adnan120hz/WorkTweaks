@@ -71,7 +71,16 @@ enum WFBlobSwap {
     /// or from the bridge queue itself.
     @discardableResult
     static func grantBlocking(path: String) -> Bool {
-        queue.sync { grantOnQueue(path: path) } == .granted
+        grantBlockingDetailed(path: path) == .granted
+    }
+
+    /// Synchronous detailed variant: Deploy identification
+    /// must be able to tell "grant refused" apart from
+    /// "granted but no container matched" — collapsing both
+    /// into one Bool is how a refused grant used to surface
+    /// as a misleading "target container not found".
+    static func grantBlockingDetailed(path: String) -> WFGrantOutcome {
+        queue.sync { grantOnQueue(path: path) }
     }
 
     /// Runs on the serial bridge queue only.
@@ -83,9 +92,18 @@ enum WFBlobSwap {
             return .unsupportedPath
         }
 
-        if let cached = grantedRoots.first(where: { target == $0 || target.hasPrefix($0 + "/") }),
+        // Cache skip is EXACT-target only. An ancestor grant
+        // (e.g. the containers root granted during the deploy
+        // scan) does not prove this folder itself is covered:
+        // the file-provider scope may be non-recursive, and
+        // isReadableFile on the folder says nothing about
+        // reading/writing its children. Skipping on an
+        // ancestor turned the execution grant for the target
+        // container into a no-op whenever the scan had
+        // granted the root first.
+        if grantedRoots.contains(target),
            FileManager.default.isReadableFile(atPath: target) {
-            print("[BlobSwap] ⏭ SKIPPED — sudah ter-grant lewat \(cached)")
+            print("[BlobSwap] ⏭ SKIPPED — sudah ter-grant: \(target)")
             return .granted
         }
 

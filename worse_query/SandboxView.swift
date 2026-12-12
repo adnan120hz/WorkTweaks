@@ -141,12 +141,15 @@ struct SandboxView: View {
 
     var body: some View {
         NavigationStack {
-            // Fix round 4, item 2: the Sandbox menu's content
-            // shrinks subtly while scrolling down and grows
-            // back while scrolling up (scroll-driven scale,
-            // WTScrollScaleEffect). Motion only — no layout,
-            // content, or wording change.
-            WTGlassPage(scrollScaleEffect: true) {
+            // Scroll-driven scale (fix round 4, item 2)
+            // DISABLED in the 2026-12-12 lag fix: scaling the
+            // whole stack on every scroll frame forced all
+            // ~10 glass cards (backdrop pass + glow) to
+            // re-rasterise per frame. The modifier stays
+            // dormant in WTMotion.swift — flip this back to
+            // true only if device scrolling proves smooth
+            // and the shrink is wanted again.
+            WTGlassPage(scrollScaleEffect: false) {
                 // Header block (v8.0 top, restored 2026-12-12
                 // after the banner was deleted): kicker + big
                 // "Sandbox" title + subscription pill beside

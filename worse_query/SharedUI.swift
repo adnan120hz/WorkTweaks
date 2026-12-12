@@ -94,8 +94,9 @@ extension View {
 // MARK: - Glowing card edge (all features, 2026-12-12)
 //
 // Every card/box keeps its glass surface and gains a neat
-// light-blue glowing edge: a light-blue gradient stroke plus
-// a soft blue shadow glow. Born on the Sandbox home; now the
+// light-blue glowing edge: layered light-blue gradient
+// strokes (halo + core, no shadow — see lag fix below).
+// Born on the Sandbox home; now the
 // default on WTSectionCard so Tweaks-adjacent feature menus,
 // Extra, Backup, Deploy, Community, App Data, Daemons /
 // Thermal and every other section card match exactly, and
@@ -104,19 +105,28 @@ extension View {
 // — the stroke is a mid light blue at partial opacity, never
 // a saturated neon.
 //
-// CHEAP VERSION (lag fix, same day): the Sandbox original
-// stacked TWO shadows (radius 8 @ 0.35 + radius 16 @ 0.16)
-// on every card. A SwiftUI shadow forces an offscreen render
-// of the whole card, and the radius-16 pass blurs a wide
-// halo — multiplied by every card on a page, re-rasterised
-// through the scroll-reveal offset/opacity animation and
-// (Sandbox) the scroll-scale visualEffect, that was the
-// heaviest per-frame cost in the UI. Now ONE shadow
-// (radius 6 @ 0.30): the gradient stroke carries the glow
-// look, the single small shadow just lifts it off the
-// background. No `.drawingGroup()` rasterisation — that
-// would flatten the Liquid Glass backdrop and the text with
-// it, and re-rasterise on any content change.
+// LAG FIX (2026-12-12, device report on build 0a404f94:
+// "animasi after efek cahaya malah jadi lag"): NO shadow
+// at all anymore. History: Sandbox original stacked TWO
+// shadows (radius 8 + 16); the first cheapening kept ONE
+// (radius 6 @ 0.30) and it still lagged. Why: `.shadow`
+// here was applied to the whole card CONTENT (glass
+// surface + every row), so Core Animation must render the
+// card into an offscreen buffer, extract its alpha and
+// blur it — per card (Sandbox home alone mounts 10
+// WTSectionCards; ~390 call sites app-wide). That buffer
+// cannot be reused while the card is animating: the
+// scroll-reveal offset/opacity spring, the tab-switch
+// crossfade and (Sandbox) the scroll-scale transform all
+// invalidate it every frame, on top of each card's Liquid
+// Glass backdrop pass. The glow look does not need it:
+// two layered gradient STROKES — a wide faint halo stroke
+// under the original bright 1.2pt core stroke — read as
+// the same light-blue glowing edge, but a stroke is plain
+// vector drawing composited with the card's layer: no
+// offscreen buffer, no blur pass, nothing to re-rasterise
+// per frame. No `.drawingGroup()` either — that would
+// flatten the Liquid Glass backdrop and the text with it.
 
 struct WTGlowEdge: ViewModifier {
     var cornerRadius: CGFloat = 16
@@ -126,22 +136,43 @@ struct WTGlowEdge: ViewModifier {
         if enabled {
             content
                 .overlay {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .stroke(
-                            LinearGradient(
-                                colors: [
-                                    Color(red: 0.45, green: 0.78, blue: 1.0).opacity(0.85),
-                                    Color(red: 0.35, green: 0.65, blue: 1.0).opacity(0.35),
-                                    Color(red: 0.55, green: 0.85, blue: 1.0).opacity(0.65),
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 1.2
-                        )
-                        .allowsHitTesting(false)
+                    ZStack {
+                        // Halo: wide, faint — the part the old
+                        // blurred shadow used to fake. Centered
+                        // on the card edge, so ~2.5pt spills
+                        // onto the background and ~2.5pt tints
+                        // the glass rim (inner glow).
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .stroke(
+                                LinearGradient(
+                                    colors: [
+                                        Color(red: 0.45, green: 0.78, blue: 1.0).opacity(0.20),
+                                        Color(red: 0.35, green: 0.65, blue: 1.0).opacity(0.08),
+                                        Color(red: 0.55, green: 0.85, blue: 1.0).opacity(0.15),
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 5
+                            )
+                        // Core: the original bright edge stroke,
+                        // unchanged.
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .stroke(
+                                LinearGradient(
+                                    colors: [
+                                        Color(red: 0.45, green: 0.78, blue: 1.0).opacity(0.85),
+                                        Color(red: 0.35, green: 0.65, blue: 1.0).opacity(0.35),
+                                        Color(red: 0.55, green: 0.85, blue: 1.0).opacity(0.65),
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 1.2
+                            )
+                    }
+                    .allowsHitTesting(false)
                 }
-                .shadow(color: Color(red: 0.35, green: 0.72, blue: 1.0).opacity(0.30), radius: 6, x: 0, y: 0)
         } else {
             content
         }
@@ -201,9 +232,12 @@ struct WTGlassPage<Content: View>: View {
     /// Scroll-driven scale (v8.0 fix round 4, item 2): when
     /// true, the page content shrinks subtly as the user
     /// scrolls down and grows back as they scroll up
-    /// (WTScrollScaleEffect in WTMotion.swift). Sandbox
-    /// only — every other page keeps the default (false)
-    /// and is untouched. Declared BEFORE `content` on
+    /// (WTScrollScaleEffect in WTMotion.swift). DISABLED
+    /// everywhere since the 2026-12-12 lag fix — Sandbox
+    /// was the only opt-in and now passes false too,
+    /// because a per-frame scale re-rasterises every glass
+    /// card under it (see WTMotion.swift). Declared BEFORE
+    /// `content` on
     /// purpose: the memberwise init lists properties in
     /// declaration order, and `content` must stay last so
     /// trailing-closure calls (`WTGlassPage { ... }`)
@@ -263,8 +297,8 @@ struct WTSectionCard<Content: View>: View {
     /// explicitly passes glowEdge: false. Sandbox's explicit
     /// glowEdge: true sites are now redundant but harmless.
     /// The modifier (WTGlowEdge / wtGlowEdge()) lives above
-    /// in this file — cheap single-shadow version, see its
-    /// MARK comment for the lag reasoning.
+    /// in this file — shadow-free layered-stroke version,
+    /// see its MARK comment for the lag reasoning.
     var glowEdge: Bool = true
     @ViewBuilder let content: () -> Content
 
@@ -309,13 +343,14 @@ struct WTSectionCard<Content: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        // Item 19: every section card reveals with the intro
-        // spring (offset −24, opacity) the first time it
-        // scrolls into view — down or back up — then stays
-        // put. Default 0.08s behind the page hero, the
+        // Item 19: every section card reveals (offset −18,
+        // opacity, short card spring) when it scrolls into
+        // view — down or back up — and replays on page
+        // entry. Default 0.08s behind the page hero, the
         // intro's first stagger step, so a page reads
-        // hero-then-cards top to bottom. No blur on cards
-        // (scroll performance — see WTMotion.swift).
+        // hero-then-cards top to bottom. No blur, no
+        // per-card GeometryReader (scroll performance —
+        // see WTMotion.swift).
         .wtScrollReveal()
     }
 }

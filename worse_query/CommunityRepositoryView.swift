@@ -1006,6 +1006,10 @@ struct CommunityPackageDetailView: View {
     @State private var installError: String?
     @State private var installDone = false
     @State private var navigateToAppData = false
+    /// WorkFile method: Install goes straight to the Deploy
+    /// menu with this package presented (Community quota
+    /// gate kept), staged status starting at Pending.
+    @State private var navigateToDeploy = false
 
     private var isDownloading: Bool { downloadProgress != nil }
     private var isBusy: Bool { isDownloading || isInstalling }
@@ -1176,6 +1180,19 @@ struct CommunityPackageDetailView: View {
                 EmptyView()
             }
         )
+        .background(
+            NavigationLink(
+                destination: DeployView(
+                    appDataManager: AppDataManager.shared,
+                    forcedMethod: .workFile,
+                    initialPackage: loadedPackage,
+                    communityInstall: true
+                ),
+                isActive: $navigateToDeploy
+            ) {
+                EmptyView()
+            }
+        )
         .onDisappear {
             downloadTask?.cancel()
             downloadTask = nil
@@ -1332,10 +1349,13 @@ struct CommunityPackageDetailView: View {
         installError = nil
         let bundleID = package.bundleID
         downloadTask = Task { @MainActor in
-            if DeployManager.loadStoredPackages().contains(where: { $0.bundleID == bundleID }) {
+            if let stored = DeployManager.loadStoredPackages().first(where: { $0.bundleID == bundleID }) {
+                if loadedPackage == nil, case .success(let loaded) = DeployManager.loadPackage(from: stored.folderURL) {
+                    loadedPackage = loaded
+                }
                 isInstalling = false
                 installDone = true
-                navigateToAppData = true
+                navigateAfterInstall()
                 return
             }
             let zipURL: URL
@@ -1360,10 +1380,23 @@ struct CommunityPackageDetailView: View {
             switch result {
             case .success:
                 installDone = true
-                navigateToAppData = true
+                navigateAfterInstall()
             case .failure(let error):
                 installError = error.message
             }
+        }
+    }
+
+    /// Where Install lands: with the WorkFile method chosen,
+    /// straight to the Deploy menu with the package
+    /// presented and its staged status running (Pending →
+    /// Scanning → …), Community quota gate kept.
+    /// Normal/Airlift keep the App Data landing, unchanged.
+    private func navigateAfterInstall() {
+        if DeployMethod.persistedOrDefault() == .workFile {
+            navigateToDeploy = true
+        } else {
+            navigateToAppData = true
         }
     }
 }

@@ -179,6 +179,10 @@ struct RepositoryDetailView: View {
     /// Drives the automatic push to App Data once the
     /// package is registered in the store.
     @State private var navigateToAppData = false
+    /// WorkFile method: Install goes straight to the Deploy
+    /// menu (the second menu) with this package presented,
+    /// where the staged status starts at Pending.
+    @State private var navigateToDeploy = false
 
     private var isDownloading: Bool { downloadProgress != nil }
     private var isBusy: Bool { isDownloading || isInstalling }
@@ -358,6 +362,18 @@ struct RepositoryDetailView: View {
                 EmptyView()
             }
         )
+        .background(
+            NavigationLink(
+                destination: DeployView(
+                    appDataManager: AppDataManager.shared,
+                    forcedMethod: .workFile,
+                    initialPackage: package
+                ),
+                isActive: $navigateToDeploy
+            ) {
+                EmptyView()
+            }
+        )
         .onDisappear {
             // Leaving the page cancels any download and
             // removes the temp zip. The loaded package (if
@@ -505,10 +521,13 @@ struct RepositoryDetailView: View {
         let bundleID = entry.bundleID
         downloadTask = Task { @MainActor in
             // Already in the store: no download, just go.
-            if DeployManager.loadStoredPackages().contains(where: { $0.bundleID == bundleID }) {
+            if let stored = DeployManager.loadStoredPackages().first(where: { $0.bundleID == bundleID }) {
+                if package == nil, case .success(let loaded) = DeployManager.loadPackage(from: stored.folderURL) {
+                    package = loaded
+                }
                 isInstalling = false
                 installDone = true
-                navigateToAppData = true
+                navigateAfterInstall()
                 return
             }
             let zipURL: URL
@@ -533,10 +552,23 @@ struct RepositoryDetailView: View {
             switch result {
             case .success:
                 installDone = true
-                navigateToAppData = true
+                navigateAfterInstall()
             case .failure(let error):
                 installError = error.message
             }
+        }
+    }
+
+    /// Where Install lands: with the WorkFile method chosen,
+    /// straight to the Deploy menu with the package
+    /// presented and its staged status running (Pending →
+    /// Scanning → …). Normal/Airlift keep the v8.0 landing
+    /// on App Data, unchanged.
+    private func navigateAfterInstall() {
+        if DeployMethod.persistedOrDefault() == .workFile {
+            navigateToDeploy = true
+        } else {
+            navigateToAppData = true
         }
     }
 }

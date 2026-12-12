@@ -145,13 +145,16 @@ struct RootView: View {
             guard tabSoundArmed else { return }
             SoundEffects.playSwipe()
         }
-        // Tab switches animate with the intro's spring
-        // (item 19): the same `.introLiquid` glide as the
-        // intro entrance, replacing the short 0.25s menu
-        // ease — the crossfade now settles instead of
-        // snapping, and each tab's hero drops in again on
-        // arrival (WTPageHeader's `.wtHeroDropIn()`).
-        .animation(.introLiquid, value: selectedTab)
+        // Tab switches crossfade with the short menu ease
+        // (lag fix 2026-12-12; was the `.introLiquid`
+        // spring, item 19). That spring animated the WHOLE
+        // TabView — every glass card on both pages, group
+        // opacity included — for ~1s per switch, stacked on
+        // top of the hero drop-in blur and every visible
+        // card's reveal spring. The drop-ins still carry
+        // the motion on arrival; the crossfade itself is
+        // now the app's standard 0.25s `.wtMenu`.
+        .animation(.wtMenu, value: selectedTab)
         .onAppear {
             console.start()
             // Fix round 8: install the Rust library's global log

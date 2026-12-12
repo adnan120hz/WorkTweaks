@@ -27,5 +27,18 @@ extension WTStrings {
         "Scanning containers with BlobSwap + metadata plist — this can take a while.": "Memindai container dengan BlobSwap + metadata plist — ini bisa memakan waktu.",
         "This method does not browse files — there is no Quick Access, Media or App Groups browser here. Choose a Deploy Package and WorkFile scans the containers (BlobSwap grant + container metadata plist), finds the package's target, and deploys directly. To browse files, use Normal Method or Airlift Method above.": "Metode ini tidak menelusuri file — tidak ada browser Quick Access, Media, atau App Groups di sini. Pilih Deploy Package dan WorkFile akan memindai container (grant BlobSwap + metadata plist container), menemukan target package, lalu deploy langsung. Untuk menelusuri file, pakai Metode Normal atau Metode Airlift di atas.",
         "WorkFile is for direct deploy only": "WorkFile hanya untuk deploy langsung",
+        "Status": "Status",
+        "Pending": "Pending",
+        "Scanning container": "Memindai container",
+        "Backing up": "Membuat backup",
+        "Writing": "Menulis",
+        "Verifying": "Memverifikasi",
+        "Done": "Selesai",
+        "Failed": "Gagal",
+        "Processing…": "Memproses…",
+        "Target found — tap Apply to continue.": "Target ditemukan — ketuk Apply untuk melanjutkan.",
+        "The WorkFile Method could not grant access to the containers folder (BlobSwap grant refused), so %@ could not be looked up. Nothing was deployed. Try the Normal or Airlift Method above.": "Metode WorkFile tidak bisa mendapatkan akses ke folder containers (grant BlobSwap ditolak), jadi %@ tidak bisa dicari. Tidak ada yang di-deploy. Coba Metode Normal atau Airlift di atas.",
+        "Target container not found for %@ with the WorkFile Method — %@ container(s) were scanned and none matches. Is the app installed? Try switching the deploy method above (Normal or Airlift).": "Container target tidak ditemukan untuk %@ dengan Metode WorkFile — %@ container dipindai dan tidak ada yang cocok. Apakah aplikasinya terinstal? Coba ganti metode deploy di atas (Normal atau Airlift).",
+        "The WorkFile Method listed %@ container(s) but could only read the metadata of %@, so %@ could not be identified. Nothing was deployed. Try the Normal or Airlift Method above.": "Metode WorkFile menemukan %@ container tapi hanya bisa membaca metadata %@ di antaranya, jadi %@ tidak bisa diidentifikasi. Tidak ada yang di-deploy. Coba Metode Normal atau Airlift di atas.",
     ]
 }

@@ -185,6 +185,49 @@ enum DeployMethod: String, CaseIterable, Identifiable {
     }
 }
 
+// MARK: - Deploy stage (staged loading status)
+//
+// The honest phase the Deploy screen shows while a package
+// installs: Pending → Scanning container → Backing up →
+// Writing → Verifying → Done, or Failed with the reason in
+// resolveError / lastResult. Transitions are set by the
+// code that actually does each phase (resolveTarget,
+// performDeploy, performDeployViaAirlift) — never by a
+// timer — so the status cannot claim progress that has not
+// happened. `idle` means no package is in flight and the
+// status card stays hidden.
+
+enum DeployStage: Equatable {
+    case idle
+    case pending
+    case scanning
+    case backingUp
+    case writing
+    case verifying
+    case done
+    case failed
+
+    /// English source string; translated through tr().
+    var titleKey: String {
+        switch self {
+        case .idle, .pending: return "Pending"
+        case .scanning: return "Scanning container"
+        case .backingUp: return "Backing up"
+        case .writing: return "Writing"
+        case .verifying: return "Verifying"
+        case .done: return "Done"
+        case .failed: return "Failed"
+        }
+    }
+
+    /// The phases the status card lists, in order. Failed
+    /// replaces Done as the terminal row.
+    static let listedPhases: [DeployStage] = [.pending, .scanning, .backingUp, .writing, .verifying, .done]
+
+    var isTerminal: Bool { self == .done || self == .failed }
+    var isActive: Bool { self != .idle && !isTerminal }
+}
+
 // MARK: - Manager
 
 final class DeployManager: ObservableObject {
@@ -200,6 +243,25 @@ final class DeployManager: ObservableObject {
 
     @Published var isDeploying = false
     @Published var lastResult: DeployRunResult?
+
+    /// Staged loading status for the Deploy screen (see
+    /// DeployStage). `stageDetailKey`/`stageDetailArgs` carry
+    /// an optional honest sub-status line (WTLang key +
+    /// arguments, same pattern as resolveError).
+    @Published var stage: DeployStage = .idle
+    @Published var stageDetailKey: String?
+    @Published var stageDetailArgs: [String] = []
+
+    /// Set the stage from any queue; the published values
+    /// always land on the main queue.
+    func setStage(_ newStage: DeployStage, detailKey: String? = nil, detailArgs: [String] = []) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.stage = newStage
+            self.stageDetailKey = detailKey
+            self.stageDetailArgs = detailArgs
+        }
+    }
 
     @Published var isRestoring = false
     @Published var restoreResult: DeployRunResult?
@@ -508,6 +570,29 @@ final class DeployManager: ObservableObject {
         }
     }
 
+    /// WorkFile scan roots for a scope, primary first.
+    /// WorkFile's original identification scanned BOTH the
+    /// Application root and the AppGroup root for every
+    /// target; the deploy adaptation keeps that (adjusted
+    /// to the manifest scope: the scope's own root first,
+    /// the other container families as fallback), so a
+    /// package whose scope and identifier disagree about
+    /// the family still finds its named target instead of
+    /// reporting "not found" from the one root it looked in.
+    static func containerRoots(forScope scope: String) -> [String] {
+        let application = "/private/var/mobile/Containers/Data/Application"
+        let appGroup = "/private/var/mobile/Containers/Shared/AppGroup"
+        let system = "/private/var/mobile/Containers/Data/System"
+        switch scope {
+        case "Application":
+            return [application, appGroup]
+        case "AppGroup":
+            return [appGroup, application]
+        default:
+            return [system, application, appGroup]
+        }
+    }
+
     /// Identify a container with the chosen method.
     /// WorkFile: BlobSwap + metadata-plist scan (findContainer).
     /// Normal / Airlift: 100% v8.0 — Application scope matches
@@ -523,7 +608,7 @@ final class DeployManager: ObservableObject {
     static func identifyContainer(scope: String, identifier: String, method: DeployMethod, containers: [AppContainer] = []) -> String? {
         switch method {
         case .workFile:
-            return findContainer(root: containerRoot(forScope: scope), identifier: identifier, logMethod: method.logName)
+            return findContainerWorkFile(scope: scope, identifier: identifier).path
         case .normal, .airlift:
             if scope == "Application" {
                 if let match = containers.first(where: { $0.bundleID == identifier }) {
@@ -577,6 +662,11 @@ final class DeployManager: ObservableObject {
         resolvedContainerPath = nil
         resolveError = nil
         resolveErrorArgs = []
+        // Staged status: Pending the moment the package is
+        // presented, Scanning while identification runs.
+        stage = .pending
+        stageDetailKey = nil
+        stageDetailArgs = []
 
         // v8.0 fast path (Normal/Airlift, Application scope):
         // exact scan match, then the unique team-suffixed
@@ -585,12 +675,14 @@ final class DeployManager: ObservableObject {
         if method != .workFile, package.scope == "Application" {
             if let match = containers.first(where: { $0.bundleID == package.bundleID }) {
                 resolvedContainerPath = match.path
+                stageDetailKey = "Target found — tap Apply to continue."
                 print("[Deploy] resolved \(package.bundleID) -> \(match.path)")
                 return
             }
             let prefixed = containers.filter { $0.bundleID.hasPrefix(package.bundleID + ".") }
             if prefixed.count == 1, let match = prefixed.first {
                 resolvedContainerPath = match.path
+                stageDetailKey = "Target found — tap Apply to continue."
                 print("[Deploy] resolved \(package.bundleID) -> \(match.path) (team-suffixed identifier)")
                 return
             }
@@ -599,9 +691,23 @@ final class DeployManager: ObservableObject {
 
         let root = Self.containerRoot(forScope: package.scope)
         isResolving = true
+        stage = .scanning
         print("[Deploy][\(method.logName)] resolving \(package.bundleID) (scope \(package.scope), root \(root))…")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var found = Self.identifyContainer(scope: package.scope, identifier: package.bundleID, method: method, containers: containers)
+            // WorkFile identification reports WHY it failed
+            // (grant refused vs listed-but-no-match vs
+            // metadata unreadable) so the error can name the
+            // step that broke; Normal/Airlift keep the v8.0
+            // path and messages untouched.
+            var workFileFailure: WorkFileScanFailure?
+            var found: String?
+            if method == .workFile {
+                let scan = Self.findContainerWorkFile(scope: package.scope, identifier: package.bundleID)
+                found = scan.path
+                workFileFailure = scan.failure
+            } else {
+                found = Self.identifyContainer(scope: package.scope, identifier: package.bundleID, method: method, containers: containers)
+            }
             if found == nil, method == .airlift, package.scope == "Application" {
                 // Local enumeration failed (expected on
                 // iOS 17/18, where there is no escape to
@@ -614,10 +720,34 @@ final class DeployManager: ObservableObject {
                 self.isResolving = false
                 if let found {
                     self.resolvedContainerPath = found
+                    // Scanning done; back to Pending — the
+                    // deploy itself waits for the Apply tap.
+                    self.stage = .pending
+                    self.stageDetailKey = "Target found — tap Apply to continue."
+                    self.stageDetailArgs = []
                     print("[Deploy][\(method.logName)] resolved \(package.bundleID) -> \(found)")
+                } else if method == .workFile, let workFileFailure {
+                    self.stage = .failed
+                    switch workFileFailure {
+                    case .grantFailed:
+                        self.resolveError = "The WorkFile Method could not grant access to the containers folder (BlobSwap grant refused), so %@ could not be looked up. Nothing was deployed. Try the Normal or Airlift Method above."
+                        self.resolveErrorArgs = [package.bundleID]
+                    case .listedNoMatch(let listed, _):
+                        self.resolveError = "Target container not found for %@ with the WorkFile Method — %@ container(s) were scanned and none matches. Is the app installed? Try switching the deploy method above (Normal or Airlift)."
+                        self.resolveErrorArgs = [package.bundleID, String(listed)]
+                    case .metadataUnreadable(let listed, let readable):
+                        self.resolveError = "The WorkFile Method listed %@ container(s) but could only read the metadata of %@, so %@ could not be identified. Nothing was deployed. Try the Normal or Airlift Method above."
+                        self.resolveErrorArgs = [String(listed), String(readable), package.bundleID]
+                    }
+                    self.stageDetailKey = self.resolveError
+                    self.stageDetailArgs = self.resolveErrorArgs
+                    print("[Deploy][WorkFile] identification failed for \(package.bundleID): \(workFileFailure)")
                 } else if method == .airlift, package.scope != "Application" {
+                    self.stage = .failed
                     self.resolveError = "Target container not found for %@ with the Airlift Method — Airlift cannot look up %@ targets over the tunnel (only Application targets). Try switching the deploy method above (Normal or WorkFile)."
                     self.resolveErrorArgs = [package.bundleID, package.scope]
+                    self.stageDetailKey = self.resolveError
+                    self.stageDetailArgs = self.resolveErrorArgs
                     print("[Deploy][Airlift] no container under \(root) matches \(package.bundleID) — Airlift has no resolver for this scope")
                 } else {
                     // One key per method so the method name
@@ -631,6 +761,9 @@ final class DeployManager: ObservableObject {
                         self.resolveError = "Target container not found for %@ with the Airlift Method. Try switching the deploy method above (Normal or WorkFile)."
                     }
                     self.resolveErrorArgs = [package.bundleID]
+                    self.stage = .failed
+                    self.stageDetailKey = self.resolveError
+                    self.stageDetailArgs = self.resolveErrorArgs
                     print("[Deploy][\(method.logName)] no container matches \(package.bundleID)")
                 }
             }
@@ -668,49 +801,221 @@ final class DeployManager: ObservableObject {
         return path.isEmpty ? nil : path
     }
 
-    /// WorkFile's container identification, verbatim in
-    /// approach: BlobSwap-grant the container root, list its
-    /// UUID folders, read each folder's
-    /// .com.apple.mobile_container_manager.metadata.plist and
-    /// match MCMMetadataIdentifier against `identifier`.
-    /// Exact match wins; a typed plain bundle ID also matches
-    /// the ONE container whose identifier is that ID plus a
-    /// team suffix (this app's own container), as before.
-    /// Blocks (grant + listing); background queue only.
-    static func findContainer(root: String, identifier: String, logMethod: String = "WorkFile Method") -> String? {
-        // BlobSwap only grants /private/var/mobile/... paths;
-        // normalize the /var/mobile/... spelling older call
-        // sites (restore receipts) still pass.
-        var root = root
-        if root.hasPrefix("/var/") {
-            root = "/private" + root
-        }
-        _ = WFBlobSwap.grantBlocking(path: root)
-        guard let uuids = try? FileManager.default.contentsOfDirectory(atPath: root) else {
-            print("[Deploy][\(logMethod)] could not list \(root) after BlobSwap grant")
-            return nil
-        }
+    /// Why a WorkFile identification scan failed, so the UI
+    /// can say which step broke instead of one generic
+    /// "not found" for every cause (the 2026-12-12 CapCut
+    /// report: grant result discarded, listing failure and
+    /// unreadable metadata all collapsed into that message).
+    enum WorkFileScanFailure: Equatable {
+        /// No root could be listed — the BlobSwap grant was
+        /// refused (or the path is unsupported).
+        case grantFailed
+        /// Roots listed and metadata read, but no container
+        /// carries the identifier.
+        case listedNoMatch(listed: Int, metadataReadable: Int)
+        /// Containers listed but their metadata plists would
+        /// not read, even after per-container grants — the
+        /// target may be among them, identification is what
+        /// failed, not necessarily the target's existence.
+        case metadataUnreadable(listed: Int, metadataReadable: Int)
+    }
+
+    struct WorkFileScanResult {
+        var path: String?
+        var failure: WorkFileScanFailure?
+    }
+
+    /// WorkFile's container identification, adjusted to the
+    /// deploy system (WorkFile is the base, not a verbatim
+    /// copy): BlobSwap-grant each container root for the
+    /// scope (primary first, the other families as fallback
+    /// — WorkFile originally scanned Application + AppGroup
+    /// for every target), list its UUID folders, read each
+    /// folder's metadata plist and match
+    /// MCMMetadataIdentifier against `identifier`. Exact
+    /// match wins across all roots; a plain bundle ID also
+    /// matches the ONE container whose identifier is that ID
+    /// plus a team suffix (this app's own container).
+    ///
+    /// Robustness over the verbatim port, each step logged
+    /// so a device test is diagnosable from the Log alone:
+    /// grant outcome per root (never discarded), containers
+    /// listed / metadata readable counts per root, both
+    /// metadata file names (dotted + undotted, as
+    /// ContainerSupport/PosterBoardManager already try)
+    /// plus any other *metadata*.plist in the container,
+    /// and — when metadata would not read under the root
+    /// grant (a non-recursive file-provider scope lists the
+    /// root but denies the children) — a second pass that
+    /// BlobSwap-grants each unreadable container itself and
+    /// retries, the per-folder grant WorkFile's browser
+    /// always used. The grant is a consumed sandbox
+    /// extension with no release; it stays alive for the
+    /// backup/write/verify that follow, and the execution
+    /// grant re-grants the container itself.
+    /// Blocks (grants + listing); background queue only.
+    static func findContainerWorkFile(scope: String, identifier: String) -> WorkFileScanResult {
+        let roots = containerRoots(forScope: scope)
+        var totalListed = 0
+        var totalReadable = 0
+        var anyRootListed = false
         var prefixed: [String] = []
-        for uuid in uuids {
-            let metadataPath = "\(root)/\(uuid)/.com.apple.mobile_container_manager.metadata.plist"
-            guard let data = try? Data(contentsOf: URL(fileURLWithPath: metadataPath)),
-                  let plist = try? PropertyListSerialization.propertyList(
-                      from: data, options: [], format: nil) as? [String: Any],
-                  let found = plist["MCMMetadataIdentifier"] as? String else {
+        var unreadableContainers: [String] = []
+
+        // Pass 1: root grant + metadata read per root.
+        for root in roots {
+            let outcome = WFBlobSwap.grantBlockingDetailed(path: root)
+            print("[Deploy][WorkFile] scan root \(root): grant \(outcome)")
+            let uuids: [String]
+            do {
+                uuids = try FileManager.default.contentsOfDirectory(atPath: root)
+            } catch {
+                let nsError = error as NSError
+                print("[Deploy][WorkFile] scan root \(root): listing failed (\(nsError.domain) \(nsError.code)) after grant \(outcome)")
                 continue
             }
-            if found == identifier {
-                return "\(root)/\(uuid)"
+            anyRootListed = true
+            totalListed += uuids.count
+            var readable = 0
+            var firstError: String?
+            for uuid in uuids {
+                let containerPath = "\(root)/\(uuid)"
+                let result = metadataIdentifier(inContainer: containerPath)
+                guard let found = result.identifier else {
+                    unreadableContainers.append(containerPath)
+                    if firstError == nil { firstError = result.error }
+                    continue
+                }
+                readable += 1
+                if found == identifier {
+                    print("[Deploy][WorkFile] scan root \(root): listed \(uuids.count), metadata readable \(readable)+, exact match \(identifier) -> \(containerPath)")
+                    return WorkFileScanResult(path: containerPath, failure: nil)
+                }
+                if found.hasPrefix(identifier + ".") {
+                    prefixed.append(containerPath)
+                }
             }
-            if found.hasPrefix(identifier + ".") {
-                prefixed.append("\(root)/\(uuid)")
-            }
+            totalReadable += readable
+            print("[Deploy][WorkFile] scan root \(root): listed \(uuids.count) container(s), metadata readable \(readable), unreadable \(uuids.count - readable)\(firstError.map { ", first metadata error: \($0)" } ?? ""), no exact match for \(identifier)")
         }
+
+        // Pass 2: metadata that would not read under the root
+        // grant gets a grant on the container itself, then a
+        // retry. Bounded honesty: if the first three
+        // per-container grants are all refused and the
+        // metadata still will not read, BlobSwap itself is
+        // not working on this device — stop instead of
+        // granting hundreds of containers into the same wall.
+        if !unreadableContainers.isEmpty {
+            print("[Deploy][WorkFile] retrying \(unreadableContainers.count) unreadable container(s) with a BlobSwap grant on each container itself…")
+            var consecutiveDenied = 0
+            for (index, containerPath) in unreadableContainers.enumerated() {
+                let outcome = WFBlobSwap.grantBlockingDetailed(path: containerPath)
+                let result = metadataIdentifier(inContainer: containerPath)
+                if let found = result.identifier {
+                    consecutiveDenied = 0
+                    totalReadable += 1
+                    if found == identifier {
+                        print("[Deploy][WorkFile] exact match \(identifier) -> \(containerPath) after per-container grant (retry \(index + 1)/\(unreadableContainers.count))")
+                        return WorkFileScanResult(path: containerPath, failure: nil)
+                    }
+                    if found.hasPrefix(identifier + ".") {
+                        prefixed.append(containerPath)
+                    }
+                } else {
+                    if outcome != .granted {
+                        consecutiveDenied += 1
+                        if consecutiveDenied >= 3 {
+                            print("[Deploy][WorkFile] per-container grants refused 3x in a row and metadata still unreadable — stopping the retry pass; BlobSwap is not granting on this device")
+                            break
+                        }
+                    } else {
+                        consecutiveDenied = 0
+                    }
+                }
+                if (index + 1) % 25 == 0 {
+                    print("[Deploy][WorkFile] metadata retry progress: \(index + 1)/\(unreadableContainers.count), readable so far \(totalReadable)")
+                }
+            }
+            print("[Deploy][WorkFile] metadata retry done: readable \(totalReadable) of \(totalListed) listed")
+        }
+
         if prefixed.count == 1 {
-            print("[Deploy][\(logMethod)] \(identifier) resolved via metadata plist (team-suffixed identifier) -> \(prefixed[0])")
-            return prefixed[0]
+            print("[Deploy][WorkFile] \(identifier) resolved via metadata plist (team-suffixed identifier) -> \(prefixed[0])")
+            return WorkFileScanResult(path: prefixed[0], failure: nil)
         }
-        return nil
+        if prefixed.count > 1 {
+            print("[Deploy][WorkFile] \(identifier) matches \(prefixed.count) team-suffixed containers — refusing to guess")
+        }
+
+        let failure: WorkFileScanFailure
+        if !anyRootListed {
+            failure = .grantFailed
+        } else if totalReadable == 0 {
+            failure = .metadataUnreadable(listed: totalListed, metadataReadable: totalReadable)
+        } else if !unreadableContainers.isEmpty && totalReadable < totalListed {
+            // Some metadata never read: the target could be
+            // hiding in an unreadable container, so this is
+            // not proof the target is absent.
+            failure = .metadataUnreadable(listed: totalListed, metadataReadable: totalReadable)
+        } else {
+            failure = .listedNoMatch(listed: totalListed, metadataReadable: totalReadable)
+        }
+        print("[Deploy][WorkFile] scan failed for \(identifier) (scope \(scope)): \(failure)")
+        return WorkFileScanResult(path: nil, failure: failure)
+    }
+
+    /// Read one container's identifier from its metadata
+    /// plist: both known file names, then any other
+    /// *metadata*.plist the container listing shows. The
+    /// key is MCMMetadataIdentifier — the only key WorkFile
+    /// (and this app) has ever used for it. Returns a short
+    /// error description for the Log when nothing read.
+    private static func metadataIdentifier(inContainer containerPath: String) -> (identifier: String?, error: String?) {
+        func identifier(inPlistNamed name: String) -> (identifier: String?, error: String?) {
+            let filePath = "\(containerPath)/\(name)"
+            let data: Data
+            do {
+                data = try Data(contentsOf: URL(fileURLWithPath: filePath))
+            } catch {
+                let nsError = error as NSError
+                return (nil, "\(name) read \(nsError.domain) \(nsError.code)")
+            }
+            do {
+                let plist = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
+                guard let dict = plist as? [String: Any],
+                      let identifier = dict["MCMMetadataIdentifier"] as? String else {
+                    return (nil, "\(name) has no MCMMetadataIdentifier key")
+                }
+                return (identifier, nil)
+            } catch {
+                let nsError = error as NSError
+                return (nil, "\(name) parse \(nsError.domain) \(nsError.code)")
+            }
+        }
+
+        let knownNames = [".com.apple.mobile_container_manager.metadata.plist",
+                          "com.apple.mobile_container_manager.metadata.plist"]
+        var firstError: String?
+        for name in knownNames {
+            let result = identifier(inPlistNamed: name)
+            if let identifier = result.identifier {
+                return (identifier, nil)
+            }
+            if firstError == nil { firstError = result.error }
+        }
+        if let entries = try? FileManager.default.contentsOfDirectory(atPath: containerPath) {
+            for name in entries where !knownNames.contains(name)
+                && name.lowercased().contains("metadata")
+                && name.lowercased().hasSuffix(".plist") {
+                let result = identifier(inPlistNamed: name)
+                if let identifier = result.identifier {
+                    return (identifier, nil)
+                }
+                if firstError == nil { firstError = result.error }
+            }
+        }
+        return (nil, firstError ?? "metadata plist unreadable")
     }
 
     // MARK: Execution
@@ -751,11 +1056,21 @@ final class DeployManager: ObservableObject {
         guard let containerPath = resolvedContainerPath, !isDeploying else { return }
         isDeploying = true
         lastResult = nil
+        stage = .backingUp
+        stageDetailKey = nil
+        stageDetailArgs = []
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = Self.performDeploy(package: package, containerPath: containerPath, method: method)
+            let result = Self.performDeploy(package: package, containerPath: containerPath, method: method) { [weak self] stage in
+                self?.setStage(stage)
+            }
             DispatchQueue.main.async {
                 self?.isDeploying = false
                 self?.lastResult = result
+                self?.stage = result.failed == 0 && result.succeeded > 0 ? .done : .failed
+                if self?.stage == .failed {
+                    self?.stageDetailKey = result.lines.first(where: { !$0.ok })?.message
+                    self?.stageDetailArgs = []
+                }
                 // Container contents changed: the cached App
                 // Data scan is stale, so the next App Data
                 // visit rescans.
@@ -916,15 +1231,28 @@ final class DeployManager: ObservableObject {
                 lines: [DeployRunLine(path: "", ok: false, message: "Deploy via Airlift needs the pairing file and the VPN tunnel — fix the transport card above, then try again.")],
                 receiptFolderName: nil
             )
+            stage = .failed
+            stageDetailKey = lastResult?.lines.first?.message
+            stageDetailArgs = []
             return
         }
         isDeploying = true
         lastResult = nil
+        stage = .backingUp
+        stageDetailKey = nil
+        stageDetailArgs = []
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = Self.performDeployViaAirlift(package: package, containerPath: containerPath)
+            let result = Self.performDeployViaAirlift(package: package, containerPath: containerPath) { [weak self] stage in
+                self?.setStage(stage)
+            }
             DispatchQueue.main.async {
                 self?.isDeploying = false
                 self?.lastResult = result
+                self?.stage = result.failed == 0 && result.succeeded > 0 ? .done : .failed
+                if self?.stage == .failed {
+                    self?.stageDetailKey = result.lines.first(where: { !$0.ok })?.message
+                    self?.stageDetailArgs = []
+                }
                 if result.succeeded > 0 {
                     AppDataManager.shared.invalidateScanCache()
                     // A successful Airlift deploy consumes one
@@ -941,7 +1269,7 @@ final class DeployManager: ObservableObject {
         }
     }
 
-    private static func performDeployViaAirlift(package: LoadedDeployPackage, containerPath: String) -> DeployRunResult {
+    private static func performDeployViaAirlift(package: LoadedDeployPackage, containerPath: String, onStage: @escaping (DeployStage) -> Void = { _ in }) -> DeployRunResult {
         guard let storeRoot = storeRootURL() else {
             return DeployRunResult(
                 lines: [DeployRunLine(path: "", ok: false, message: "The App Group container is unavailable, so there is no backup store — nothing was deployed.")],
@@ -960,6 +1288,7 @@ final class DeployManager: ObservableObject {
             )
         }
 
+        onStage(.backingUp)
         // 1. Backup first, when the container can be read
         // locally at all. The grant is held across the whole
         // deploy so the post-write size check can use it too.
@@ -993,6 +1322,7 @@ final class DeployManager: ObservableObject {
         }
         let deployableFiles = package.files.filter { backupError[$0.relativePath] == nil }
 
+        onStage(.writing)
         // 2. Write the deployable payloads with the exploit,
         // one parent folder at a time. Files are grouped by
         // their parent directory; each group stages its files
@@ -1124,6 +1454,7 @@ final class DeployManager: ObservableObject {
         }
         print("[Deploy] Airlift write rc=\(rc) for \(containerPath)\(ffiError.map { " — \($0)" } ?? "")")
 
+        onStage(.verifying)
         // 3. Per-file lines + receipt. A failed exploit call
         // fails every file with its error; a successful one
         // reports verified sizes when a grant exists, and
@@ -1333,7 +1664,7 @@ final class DeployManager: ObservableObject {
         }
     }
 
-    private static func performDeploy(package: LoadedDeployPackage, containerPath: String, method: DeployMethod) -> DeployRunResult {
+    private static func performDeploy(package: LoadedDeployPackage, containerPath: String, method: DeployMethod, onStage: @escaping (DeployStage) -> Void = { _ in }) -> DeployRunResult {
         guard let storeRoot = storeRootURL() else {
             return DeployRunResult(
                 lines: [DeployRunLine(path: "", ok: false, message: "The App Group container is unavailable, so there is no backup store — nothing was deployed.")],
@@ -1343,6 +1674,11 @@ final class DeployManager: ObservableObject {
         let folderName = "\(timestampStamp())-\(package.bundleID.replacingOccurrences(of: "/", with: "_"))"
         let backupDir = storeRoot.appendingPathComponent(folderName, isDirectory: true)
 
+        // The execution grant is held across backup, write
+        // and verify, and released only when all three are
+        // done (WorkFile's BlobSwap grant is a consumed
+        // extension with no release — it simply stays alive
+        // for the process; Normal's handle is released here).
         let grant = acquireLocalGrant(path: containerPath, method: method)
         guard grant.granted else {
             // Normal: the v8.0 message verbatim, code included.
@@ -1355,8 +1691,6 @@ final class DeployManager: ObservableObject {
                 receiptFolderName: nil
             )
         }
-        // Normal's sandbox-extension handle is released when
-        // the deploy finishes (WorkFile's release is a no-op).
         defer { grant.release() }
 
         do {
@@ -1369,8 +1703,22 @@ final class DeployManager: ObservableObject {
             )
         }
 
-        var lines: [DeployRunLine] = []
-        var receiptFiles: [DeployReceiptFile] = []
+        // Phased like the staged status the user watches:
+        // back up EVERY existing file first, then write,
+        // then verify sizes. Per-file outcomes are the same
+        // as the old interleaved loop (a file whose folder
+        // or backup failed is not written; the rest still
+        // deploy) — only the order changed, so no file is
+        // replaced before its own backup exists.
+        struct PendingFile {
+            let file: LoadedDeployFile
+            let destPath: String
+            let existed: Bool
+            var ok: Bool
+            var message: String
+        }
+        onStage(.backingUp)
+        var pending: [PendingFile] = []
         for file in package.files {
             let destPath = (containerPath as NSString).appendingPathComponent(file.relativePath)
             let existed = FileManager.default.fileExists(atPath: destPath)
@@ -1388,7 +1736,7 @@ final class DeployManager: ObservableObject {
             if ok && existed {
                 let backupPath = backupDir.appendingPathComponent(file.relativePath).path
                 do {
-                    try FileManager.default.createDirectory(atPath: (backupPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+                    try FileManager.default.createDirectory(at: (backupPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
                     try FileManager.default.copyItem(atPath: destPath, toPath: backupPath)
                     print("[Deploy][\(method.logName)] backed up \(file.relativePath)")
                 } catch {
@@ -1396,32 +1744,42 @@ final class DeployManager: ObservableObject {
                     message = "Backup failed: \(error.localizedDescription)"
                 }
             }
+            pending.append(PendingFile(file: file, destPath: destPath, existed: existed, ok: ok, message: message))
+        }
 
-            if ok {
-                if writeDataInPlace(path: destPath, data: file.data) {
-                    let size = (try? FileManager.default.attributesOfItem(atPath: destPath))?[.size] as? NSNumber
-                    if size?.int64Value == Int64(file.data.count) {
-                        message = existed
-                            ? "Replaced (\(wtFormatSize(Int64(file.data.count))))"
-                            : "Created (\(wtFormatSize(Int64(file.data.count))))"
-                    } else {
-                        ok = false
-                        message = "Size check failed after writing"
-                    }
-                } else {
-                    ok = false
-                    message = "Write failed"
-                }
+        onStage(.writing)
+        for index in pending.indices where pending[index].ok {
+            let file = pending[index].file
+            if writeDataInPlace(path: pending[index].destPath, data: file.data) {
+                pending[index].message = pending[index].existed
+                    ? "Replaced (\(wtFormatSize(Int64(file.data.count))))"
+                    : "Created (\(wtFormatSize(Int64(file.data.count))))"
+            } else {
+                pending[index].ok = false
+                pending[index].message = "Write failed"
             }
+        }
 
-            lines.append(DeployRunLine(path: file.relativePath, ok: ok, message: message))
+        onStage(.verifying)
+        for index in pending.indices where pending[index].ok {
+            let size = (try? FileManager.default.attributesOfItem(atPath: pending[index].destPath))?[.size] as? NSNumber
+            if size?.int64Value != Int64(pending[index].file.data.count) {
+                pending[index].ok = false
+                pending[index].message = "Size check failed after writing"
+            }
+        }
+
+        var lines: [DeployRunLine] = []
+        var receiptFiles: [DeployReceiptFile] = []
+        for item in pending {
+            lines.append(DeployRunLine(path: item.file.relativePath, ok: item.ok, message: item.message))
             receiptFiles.append(DeployReceiptFile(
-                path: file.relativePath,
-                existedBefore: existed,
-                size: file.data.count,
-                status: ok ? "ok" : "failed"
+                path: item.file.relativePath,
+                existedBefore: item.existed,
+                size: item.file.data.count,
+                status: item.ok ? "ok" : "failed"
             ))
-            print("[Deploy][\(method.logName)] \(file.relativePath): \(ok ? "ok" : "FAILED") — \(message)")
+            print("[Deploy][\(method.logName)] \(item.file.relativePath): \(item.ok ? "ok" : "FAILED") — \(item.message)")
         }
 
         let receipt = DeployReceipt(
@@ -1542,13 +1900,27 @@ final class DeployManager: ObservableObject {
         // method (v8.0 for Normal/Airlift, WorkFile scan for
         // WorkFile).
         var containerPath = receipt.containerPath
+        if isWorkFile {
+            // Grant the recorded container before asking
+            // whether it exists — without a grant the sandbox
+            // answers "no" for containers that are really
+            // there, which would force a needless re-scan.
+            let outcome = WFBlobSwap.grantBlockingDetailed(path: containerPath)
+            print("[Deploy][Restore] WorkFile grant for recorded container \(containerPath) -> \(outcome)")
+        }
         var isDirectory: ObjCBool = false
         let recordedExists = FileManager.default.fileExists(atPath: containerPath, isDirectory: &isDirectory) && isDirectory.boolValue
         if !recordedExists {
             print("[Deploy] recorded container \(containerPath) no longer exists — re-resolving by bundle ID")
             let resolved: String?
+            var workFileFailure: WorkFileScanFailure?
             if isWorkFile {
-                resolved = identifyContainer(scope: receipt.scope, identifier: receipt.bundleID, method: .workFile)
+                // Same detailed scan as a fresh WorkFile
+                // deploy, so a restore failure names the
+                // step that broke too.
+                let scan = findContainerWorkFile(scope: receipt.scope, identifier: receipt.bundleID)
+                resolved = scan.path
+                workFileFailure = scan.failure
             } else {
                 switch receipt.scope {
                 case "Application":
@@ -1560,9 +1932,19 @@ final class DeployManager: ObservableObject {
                 }
             }
             guard let resolved else {
-                let message = isWorkFile
-                    ? "Target container not found for \(receipt.bundleID) — the recorded container is gone and the WorkFile Method scan found nothing. Nothing was restored."
-                    : "Target container not found for \(receipt.bundleID) — the recorded container is gone and re-resolution found nothing. For Application scope, open App Data and let the container scan finish, then restore again."
+                let message: String
+                if isWorkFile {
+                    switch workFileFailure {
+                    case .grantFailed:
+                        message = "The WorkFile Method could not grant access to the containers folder (BlobSwap grant refused), so \(receipt.bundleID) could not be looked up. Nothing was restored."
+                    case .metadataUnreadable(let listed, let readable):
+                        message = "The WorkFile Method listed \(listed) container(s) but could only read the metadata of \(readable), so \(receipt.bundleID) could not be identified. Nothing was restored."
+                    default:
+                        message = "Target container not found for \(receipt.bundleID) — the recorded container is gone and the WorkFile Method scan found nothing. Nothing was restored."
+                    }
+                } else {
+                    message = "Target container not found for \(receipt.bundleID) — the recorded container is gone and re-resolution found nothing. For Application scope, open App Data and let the container scan finish, then restore again."
+                }
                 return DeployRunResult(
                     lines: [DeployRunLine(path: "", ok: false, message: message)],
                     receiptFolderName: nil

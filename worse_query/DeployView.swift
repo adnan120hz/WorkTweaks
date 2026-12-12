@@ -47,6 +47,16 @@ struct DeployView: View {
     /// below — the Airlift entry requires a zip import (fix 7,
     /// Task C). False keeps the store as before.
     var zipImportOnly: Bool = false
+    /// A package handed in by an Install button (repository /
+    /// Community detail): the Deploy screen opens with it
+    /// already presented, so Install goes straight to this
+    /// second menu and the staged status (Pending →
+    /// Scanning → …) starts immediately instead of leaving
+    /// the user to find the package in My Packages first.
+    var initialPackage: LoadedDeployPackage? = nil
+    /// Community installs keep their quota gate when they
+    /// land here from the Community Install button.
+    var communityInstall: Bool = false
     @StateObject private var deployManager = DeployManager()
 
     @State private var package: LoadedDeployPackage?
@@ -106,7 +116,8 @@ struct DeployView: View {
                 package: $package,
                 deployManager: deployManager,
                 resolveRequest: $resolveRequest,
-                forcedMethod: forcedMethod
+                forcedMethod: forcedMethod,
+                communityInstall: communityInstall
             )
 
             WTSectionCard(header: wtLang.tr("Package Format")) {
@@ -140,6 +151,14 @@ struct DeployView: View {
         .animation(.wtMenu, value: importError != nil)
         .navigationTitle(wtLang.tr("Deploy"))
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            // Install landed here with a package: present it
+            // once, which starts the resolve scan and the
+            // staged status right away.
+            if package == nil, let initialPackage {
+                presentLoadedPackage(initialPackage)
+            }
+        }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: deployPackageContentTypes()) { result in
             switch result {
             case .success(let url):
@@ -166,6 +185,9 @@ struct DeployView: View {
         deployManager.resolvedContainerPath = nil
         deployManager.resolveError = nil
         deployManager.lastResult = nil
+        deployManager.stage = .pending
+        deployManager.stageDetailKey = nil
+        deployManager.stageDetailArgs = []
         resolveRequest = UUID()
     }
 }
@@ -419,9 +441,12 @@ struct DeployPreviewSection: View {
 
     /// The chosen deploy method: the persisted choice
     /// (wt.deployMethod), defaulting to WorkFile. A forced
-    /// method overrides it on appear without overwriting the
+    /// method is the initial value (init below), so a
+    /// package handed in by an Install button resolves with
+    /// the forced method from the first scan — no race with
+    /// an onAppear method switch — and never overwrites the
     /// persisted choice.
-    @State private var method: DeployMethod = DeployMethod.persistedOrDefault()
+    @State private var method: DeployMethod
     /// Pairing + VPN status, for the Airlift transport gate.
     @State private var transportStatus = TransportGate.check()
     /// Subscription state, observed so the Apply button
@@ -446,8 +471,53 @@ struct DeployPreviewSection: View {
     /// counted, so one result is never counted twice.
     @State private var recordedNormalDeployReceipt: String?
 
+    init(appDataManager: AppDataManager,
+         package: Binding<LoadedDeployPackage?>,
+         deployManager: DeployManager,
+         resolveRequest: Binding<UUID>,
+         forcedMethod: DeployMethod? = nil,
+         communityInstall: Bool = false) {
+        self.appDataManager = appDataManager
+        self._package = package
+        self.deployManager = deployManager
+        self._resolveRequest = resolveRequest
+        self.forcedMethod = forcedMethod
+        self.communityInstall = communityInstall
+        self._method = State(initialValue: forcedMethod ?? DeployMethod.persistedOrDefault())
+    }
+
     private var isResolving: Bool {
         deployManager.isResolving || (wantsResolve && appDataManager.isScanning)
+    }
+
+    /// Staged-status checklist positions (see the Status
+    /// card). Pending appears twice in the flow — queued
+    /// before the scan, then waiting for the Apply tap once
+    /// the target is found — so a resolved target marks
+    /// Pending + Scanning complete with no phase spinning.
+    private var stageCurrentIndex: Int? {
+        switch deployManager.stage {
+        case .pending:
+            return deployManager.resolvedContainerPath == nil ? 0 : nil
+        case .scanning: return 1
+        case .backingUp: return 2
+        case .writing: return 3
+        case .verifying: return 4
+        case .idle, .done, .failed: return nil
+        }
+    }
+
+    private var stageCompletedThrough: Int {
+        switch deployManager.stage {
+        case .pending:
+            return deployManager.resolvedContainerPath == nil ? -1 : 1
+        case .scanning: return 0
+        case .backingUp: return 1
+        case .writing: return 2
+        case .verifying: return 3
+        case .done: return 5
+        case .idle, .failed: return -1
+        }
     }
 
     /// Identity of the presented package, for change
@@ -460,6 +530,66 @@ struct DeployPreviewSection: View {
     var body: some View {
         Group {
             if let package {
+                // MARK: Staged status
+                //
+                // Pending → Scanning container → Backing up →
+                // Writing → Verifying → Done/Failed, driven
+                // by DeployManager.stage (set by the code
+                // doing each phase, never a timer), so after
+                // Install the user lands here and watches the
+                // real progress instead of a static screen.
+                if deployManager.stage != .idle {
+                    WTSectionCard(header: wtLang.tr("Status")) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            if deployManager.stage == .failed {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(.red)
+                                    Text(wtLang.tr("Failed"))
+                                        .font(.subheadline.weight(.semibold))
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                            } else {
+                                ForEach(Array(DeployStage.listedPhases.enumerated()), id: \.offset) { index, phase in
+                                    HStack(spacing: 10) {
+                                        if index <= stageCompletedThrough {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .foregroundStyle(.green)
+                                        } else if index == stageCurrentIndex {
+                                            ProgressView()
+                                                .controlSize(.small)
+                                        } else {
+                                            Image(systemName: "circle")
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Text(wtLang.tr(phase.titleKey))
+                                            .font(.subheadline.weight(index == stageCurrentIndex ? .semibold : .regular))
+                                            .foregroundStyle(index <= stageCompletedThrough || index == stageCurrentIndex ? .primary : .secondary)
+                                        Spacer(minLength: 0)
+                                        if index == stageCurrentIndex {
+                                            Text(wtLang.tr("Processing…"))
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 6)
+                                }
+                            }
+                            if let detailKey = deployManager.stageDetailKey {
+                                Text(String(format: wtLang.tr(detailKey), arguments: deployManager.stageDetailArgs))
+                                    .font(.caption)
+                                    .foregroundStyle(deployManager.stage == .failed ? .orange : .secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+
                 // MARK: Deploy method
                 //
                 // Three options, each gated honestly. Normal
@@ -725,6 +855,9 @@ struct DeployPreviewSection: View {
             deployManager.resolveError = nil
             deployManager.resolveErrorArgs = []
             deployManager.lastResult = nil
+            deployManager.stage = .pending
+            deployManager.stageDetailKey = nil
+            deployManager.stageDetailArgs = []
             autoResolve()
         }
         .onChange(of: resolveRequest) { _, _ in
