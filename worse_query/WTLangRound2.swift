@@ -216,29 +216,8 @@ extension WTStrings {
         "No Pro packages yet — new Pro packages will appear here when they are ready.": "Belum ada paket Pro — paket Pro baru akan muncul di sini saat sudah siap.",
     ]
 
-    // Guide D — VPN tutorial strings (2026-12-12, hand-edit, same
-    // situation as the fix-round-2/3/4 keys above). Indonesian only;
-    // the other 18 non-English languages fall back to English
-    // (tr() returns the key when missing — WTLang.swift), same
-    // precedent as the fix-round-4 item-5 keys.
-    static let newStrings3ID: [String: String] = [
-        "Guide D — VPN (WireGuard Loopback tunnel)": "Panduan D — VPN (Terowongan Loopback WireGuard)",
-        "WorkTweaks needs the local VPN tunnel for pairing, Airlift and partial restore.": "WorkTweaks butuh terowongan VPN lokal untuk pairing, Airlift, dan partial restore.",
-        "Install WireGuard": "Instal WireGuard",
-        "Get WireGuard free from the App Store.": "Dapatkan WireGuard gratis dari App Store.",
-        "Download Loopback.conf": "Unduh Loopback.conf",
-        "Open the E-Sign page on applejr.net, tap Loopback.conf and then Download. The file lands in Downloads.": "Buka halaman E-Sign di applejr.net, ketuk Loopback.conf lalu Unduh. Filenya tersimpan di Downloads.",
-        "Turn on Wi-Fi and Developer Mode": "Nyalakan Wi-Fi dan Developer Mode",
-        "Settings → Privacy & Security → Developer Mode → On, and make sure Wi-Fi is on.": "Settings → Privacy & Security → Developer Mode → On, dan pastikan Wi-Fi menyala.",
-        "Import the tunnel into WireGuard": "Impor terowongan ke WireGuard",
-        "Open WireGuard, tap + → Create from file or archive, open Downloads (or Recents) and choose Loopback.conf, then tap Allow to add the VPN.": "Buka WireGuard, ketuk + → Buat dari file atau arsip, buka Downloads (atau Terbaru) lalu pilih Loopback.conf, kemudian ketuk Izinkan untuk menambahkan VPN.",
-        "Turn on Loopback": "Nyalakan Loopback",
-        "The Loopback tunnel appears in WireGuard — flip its switch on. WorkTweaks can now reach the local tunnel.": "Terowongan Loopback muncul di WireGuard — nyalakan sakelarnya. WorkTweaks kini dapat mencapai terowongan lokal.",
-        "Already have LocalDevVPN installed? Connecting it works too — Loopback is the replacement now that Local Dev VPN is gone from the App Store.": "Sudah memasang LocalDevVPN? Menghubungkannya juga bisa — Loopback adalah penggantinya sekarang setelah Local Dev VPN tidak ada lagi di App Store.",
-    ]
-
     // Daemons feature strings (v9.0, 2026-12-12, hand-edit,
-    // same situation as the Guide D keys above). Indonesian
+    // same situation as the keys above). Indonesian
     // only; the other 18 non-English languages fall back to
     // English (tr() returns the key when missing).
     static let newStrings4ID: [String: String] = [
