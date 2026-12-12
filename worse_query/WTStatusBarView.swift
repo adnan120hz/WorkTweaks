@@ -22,6 +22,7 @@ struct WTStatusBarView: View {
     @State private var message: String?
     @State private var showRespringChoice = false
     @State private var loadedSavedOptions = false
+    @State private var didPrefillFromDisk = false
 
     /// hotd0g range gate (iOS 17 – 27.3 RC). The launch gate
     /// already keeps the app off builds outside 17.0 beta 1 –
@@ -419,6 +420,62 @@ struct WTStatusBarView: View {
             }
             status = parts.joined(separator: " • ")
             batteryNote = result.batteryDetail.isEmpty ? nil : result.batteryDetail
+            prefillFromDisk(result)
+        }
+    }
+
+    /// Reflect disk state into the fields once per menu open:
+    /// a fresh signed install has no saved fields, so an
+    /// archive carrier on disk ("Asnad") showed with every
+    /// toggle off and looked broken. Only fields present on
+    /// disk are filled; saved selections stay otherwise.
+    /// Runs once so Apply-refresh never overwrites edits.
+    private func prefillFromDisk(_ result: WTStatusBarHotd0g.Status) {
+        guard !didPrefillFromDisk else { return }
+        didPrefillFromDisk = true
+        var filled = options
+        if let carrier = result.diskCarrier {
+            filled.carrierName = WTStatusBarField(set: true, text: carrier, value: 0)
+        }
+        if let carrier = result.diskSecondaryCarrier {
+            filled.secondaryCarrierName = WTStatusBarField(set: true, text: carrier, value: 0)
+        }
+        if let badge = result.diskBadge {
+            filled.serviceBadge = WTStatusBarField(set: true, text: badge, value: 0)
+        }
+        if let badge = result.diskSecondaryBadge {
+            filled.secondaryServiceBadge = WTStatusBarField(set: true, text: badge, value: 0)
+        }
+        if let bars = result.diskBars {
+            filled.signalBars = WTStatusBarField(set: true, text: "", value: bars)
+        }
+        if let bars = result.diskSecondaryBars {
+            filled.secondarySignalBars = WTStatusBarField(set: true, text: "", value: bars)
+        }
+        if result.diskNetworkType != 0 {
+            filled.dataNetworkType = WTStatusBarField(set: true, text: "", value: result.diskNetworkType)
+        }
+        if result.diskSecondaryNetworkType != 0 {
+            filled.secondaryDataNetworkType = WTStatusBarField(set: true, text: "", value: result.diskSecondaryNetworkType)
+        }
+        if result.diskSuppressed.contains("vpn") { filled.hideVPN = true }
+        if result.diskSuppressed.contains("location") { filled.hideLocation = true }
+        if result.diskSuppressed.contains("alarm") { filled.hideAlarm = true }
+        if let clock = result.clockText, !clock.isEmpty {
+            filled.clockText = WTStatusBarField(set: true, text: clock, value: 0)
+        }
+        if WTStatusBarHotd0g.wifiItems.isSubset(of: result.classicHiddenItems) {
+            filled.hideWiFi = true
+        }
+        if WTStatusBarHotd0g.cellularItems.isSubset(of: result.classicHiddenItems) {
+            filled.hideCellular = true
+        }
+        if WTStatusBarHotd0g.allKnownItems.isSubset(of: result.classicHiddenItems) {
+            filled.hideStatusBar = true
+        }
+        if filled != options {
+            print("[hotd0g-statusbar] UI prefilled from disk carrier=\(String(describing: result.diskCarrier)) clock=\(String(describing: result.clockText)) hidden=\(result.classicHiddenItems.sorted())")
+            options = filled
         }
     }
 

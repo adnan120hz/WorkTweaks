@@ -92,6 +92,24 @@ import Foundation
 // reads it when it starts, so Apply/Remove success now offers
 // the app's respring popup, and the written archive is
 // re-decoded and its carrier entries logged to prove content.
+//
+// Dual-write (2026-12-13, build 36c07309: archive on disk
+// carrier="Asnad" yet status bar unchanged, no Apply in that
+// session): GoldenNugget picks ONE mechanism by version —
+// classic struct iOS <=26, archive iOS 27+ ("From iOS 27
+// SpringBoard no longer reads the classic binary struct",
+// StatusBarArchive.swift; StatusBarSelection mechanism) —
+// while user screenshots show classic clock/carrier rendering
+// on iOS 27. Which file a given 27.0.1 SpringBoard reads is
+// therefore not settled by either source alone, so Apply now
+// writes BOTH: archive (entry defaults verified identical to
+// GoldenNugget _ENTRY_DEFAULTS: status 5, enabled true,
+// type 0) and the classic carrier/badge/bars/network fields
+// (serviceString raw 448, secondary 548, crossfade 648/748,
+// badge raw 3161/3261, bars int raw 440/444, network int
+// raw 2096/2100, override bits per StatusBarModel Override
+// table), merged into existing classic bytes. Remove clears
+// both. Battery stays decoupled.
 
 // MARK: Options model
 
@@ -300,7 +318,7 @@ final class WTStatusBarData: NSObject, NSCoding {
 /// is the user's real selection, not a hardcoded empty set.
 final class WTStatusBarRecord: NSObject, NSCoding {
     let data: WTStatusBarData
-    let suppressed: Set<String>
+    var suppressed: Set<String>
 
     init(data: WTStatusBarData, suppressed: Set<String> = []) {
         self.data = data
@@ -310,6 +328,9 @@ final class WTStatusBarRecord: NSObject, NSCoding {
     convenience init(coder: NSCoder) {
         self.init(data: coder.decodeObject(of: WTStatusBarData.self, forKey: "statusBarData")
             ?? WTStatusBarData(cellularEntry: nil, secondaryCellularEntry: nil))
+        if let set = coder.decodeObject(forKey: "suppressedBackgroundActivityIdentifiers") as? NSSet {
+            suppressed = Set(set.compactMap { $0 as? String })
+        }
     }
 
     func encode(with coder: NSCoder) {
@@ -439,6 +460,19 @@ enum WTStatusBarHotd0g {
     static let classicTimeStringRawOffset = 46
     static let classicShortTimeStringRawOffset = 110
     static let classicTimeStringLength = 64
+    /// Classic carrier fields (StatusBarModel Raw/Override):
+    /// serviceString char[100] raw 448, secondary raw 548,
+    /// crossfade raw 648/748, badge char[100] raw 3161/3261,
+    /// bars int raw 440/444, network int raw 2096/2100.
+    /// Override bits: service 44b22=byte46 0x40, secondary
+    /// 44b23=byte46 0x80, bars 44b20=byte46 0x10, secondary
+    /// bars 44b21=byte46 0x20, network 44b31=byte47 0x80,
+    /// secondary network 48b0=byte48 0x01, badge 56b5=byte56
+    /// 0x20, secondary badge 56b6=byte56 0x40.
+    static let classicCarrierFlags: [(byte: Int, mask: UInt8)] = [
+        (46, 0x40), (46, 0x80), (46, 0x10), (46, 0x20),
+        (47, 0x80), (48, 0x01), (56, 0x20), (56, 0x40),
+    ]
     /// Classic per-item hide indices (SBStatusBarItem via
     /// GoldenNugget StatusBarItem). WiFi has no own item:
     /// item 9 cellularDataNetwork is the Wi-Fi icon row in
@@ -490,6 +524,17 @@ enum WTStatusBarHotd0g {
         let clockText: String?
         /// Classic item indices currently overridden to hidden.
         let classicHiddenItems: Set<Int>
+        /// Full disk state for UI prefill (archive first,
+        /// classic carrier as fallback).
+        let diskCarrier: String?
+        let diskSecondaryCarrier: String?
+        let diskBadge: String?
+        let diskSecondaryBadge: String?
+        let diskBars: Int?
+        let diskSecondaryBars: Int?
+        let diskNetworkType: Int
+        let diskSecondaryNetworkType: Int
+        let diskSuppressed: Set<String>
     }
 
     // MARK: Grant ladder
@@ -695,7 +740,19 @@ enum WTStatusBarHotd0g {
     /// the archived names, and log the carrier entries found.
     /// This distinguishes "our write is on disk" from a stale
     /// pre-existing archive, and proves the entry content.
-    private static func decodeArchive(_ data: Data, stage: String) -> (primary: String?, secondary: String?) {
+    struct ArchiveDisk {
+        var primary: String?
+        var secondary: String?
+        var badge: String?
+        var secondaryBadge: String?
+        var bars: Int?
+        var secondaryBars: Int?
+        var networkType: Int = 0
+        var secondaryNetworkType: Int = 0
+        var suppressed: Set<String> = []
+    }
+
+    private static func decodeArchive(_ data: Data, stage: String) -> ArchiveDisk {
         do {
             let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
             unarchiver.requiresSecureCoding = false
@@ -709,23 +766,30 @@ enum WTStatusBarHotd0g {
             unarchiver.finishDecoding()
             let primary = record?.data.cellularEntry?.string
             let secondary = record?.data.secondaryCellularEntry?.string
-            print("[hotd0g-statusbar] \(stage) archive decode: primaryCarrier=\(String(describing: primary)) secondaryCarrier=\(String(describing: secondary)) badge=\(String(describing: record?.data.cellularEntry?.badgeString)) bars=\(String(describing: record?.data.cellularEntry?.displayValue)) networkType=\(String(describing: record?.data.cellularEntry?.networkType)) bytes=\(data.count)")
-            return (primary, secondary)
+            print("[hotd0g-statusbar] \(stage) archive decode: primaryCarrier=\(String(describing: primary)) secondaryCarrier=\(String(describing: secondary)) badge=\(String(describing: record?.data.cellularEntry?.badgeString)) bars=\(String(describing: record?.data.cellularEntry?.displayValue)) networkType=\(String(describing: record?.data.cellularEntry?.networkType)) suppressed=\(record?.suppressed.sorted() ?? []) bytes=\(data.count)")
+            return ArchiveDisk(primary: primary, secondary: secondary,
+                               badge: record?.data.cellularEntry?.badgeString,
+                               secondaryBadge: record?.data.secondaryCellularEntry?.badgeString,
+                               bars: record?.data.cellularEntry?.displayValue,
+                               secondaryBars: record?.data.secondaryCellularEntry?.displayValue,
+                               networkType: record?.data.cellularEntry?.networkType ?? 0,
+                               secondaryNetworkType: record?.data.secondaryCellularEntry?.networkType ?? 0,
+                               suppressed: record?.suppressed ?? [])
         } catch {
             print("[hotd0g-statusbar] \(stage) archive decode FAILED: \(error.localizedDescription) bytes=\(data.count)")
-            return (nil, nil)
+            return ArchiveDisk()
         }
     }
 
-    private static func logArchiveOnDisk(stage: String) -> String? {
+    private static func logArchiveOnDisk(stage: String) -> ArchiveDisk {
         guard let data = currentBytes(archivePath) else {
             print("[hotd0g-statusbar] \(stage) archive: no file at \(archivePath)")
-            return nil
+            return ArchiveDisk()
         }
         let attrs = try? FileManager.default.attributesOfItem(atPath: archivePath)
         let perms = (attrs?[.posixPermissions] as? NSNumber)?.intValue
         print("[hotd0g-statusbar] \(stage) archive: exists bytes=\(data.count) posixPermissions=\(perms.map { String($0, radix: 8) } ?? "?") owner=\(String(describing: attrs?[.ownerAccountName]))")
-        return decodeArchive(data, stage: stage).primary
+        return decodeArchive(data, stage: stage)
     }
 
     // MARK: Battery routes (Preferences grant is EPERM on device)
@@ -849,24 +913,55 @@ enum WTStatusBarHotd0g {
     /// Text is cut on a UTF-8 boundary to 63 bytes so the
     /// field always ends with a NUL.
     private static func writeClassicString(_ buffer: inout [UInt8],
-                                           rawOffset: Int, text: String) {
+                                           rawOffset: Int, text: String,
+                                           length: Int = classicTimeStringLength) {
         let start = classicRawOffset + rawOffset
-        guard start + classicTimeStringLength <= buffer.count else { return }
-        var bytes = Array(text.utf8.prefix(classicTimeStringLength - 1))
+        guard start + length <= buffer.count else { return }
+        var bytes = Array(text.utf8.prefix(length - 1))
         while let last = bytes.last, last & 0xC0 == 0x80 {
             bytes.removeLast()
         }
-        for index in 0..<classicTimeStringLength {
+        for index in 0..<length {
             buffer[start + index] = index < bytes.count ? bytes[index] : 0
         }
     }
 
-    private static func readClassicString(_ buffer: [UInt8], rawOffset: Int) -> String? {
+    private static func readClassicString(_ buffer: [UInt8], rawOffset: Int,
+                                          length: Int = classicTimeStringLength) -> String? {
         let start = classicRawOffset + rawOffset
-        guard start + classicTimeStringLength <= buffer.count else { return nil }
-        let field = buffer[start..<(start + classicTimeStringLength)]
+        guard start + length <= buffer.count else { return nil }
+        let field = buffer[start..<(start + length)]
         let end = field.firstIndex(of: 0) ?? field.endIndex
         return String(bytes: Array(field[field.startIndex..<end]), encoding: .utf8)
+    }
+
+    private static func writeClassicInt(_ buffer: inout [UInt8],
+                                        rawOffset: Int, value: Int) {
+        let start = classicRawOffset + rawOffset
+        guard start + 4 <= buffer.count else { return }
+        let wide = UInt32(bitPattern: Int32(truncatingIfNeeded: value))
+        for index in 0..<4 {
+            buffer[start + index] = UInt8((wide >> (8 * UInt32(index))) & 0xFF)
+        }
+    }
+
+    private static func setClassicFlag(_ buffer: inout [UInt8],
+                                       byte: Int, mask: UInt8, on: Bool) {
+        guard byte < buffer.count else { return }
+        if on { buffer[byte] |= mask } else { buffer[byte] &= ~mask }
+    }
+
+    /// Classic carrier name if its override flag is set.
+    private static func readClassicCarrier() -> (primary: String?, secondary: String?) {
+        guard let data = currentBytes(classicPath), data.count > 46 else {
+            return (nil, nil)
+        }
+        let buffer = [UInt8](data)
+        let primary = buffer[46] & 0x40 != 0
+            ? readClassicString(buffer, rawOffset: 448, length: 100) : nil
+        let secondary = buffer[46] & 0x80 != 0
+            ? readClassicString(buffer, rawOffset: 548, length: 100) : nil
+        return (primary, secondary)
     }
 
     /// Current clock override from the classic file, if the
@@ -907,8 +1002,9 @@ enum WTStatusBarHotd0g {
     /// our item overrides), same as the clock flag.
     /// Returns nil on verified success, else a short reason.
     private static func applyClassic(clockText: String?,
-                                     hiddenItems: Set<Int>) -> String? {
-        print("[hotd0g-statusbar] stage: classic apply clock=\(String(describing: clockText)) hiddenItems=\(hiddenItems.sorted())")
+                                     hiddenItems: Set<Int>,
+                                     options: WTStatusBarOptions? = nil) -> String? {
+        print("[hotd0g-statusbar] stage: classic apply clock=\(String(describing: clockText)) hiddenItems=\(hiddenItems.sorted()) carrier=\(String(describing: options?.carrierName))")
         if let error = grant(dir: archiveDir, file: classicPath, requireWritable: true) {
             return error
         }
@@ -934,6 +1030,52 @@ enum WTStatusBarHotd0g {
             writeClassicString(&buffer, rawOffset: classicTimeStringRawOffset, text: clockText)
             writeClassicString(&buffer, rawOffset: classicShortTimeStringRawOffset, text: clockText)
         }
+        // Dual-write carrier fields (mirror selection: set
+        // flags for selected, clear for unselected so toggle
+        // off + Apply removes the classic override too).
+        if let options {
+            func carrier(_ field: WTStatusBarField, raw: Int, crossfade: Int,
+                         mask: UInt8) {
+                setClassicFlag(&buffer, byte: 46, mask: mask, on: field.set)
+                if field.set {
+                    let text = String(field.text.prefix(64))
+                    writeClassicString(&buffer, rawOffset: raw, text: text, length: 100)
+                    writeClassicString(&buffer, rawOffset: crossfade, text: text, length: 100)
+                }
+            }
+            carrier(options.carrierName, raw: 448, crossfade: 648, mask: 0x40)
+            carrier(options.secondaryCarrierName, raw: 548, crossfade: 748, mask: 0x80)
+            setClassicFlag(&buffer, byte: 56, mask: 0x20, on: options.serviceBadge.set)
+            if options.serviceBadge.set {
+                writeClassicString(&buffer, rawOffset: 3161,
+                                   text: String(options.serviceBadge.text.prefix(8)), length: 100)
+            }
+            setClassicFlag(&buffer, byte: 56, mask: 0x40, on: options.secondaryServiceBadge.set)
+            if options.secondaryServiceBadge.set {
+                writeClassicString(&buffer, rawOffset: 3261,
+                                   text: String(options.secondaryServiceBadge.text.prefix(8)), length: 100)
+            }
+            setClassicFlag(&buffer, byte: 46, mask: 0x10, on: options.signalBars.set)
+            if options.signalBars.set {
+                writeClassicInt(&buffer, rawOffset: 440, value: max(0, min(5, options.signalBars.value)))
+                buffer[4] = 1
+                buffer[classicRawOffset + 4] = 1
+            }
+            setClassicFlag(&buffer, byte: 46, mask: 0x20, on: options.secondarySignalBars.set)
+            if options.secondarySignalBars.set {
+                writeClassicInt(&buffer, rawOffset: 444, value: max(0, min(5, options.secondarySignalBars.value)))
+                buffer[5] = 1
+                buffer[classicRawOffset + 5] = 1
+            }
+            setClassicFlag(&buffer, byte: 47, mask: 0x80, on: options.dataNetworkType.set)
+            if options.dataNetworkType.set {
+                writeClassicInt(&buffer, rawOffset: 2096, value: options.dataNetworkType.value)
+            }
+            setClassicFlag(&buffer, byte: 48, mask: 0x01, on: options.secondaryDataNetworkType.set)
+            if options.secondaryDataNetworkType.set {
+                writeClassicInt(&buffer, rawOffset: 2100, value: options.secondaryDataNetworkType.value)
+            }
+        }
         for index in hiddenItems {
             buffer[index] = 1
             buffer[classicRawOffset + index] = 0
@@ -949,6 +1091,14 @@ enum WTStatusBarHotd0g {
             guard onDisk == clockText else {
                 rollback(path: classicPath, original: original, isArchive: false)
                 return "Clock write did not verify at the timeString offset — original restored. See Log."
+            }
+        }
+        if let options, options.carrierName.set {
+            let onDisk = readClassicCarrier().primary
+            print("[hotd0g-statusbar] classic carrier verify readback=\(String(describing: onDisk)) want=\(options.carrierName.text)")
+            guard onDisk == String(options.carrierName.text.prefix(64)) else {
+                rollback(path: classicPath, original: original, isArchive: false)
+                return "Classic carrier write did not verify at the serviceString offset — original restored. See Log."
             }
         }
         if !hiddenItems.isEmpty {
@@ -981,12 +1131,17 @@ enum WTStatusBarHotd0g {
         var buffer = [UInt8](original)
         let clockWasSet = buffer[classicTimeFlagByte] & classicTimeFlagMask != 0
         let hiddenBefore = readClassicHiddenItems()
+        let carrierBefore = readClassicCarrier()
         buffer[classicTimeFlagByte] &= ~classicTimeFlagMask
+        for flag in classicCarrierFlags {
+            setClassicFlag(&buffer, byte: flag.byte, mask: flag.mask, on: false)
+        }
         for index in allKnownItems where index < buffer.count {
             buffer[index] = 0
         }
-        if !clockWasSet && hiddenBefore.isEmpty {
-            print("[hotd0g-statusbar] classic remove: clock flag and item overrides already clear")
+        if !clockWasSet && hiddenBefore.isEmpty
+            && carrierBefore.primary == nil && carrierBefore.secondary == nil {
+            print("[hotd0g-statusbar] classic remove: clock, carrier and item overrides already clear")
             return nil
         }
         if let error = writeVerified(data: Data(buffer), to: classicPath,
@@ -995,8 +1150,10 @@ enum WTStatusBarHotd0g {
         }
         let hiddenAfter = readClassicHiddenItems()
         let clockStillSet = readClockText() != nil
-        print("[hotd0g-statusbar] classic remove verify clockStillSet=\(clockStillSet) hiddenAfter=\(hiddenAfter.sorted())")
-        return (clockStillSet || !hiddenAfter.isEmpty)
+        let carrierAfter = readClassicCarrier()
+        print("[hotd0g-statusbar] classic remove verify clockStillSet=\(clockStillSet) carrierAfter=\(String(describing: carrierAfter.primary)) hiddenAfter=\(hiddenAfter.sorted())")
+        return (clockStillSet || !hiddenAfter.isEmpty
+                || carrierAfter.primary != nil || carrierAfter.secondary != nil)
             ? "Classic overrides did not clear — see Log." : nil
     }
 
@@ -1021,13 +1178,18 @@ enum WTStatusBarHotd0g {
         var archiveCarrier: String?
         var clockText: String?
         var classicHiddenItems = Set<Int>()
+        var disk = ArchiveDisk()
+        var classicCarrier: (primary: String?, secondary: String?) = (nil, nil)
         if let error = grant(dir: archiveDir, file: archivePath, requireWritable: false) {
             detail = error
         } else {
             overridesPresent = FileManager.default.fileExists(atPath: archivePath)
-            archiveCarrier = logArchiveOnDisk(stage: "status")
+            disk = logArchiveOnDisk(stage: "status")
+            archiveCarrier = disk.primary
             clockText = readClockText()
             classicHiddenItems = readClassicHiddenItems()
+            classicCarrier = readClassicCarrier()
+            print("[hotd0g-statusbar] status classic carrier primary=\(String(describing: classicCarrier.primary)) secondary=\(String(describing: classicCarrier.secondary))")
         }
         var battery: Bool?
         var batteryDetail = ""
@@ -1046,7 +1208,16 @@ enum WTStatusBarHotd0g {
                       batteryDetail: batteryDetail,
                       archiveCarrier: archiveCarrier,
                       clockText: clockText,
-                      classicHiddenItems: classicHiddenItems)
+                      classicHiddenItems: classicHiddenItems,
+                      diskCarrier: disk.primary ?? classicCarrier.primary,
+                      diskSecondaryCarrier: disk.secondary ?? classicCarrier.secondary,
+                      diskBadge: disk.badge,
+                      diskSecondaryBadge: disk.secondaryBadge,
+                      diskBars: disk.bars,
+                      diskSecondaryBars: disk.secondaryBars,
+                      diskNetworkType: disk.networkType,
+                      diskSecondaryNetworkType: disk.secondaryNetworkType,
+                      diskSuppressed: disk.suppressed)
     }
 
     /// Apply the selected customization. Archive and battery
@@ -1093,7 +1264,7 @@ enum WTStatusBarHotd0g {
             }
             // Prove the file on disk decodes to the carrier the
             // user asked for (not a stale pre-existing archive).
-            let onDisk = logArchiveOnDisk(stage: "after-apply")
+            let onDisk = logArchiveOnDisk(stage: "after-apply").primary
             if options.carrierName.set, onDisk != options.carrierName.text {
                 print("[hotd0g-statusbar] WARNING after-apply carrier mismatch: onDisk=\(String(describing: onDisk)) want=\(options.carrierName.text)")
                 notes.append("Archive written but read-back carrier differs — see Log.")
@@ -1121,19 +1292,24 @@ enum WTStatusBarHotd0g {
             }
         }
 
-        // Clock + classic hides are decoupled like battery:
-        // one merged classic-file write, archive untouched.
+        // Dual-write: carrier/badge/bars/network go to BOTH
+        // the archive (above) and the classic struct, plus
+        // clock + hides in the same merged classic write.
+        // Which file iOS 27 SpringBoard reads is unsettled
+        // (see header), so both carry the selection. Classic
+        // failure after archive success is an honest note.
         var classicApplied = false
-        if options.clockText.set || options.hasClassicHides {
+        if options.hasArchiveOverrides || options.clockText.set || options.hasClassicHides {
             let text = options.clockText.set
                 ? options.clockText.text
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 : nil
             if let classicError = applyClassic(
                 clockText: text,
-                hiddenItems: options.hiddenClassicItems) {
+                hiddenItems: options.hiddenClassicItems,
+                options: options) {
                 if archiveApplied || batteryApplied {
-                    notes.append(classicError)
+                    notes.append("Classic dual-write failed — \(classicError)")
                 } else {
                     return Result(ok: false, message: "Clock / hide items could not be applied — \(classicError)")
                 }
