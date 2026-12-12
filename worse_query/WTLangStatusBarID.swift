@@ -41,5 +41,8 @@ extension WTStrings {
         "Battery percentage: on": "Persentase baterai: aktif",
         "Battery percentage: off": "Persentase baterai: nonaktif",
         "Status Bar": "Status Bar",
+        "Status Bar Updated": "Status Bar Diperbarui",
+        "SpringBoard reads the Status Bar archive when it starts — respring now to see the change.": "SpringBoard membaca arsip Status Bar saat mulai — respring sekarang untuk melihat perubahannya.",
+        "Carrier in archive: %@": "Operator di arsip: %@",
     ]
 }

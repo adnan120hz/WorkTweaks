@@ -48,16 +48,29 @@ import Foundation
 // status are live. Honesty rules: a grant whose token is not
 // read-write refuses to write; originals are backed up before
 // the first write; every write is verified by re-reading and
-// rolled back on mismatch; every stage logs. The hotd0g write
-// path itself is not device-proven yet (the shim proves token
-// class + W_OK, never writes) — failures say so in the Log
-// instead of claiming success. Respring/restart to see changes.
+// rolled back on mismatch; every stage logs.
+//
+// Device evidence 2026-12-13 (build 000a065d, iOS 27.0.1):
+// fid grant on Library/SpringBoard is read-write + writable
+// (carrier from app Documents' real fp: record) and
+// overridesPresent=true, BUT every grant rung for
+// Library/Preferences fails EPERM and the springboard plist
+// does not exist yet. So archive and battery are DECOUPLED:
+// the carrier archive applies/removes/statuses on its own;
+// battery percentage is optional and its failure is a note,
+// never a whole-feature failure. User also reported a carrier
+// Apply that succeeded with no visible effect — the archive
+// format below is byte-for-byte the v6.1 builder (same class
+// names, entry defaults, archiver), and SpringBoard only
+// reads it when it starts, so Apply/Remove success now offers
+// the app's respring popup, and the written archive is
+// re-decoded and its carrier entries logged to prove content.
 
 // MARK: Options model
 
 /// One override field: whether it is set, its text, and its
 /// numeric value (for bars / network type). Same shape as v6.1.
-struct WTStatusBarField {
+struct WTStatusBarField: Equatable {
     var set: Bool = false
     var text: String = ""
     var value: Int = 0
@@ -71,7 +84,7 @@ enum WTStatusBarBattery: String, CaseIterable {
 }
 
 /// Everything the Status Bar menu can apply in one go.
-struct WTStatusBarOptions {
+struct WTStatusBarOptions: Equatable {
     var carrierName = WTStatusBarField()
     var secondaryCarrierName = WTStatusBarField()
     var serviceBadge = WTStatusBarField()
@@ -373,7 +386,13 @@ enum WTStatusBarHotd0g {
         let overridesPresent: Bool?
         /// nil = key absent or plist unreadable.
         let batteryPercentage: Bool?
+        /// Short archive-side note ("" when fine). Full grant
+        /// attempts stay in the Log, not the UI.
         let detail: String
+        /// Short battery-side note ("" when read fine).
+        let batteryDetail: String
+        /// Carrier name decoded from the archive on disk, if any.
+        let archiveCarrier: String?
     }
 
     // MARK: Grant ladder
@@ -477,7 +496,7 @@ enum WTStatusBarHotd0g {
 
         let summary = attempts.joined(separator: "; ")
         print("[hotd0g-statusbar] grant ladder FAILED for \(dir): \(summary)")
-        return "hotd0g grant failed for \(dir) — attempts: \(summary). See Log."
+        return "hotd0g grant failed for \(dir). See Log for every attempt."
     }
 
     // MARK: Backup of originals (first write only)
@@ -507,8 +526,14 @@ enum WTStatusBarHotd0g {
                 try data.write(to: archiveBackupURL, options: [.withoutOverwriting])
             }
             if plistExisted {
-                let data = try Data(contentsOf: URL(fileURLWithPath: springboardPlistPath))
-                try data.write(to: plistBackupURL, options: [.withoutOverwriting])
+                // Battery is decoupled: an unreadable plist must
+                // not block the carrier archive. Record that it
+                // existed; Remove falls back to key removal.
+                if let data = try? Data(contentsOf: URL(fileURLWithPath: springboardPlistPath)) {
+                    try data.write(to: plistBackupURL, options: [.withoutOverwriting])
+                } else {
+                    print("[hotd0g-statusbar] backup: springboard plist exists but unreadable — no plist backup, archive backup continues")
+                }
             }
             let manifest = BackupManifest(archiveExisted: archiveExisted,
                                           plistExisted: plistExisted)
@@ -564,6 +589,132 @@ enum WTStatusBarHotd0g {
         try? Data(contentsOf: URL(fileURLWithPath: path))
     }
 
+
+    // MARK: Archive read-back decode (prove what is on disk)
+
+    /// Decode the archive bytes with our own classes mapped to
+    /// the archived names, and log the carrier entries found.
+    /// This distinguishes "our write is on disk" from a stale
+    /// pre-existing archive, and proves the entry content.
+    private static func decodeArchive(_ data: Data, stage: String) -> (primary: String?, secondary: String?) {
+        do {
+            let unarchiver = try NSKeyedUnarchiver(forReadingFrom: data)
+            unarchiver.requiresSecureCoding = false
+            unarchiver.setClass(WTStatusBarRecord.self,
+                                forClassName: WTStatusBarArchiveBuilder.recordClassName)
+            unarchiver.setClass(WTStatusBarData.self,
+                                forClassName: WTStatusBarArchiveBuilder.dataClassName)
+            unarchiver.setClass(WTStatusBarCellularEntry.self,
+                                forClassName: WTStatusBarArchiveBuilder.cellularClassName)
+            let record = unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? WTStatusBarRecord
+            unarchiver.finishDecoding()
+            let primary = record?.data.cellularEntry?.string
+            let secondary = record?.data.secondaryCellularEntry?.string
+            print("[hotd0g-statusbar] \(stage) archive decode: primaryCarrier=\(String(describing: primary)) secondaryCarrier=\(String(describing: secondary)) badge=\(String(describing: record?.data.cellularEntry?.badgeString)) bars=\(String(describing: record?.data.cellularEntry?.displayValue)) networkType=\(String(describing: record?.data.cellularEntry?.networkType)) bytes=\(data.count)")
+            return (primary, secondary)
+        } catch {
+            print("[hotd0g-statusbar] \(stage) archive decode FAILED: \(error.localizedDescription) bytes=\(data.count)")
+            return (nil, nil)
+        }
+    }
+
+    private static func logArchiveOnDisk(stage: String) -> String? {
+        guard let data = currentBytes(archivePath) else {
+            print("[hotd0g-statusbar] \(stage) archive: no file at \(archivePath)")
+            return nil
+        }
+        let attrs = try? FileManager.default.attributesOfItem(atPath: archivePath)
+        let perms = (attrs?[.posixPermissions] as? NSNumber)?.intValue
+        print("[hotd0g-statusbar] \(stage) archive: exists bytes=\(data.count) posixPermissions=\(perms.map { String($0, radix: 8) } ?? "?") owner=\(String(describing: attrs?[.ownerAccountName]))")
+        return decodeArchive(data, stage: stage).primary
+    }
+
+    // MARK: Battery routes (Preferences grant is EPERM on device)
+
+    /// Try every honest route to write SBShowBatteryPercentage.
+    /// Returns nil on verified success, else a short reason.
+    /// Routes, each logged: (1) Preferences grant ladder +
+    /// merged plist write, (2) fid grant on parent Library,
+    /// (3) fid grant on the plist path itself, (4) CFPreferences
+    /// domain write via cfprefsd + readback. A route only counts
+    /// when the value reads back as requested.
+    private static func applyBattery(show: Bool) -> String? {
+        print("[hotd0g-statusbar] stage: battery apply show=\(show)")
+
+        func writePlistMerged(route: String) -> Bool {
+            let original = currentBytes(springboardPlistPath)
+            var dict: [String: Any] = [:]
+            if let original {
+                guard let parsed = try? PropertyListSerialization.propertyList(
+                    from: original, options: [], format: nil) as? [String: Any] else {
+                    print("[hotd0g-statusbar] battery route \(route): plist exists but unreadable as plist — refusing overwrite")
+                    return false
+                }
+                dict = parsed
+            }
+            dict[batteryKey] = show
+            guard let outData = try? PropertyListSerialization.data(
+                fromPropertyList: dict, format: .binary, options: 0) else {
+                print("[hotd0g-statusbar] battery route \(route): serialize failed")
+                return false
+            }
+            if let error = writeVerified(data: outData, to: springboardPlistPath,
+                                         original: original, isArchive: false) {
+                print("[hotd0g-statusbar] battery route \(route): \(error)")
+                return false
+            }
+            print("[hotd0g-statusbar] battery route \(route): written+verified")
+            return true
+        }
+
+        // Route 1: Preferences ladder (EPERM on 27.0.1 device).
+        if grant(dir: preferencesDir, file: springboardPlistPath, requireWritable: true) == nil {
+            if writePlistMerged(route: "preferences-ladder") { return nil }
+        } else {
+            print("[hotd0g-statusbar] battery route preferences-ladder: grant failed, trying alternatives")
+        }
+
+        // Route 2: fid on parent Library, then plist write.
+        let libraryDir = "/private/var/mobile/Library"
+        let parentGrant = WTHotd0g.grantViaFid(path: libraryDir)
+        print("[hotd0g-statusbar] battery route fid-parent: ok=\(parentGrant.ok) class=\(parentGrant.tokenClass) writable=\(parentGrant.writable) dirWritable=\(WTHotd0g.writable(path: preferencesDir)) fileWritable=\(WTHotd0g.writable(path: springboardPlistPath)) stage=\(parentGrant.stage) \(parentGrant.detail)")
+        if parentGrant.ok, parentGrant.tokenClass == "read-write",
+           writePlistMerged(route: "fid-parent") { return nil }
+
+        // Route 3: fid on the plist path itself (inode may
+        // resolve via ancestor even when the file is absent).
+        let fileGrant = WTHotd0g.grantViaFid(path: springboardPlistPath)
+        print("[hotd0g-statusbar] battery route fid-file: ok=\(fileGrant.ok) class=\(fileGrant.tokenClass) writable=\(fileGrant.writable) stage=\(fileGrant.stage) \(fileGrant.detail)")
+        if fileGrant.ok, fileGrant.tokenClass == "read-write",
+           writePlistMerged(route: "fid-file") { return nil }
+
+        // Route 4: CFPreferences domain write (cfprefsd). The
+        // sandbox may reject or redirect this; only a matching
+        // readback counts as success.
+        let domain = "com.apple.springboard" as CFString
+        CFPreferencesSetAppValue(batteryKey as CFString,
+                                 (show ? kCFBooleanTrue : kCFBooleanFalse),
+                                 domain)
+        let synced = CFPreferencesAppSynchronize(domain)
+        let readback = (CFPreferencesCopyAppValue(batteryKey as CFString, domain) as? NSNumber)?.boolValue
+        print("[hotd0g-statusbar] battery route cfpreferences: synchronized=\(synced) readback=\(String(describing: readback)) want=\(show)")
+        if synced, readback == show { return nil }
+
+        return "battery percentage skipped — every route to com.apple.springboard.plist failed (grant EPERM). See Log."
+    }
+
+    /// Read the battery value via plist file, else CFPreferences.
+    private static func readBattery() -> Bool? {
+        if let data = currentBytes(springboardPlistPath),
+           let dict = try? PropertyListSerialization.propertyList(
+               from: data, options: [], format: nil) as? [String: Any],
+           let value = dict[batteryKey] as? Bool {
+            return value
+        }
+        return (CFPreferencesCopyAppValue(batteryKey as CFString,
+                                         "com.apple.springboard" as CFString) as? NSNumber)?.boolValue
+    }
+
     // MARK: Public API (live, background-safe)
 
     /// Current state, read through the grant. A read-only token
@@ -576,19 +727,35 @@ enum WTStatusBarHotd0g {
     }
 
     private static func statusSync() -> Status {
+        // Archive and battery are independent: a Preferences
+        // failure must not hide the carrier status (device
+        // 2026-12-13: SpringBoard grant read-write, Preferences
+        // grant EPERM on every rung).
+        var overridesPresent: Bool?
+        var detail = ""
+        var archiveCarrier: String?
         if let error = grant(dir: archiveDir, file: archivePath, requireWritable: false) {
-            return Status(overridesPresent: nil, batteryPercentage: nil, detail: error)
+            detail = error
+        } else {
+            overridesPresent = FileManager.default.fileExists(atPath: archivePath)
+            archiveCarrier = logArchiveOnDisk(stage: "status")
         }
-        let present = FileManager.default.fileExists(atPath: archivePath)
         var battery: Bool?
-        if grant(dir: preferencesDir, file: springboardPlistPath, requireWritable: false) == nil,
-           let data = currentBytes(springboardPlistPath),
-           let dict = try? PropertyListSerialization.propertyList(
-               from: data, options: [], format: nil) as? [String: Any] {
-            battery = dict[batteryKey] as? Bool
+        var batteryDetail = ""
+        if grant(dir: preferencesDir, file: springboardPlistPath, requireWritable: false) == nil {
+            battery = readBattery()
+        } else {
+            battery = readBattery()
+            if battery == nil {
+                batteryDetail = "Battery percentage: unknown (Preferences grant failed — carrier still works). See Log."
+            }
         }
-        print("[hotd0g-statusbar] status overridesPresent=\(present) battery=\(String(describing: battery))")
-        return Status(overridesPresent: present, batteryPercentage: battery, detail: "")
+        print("[hotd0g-statusbar] status overridesPresent=\(String(describing: overridesPresent)) archiveCarrier=\(String(describing: archiveCarrier)) battery=\(String(describing: battery))")
+        return Status(overridesPresent: overridesPresent,
+                      batteryPercentage: battery,
+                      detail: detail,
+                      batteryDetail: batteryDetail,
+                      archiveCarrier: archiveCarrier)
     }
 
     /// Apply the selected customization. Archive and battery
@@ -609,66 +776,66 @@ enum WTStatusBarHotd0g {
         if let error = options.validationError {
             return Result(ok: false, message: error)
         }
-        if options.hasArchiveOverrides,
-           let error = grant(dir: archiveDir, file: archivePath, requireWritable: true) {
-            return Result(ok: false, message: error)
-        }
-        if options.battery != .unchanged,
-           let error = grant(dir: preferencesDir, file: springboardPlistPath, requireWritable: true) {
-            return Result(ok: false, message: error)
-        }
-        if let error = ensureBackup() {
-            return Result(ok: false, message: error)
-        }
+        // Decoupled (device 2026-12-13): the carrier archive
+        // (SpringBoard dir, grant proven read-write) applies on
+        // its own. Battery (Preferences, grant EPERM) is
+        // optional — its failure is a note, not a failure of
+        // the whole Apply, and never rolls the archive back.
+        var notes: [String] = []
+        var archiveApplied = false
 
-        var archiveOriginal: Data?
-        var archiveWritten = false
         if options.hasArchiveOverrides {
-            archiveOriginal = currentBytes(archivePath)
+            if let error = grant(dir: archiveDir, file: archivePath, requireWritable: true) {
+                return Result(ok: false, message: error)
+            }
+            if let error = ensureBackup() {
+                return Result(ok: false, message: error)
+            }
+            _ = logArchiveOnDisk(stage: "before-apply")
+            let archiveOriginal = currentBytes(archivePath)
             let data = WTStatusBarArchiveBuilder.build(options)
+            print("[hotd0g-statusbar] stage: built archive bytes=\(data.count)")
+            _ = decodeArchive(data, stage: "built")
             if let error = writeVerified(data: data, to: archivePath,
                                          original: archiveOriginal, isArchive: true) {
                 return Result(ok: false, message: error)
             }
-            archiveWritten = true
+            // Prove the file on disk decodes to the carrier the
+            // user asked for (not a stale pre-existing archive).
+            let onDisk = logArchiveOnDisk(stage: "after-apply")
+            if options.carrierName.set, onDisk != options.carrierName.text {
+                print("[hotd0g-statusbar] WARNING after-apply carrier mismatch: onDisk=\(String(describing: onDisk)) want=\(options.carrierName.text)")
+                notes.append("Archive written but read-back carrier differs — see Log.")
+            }
+            archiveApplied = true
         }
 
+        var batteryApplied = false
         if options.battery != .unchanged {
-            let original = currentBytes(springboardPlistPath)
-            var dict: [String: Any] = [:]
-            if let original {
-                guard let parsed = try? PropertyListSerialization.propertyList(
-                    from: original, options: [], format: nil) as? [String: Any] else {
-                    if archiveWritten {
-                        rollback(path: archivePath, original: archiveOriginal, isArchive: true)
-                    }
-                    return Result(ok: false, message: "com.apple.springboard.plist exists but could not be read as a plist — refusing to overwrite it. Nothing was changed.")
+            if !options.hasArchiveOverrides {
+                // Battery-only apply still backs up originals first.
+                _ = grant(dir: archiveDir, file: archivePath, requireWritable: false)
+                if let error = ensureBackup() {
+                    return Result(ok: false, message: error)
                 }
-                dict = parsed
             }
-            dict[batteryKey] = (options.battery == .show)
-            let outData: Data
-            do {
-                outData = try PropertyListSerialization.data(
-                    fromPropertyList: dict, format: .binary, options: 0)
-            } catch {
-                if archiveWritten {
-                    rollback(path: archivePath, original: archiveOriginal, isArchive: true)
+            if let batteryError = applyBattery(show: options.battery == .show) {
+                if archiveApplied {
+                    notes.append(batteryError)
+                } else {
+                    return Result(ok: false, message: "Battery percentage could not be applied — \(batteryError)")
                 }
-                return Result(ok: false, message: "Could not serialize com.apple.springboard.plist: \(error.localizedDescription)")
-            }
-            if let error = writeVerified(data: outData, to: springboardPlistPath,
-                                         original: original, isArchive: false) {
-                if archiveWritten {
-                    print("[hotd0g-statusbar] battery write failed — rolling back archive too")
-                    rollback(path: archivePath, original: archiveOriginal, isArchive: true)
-                }
-                return Result(ok: false, message: error)
+            } else {
+                batteryApplied = true
             }
         }
 
-        print("[hotd0g-statusbar] apply done")
-        return Result(ok: true, message: "Status Bar applied via hotd0g. Respring or restart your iPhone to see it.")
+        print("[hotd0g-statusbar] apply done archive=\(archiveApplied) battery=\(batteryApplied) notes=\(notes)")
+        var message = "Status Bar applied via hotd0g. Respring now to see it — SpringBoard reads the archive when it starts."
+        if !notes.isEmpty {
+            message += " Note: " + notes.joined(separator: " ")
+        }
+        return Result(ok: true, message: message)
     }
 
     /// Remove the customization: restore the backed-up originals
@@ -682,15 +849,17 @@ enum WTStatusBarHotd0g {
     }
 
     private static func removeSync() -> Result {
+        // Decoupled like Apply: archive removal never waits on
+        // the Preferences grant; battery restore is best-effort
+        // with an honest note.
         if let error = grant(dir: archiveDir, file: archivePath, requireWritable: true) {
             return Result(ok: false, message: error)
         }
-        if let error = grant(dir: preferencesDir, file: springboardPlistPath, requireWritable: true) {
-            return Result(ok: false, message: error)
-        }
         let manifest = loadManifest()
+        var notes: [String] = []
 
         // Archive: original bytes back, or the reset record.
+        _ = logArchiveOnDisk(stage: "before-remove")
         let archiveOriginal = currentBytes(archivePath)
         let archiveTarget: Data
         if let manifest, manifest.archiveExisted,
@@ -703,33 +872,57 @@ enum WTStatusBarHotd0g {
                                      original: archiveOriginal, isArchive: true) {
             return Result(ok: false, message: error)
         }
+        _ = logArchiveOnDisk(stage: "after-remove")
 
         // Springboard plist: original bytes back, or just the
-        // battery key removed from whatever is there now.
+        // battery key removed. Any failure here is a note —
+        // the archive is already removed.
         let plistOriginal = currentBytes(springboardPlistPath)
-        if let manifest, manifest.plistExisted,
-           let backup = try? Data(contentsOf: plistBackupURL) {
-            if let error = writeVerified(data: backup, to: springboardPlistPath,
-                                         original: plistOriginal, isArchive: false) {
-                rollback(path: archivePath, original: archiveOriginal, isArchive: true)
-                return Result(ok: false, message: error)
+        let batteryRoutes: () -> Bool = {
+            if let manifest, manifest.plistExisted,
+               let backup = try? Data(contentsOf: plistBackupURL) {
+                return writeVerified(data: backup, to: springboardPlistPath,
+                                     original: plistOriginal, isArchive: false) == nil
             }
-        } else if let plistOriginal,
-                  var dict = try? PropertyListSerialization.propertyList(
-                      from: plistOriginal, options: [], format: nil) as? [String: Any],
-                  dict[batteryKey] != nil {
-            dict.removeValue(forKey: batteryKey)
-            if let outData = try? PropertyListSerialization.data(
-                fromPropertyList: dict, format: .binary, options: 0),
-               let error = writeVerified(data: outData, to: springboardPlistPath,
-                                         original: plistOriginal, isArchive: false) {
-                rollback(path: archivePath, original: archiveOriginal, isArchive: true)
-                return Result(ok: false, message: error)
+            if let plistOriginal,
+               var dict = try? PropertyListSerialization.propertyList(
+                   from: plistOriginal, options: [], format: nil) as? [String: Any],
+               dict[batteryKey] != nil {
+                dict.removeValue(forKey: batteryKey)
+                if let outData = try? PropertyListSerialization.data(
+                    fromPropertyList: dict, format: .binary, options: 0) {
+                    return writeVerified(data: outData, to: springboardPlistPath,
+                                         original: plistOriginal, isArchive: false) == nil
+                }
+                return false
             }
+            // Nothing to restore in the plist; also clear any
+            // CFPreferences value we may have set.
+            CFPreferencesSetAppValue(batteryKey as CFString, nil,
+                                     "com.apple.springboard" as CFString)
+            _ = CFPreferencesAppSynchronize("com.apple.springboard" as CFString)
+            return true
+        }
+        if grant(dir: preferencesDir, file: springboardPlistPath, requireWritable: true) == nil {
+            if !batteryRoutes() {
+                notes.append("Battery percentage setting could not be restored — see Log.")
+            }
+        } else if readBattery() != nil {
+            // Plist unreachable but a value is visible: try the
+            // CFPreferences clear, note it either way.
+            CFPreferencesSetAppValue(batteryKey as CFString, nil,
+                                     "com.apple.springboard" as CFString)
+            let synced = CFPreferencesAppSynchronize("com.apple.springboard" as CFString)
+            print("[hotd0g-statusbar] remove battery cfpreferences clear synchronized=\(synced) readback=\(String(describing: readBattery()))")
+            notes.append("Battery percentage restore skipped — Preferences grant failed. See Log.")
         }
 
         clearBackup()
-        print("[hotd0g-statusbar] remove done")
-        return Result(ok: true, message: "Status Bar customization removed via hotd0g. Respring or restart your iPhone to see it.")
+        print("[hotd0g-statusbar] remove done notes=\(notes)")
+        var message = "Status Bar customization removed via hotd0g. Respring now to see it."
+        if !notes.isEmpty {
+            message += " Note: " + notes.joined(separator: " ")
+        }
+        return Result(ok: true, message: message)
     }
 }

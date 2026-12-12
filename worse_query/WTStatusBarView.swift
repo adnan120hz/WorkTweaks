@@ -18,7 +18,10 @@ struct WTStatusBarView: View {
     @State private var options = WTStatusBarOptions()
     @State private var busy = false
     @State private var status: String?
+    @State private var batteryNote: String?
     @State private var message: String?
+    @State private var showRespringChoice = false
+    @State private var loadedSavedOptions = false
 
     /// hotd0g range gate (iOS 17 – 27.3 RC). The launch gate
     /// already keeps the app off builds outside 17.0 beta 1 –
@@ -40,8 +43,67 @@ struct WTStatusBarView: View {
         .navigationTitle(wtLang.tr("Status Bar"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            loadSavedOptions()
             if inRange { refreshStatus() }
         }
+        .onChange(of: options) { _, newValue in
+            if loadedSavedOptions { saveOptions(newValue) }
+        }
+        .confirmationDialog(wtLang.tr("Status Bar Updated"), isPresented: $showRespringChoice, titleVisibility: .visible) {
+            Button(wtLang.tr("Respring")) { RespringCenter.shared.trigger() }
+            Button(wtLang.tr("Later"), role: .cancel) { }
+        } message: {
+            Text(wtLang.tr("SpringBoard reads the Status Bar archive when it starts — respring now to see the change."))
+        }
+    }
+
+    // MARK: Saved fields (survive status refresh + relaunch)
+
+    private func loadSavedOptions() {
+        guard !loadedSavedOptions else { return }
+        loadedSavedOptions = true
+        let d = UserDefaults.standard
+        func field(_ prefix: String) -> WTStatusBarField {
+            WTStatusBarField(set: d.bool(forKey: "wt.statusbar.\(prefix).set"),
+                             text: d.string(forKey: "wt.statusbar.\(prefix).text") ?? "",
+                             value: d.integer(forKey: "wt.statusbar.\(prefix).value"))
+        }
+        var saved = WTStatusBarOptions()
+        saved.carrierName = field("carrier")
+        saved.secondaryCarrierName = field("carrier2")
+        saved.serviceBadge = field("badge")
+        saved.secondaryServiceBadge = field("badge2")
+        saved.signalBars = field("bars")
+        saved.secondarySignalBars = field("bars2")
+        saved.dataNetworkType = field("network")
+        saved.secondaryDataNetworkType = field("network2")
+        saved.hideVPN = d.bool(forKey: "wt.statusbar.hideVPN")
+        saved.hideLocation = d.bool(forKey: "wt.statusbar.hideLocation")
+        saved.hideAlarm = d.bool(forKey: "wt.statusbar.hideAlarm")
+        saved.battery = WTStatusBarBattery(
+            rawValue: d.string(forKey: "wt.statusbar.battery") ?? "") ?? .unchanged
+        options = saved
+    }
+
+    private func saveOptions(_ value: WTStatusBarOptions) {
+        let d = UserDefaults.standard
+        func save(_ prefix: String, _ field: WTStatusBarField) {
+            d.set(field.set, forKey: "wt.statusbar.\(prefix).set")
+            d.set(field.text, forKey: "wt.statusbar.\(prefix).text")
+            d.set(field.value, forKey: "wt.statusbar.\(prefix).value")
+        }
+        save("carrier", value.carrierName)
+        save("carrier2", value.secondaryCarrierName)
+        save("badge", value.serviceBadge)
+        save("badge2", value.secondaryServiceBadge)
+        save("bars", value.signalBars)
+        save("bars2", value.secondarySignalBars)
+        save("network", value.dataNetworkType)
+        save("network2", value.secondaryDataNetworkType)
+        d.set(value.hideVPN, forKey: "wt.statusbar.hideVPN")
+        d.set(value.hideLocation, forKey: "wt.statusbar.hideLocation")
+        d.set(value.hideAlarm, forKey: "wt.statusbar.hideAlarm")
+        d.set(value.battery.rawValue, forKey: "wt.statusbar.battery")
     }
 
     // MARK: Intro + status
@@ -66,6 +128,12 @@ struct WTStatusBarView: View {
                     Divider()
                     Text(status)
                         .font(.caption.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let batteryNote {
+                    Text(batteryNote)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let message {
@@ -258,6 +326,16 @@ struct WTStatusBarView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(busy)
+                    Button {
+                        SoundEffects.playTap()
+                        RespringCenter.shared.trigger()
+                    } label: {
+                        Label(wtLang.tr("Respring"), systemImage: "arrow.counterclockwise")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(busy)
                     if busy {
                         ProgressView()
                     }
@@ -278,17 +356,22 @@ struct WTStatusBarView: View {
             guard let present = result.overridesPresent else {
                 status = wtLang.tr("Status Bar: unknown")
                 message = result.detail
+                batteryNote = result.batteryDetail.isEmpty ? nil : result.batteryDetail
                 return
             }
             var parts = [present
                 ? wtLang.tr("Overrides: present")
                 : wtLang.tr("Overrides: none")]
+            if let carrier = result.archiveCarrier, !carrier.isEmpty {
+                parts.append(wtLang.tr("Carrier in archive: %@", carrier))
+            }
             if let battery = result.batteryPercentage {
                 parts.append(battery
                     ? wtLang.tr("Battery percentage: on")
                     : wtLang.tr("Battery percentage: off"))
             }
             status = parts.joined(separator: " • ")
+            batteryNote = result.batteryDetail.isEmpty ? nil : result.batteryDetail
         }
     }
 
@@ -298,7 +381,14 @@ struct WTStatusBarView: View {
         WTStatusBarHotd0g.apply(options) { result in
             busy = false
             message = result.message
-            if result.ok { refreshStatus() }
+            if result.ok {
+                refreshStatus()
+                // SpringBoard reads the archive at start: offer
+                // the respring right away (user order 2026-12-13
+                // "harus nya ada pas apply respring juga"), only
+                // after write+verify succeeded.
+                showRespringChoice = true
+            }
         }
     }
 
@@ -308,7 +398,10 @@ struct WTStatusBarView: View {
         WTStatusBarHotd0g.removeAll { result in
             busy = false
             message = result.message
-            if result.ok { refreshStatus() }
+            if result.ok {
+                refreshStatus()
+                showRespringChoice = true
+            }
         }
     }
 }
