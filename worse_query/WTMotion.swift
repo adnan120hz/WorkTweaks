@@ -144,56 +144,21 @@ import SwiftUI
 /// animates blur 10 → 0 on every appearance.
 struct WTHeroDropIn: ViewModifier {
     var delay: Double = 0
-
     @State private var active = false
-    /// True once the entrance spring has settled — the
-    /// blur filter can then leave the layer entirely.
-    @State private var blurSettled = false
-    /// Guards the settle timer against a quick disappear
-    /// + re-appear: a stale timer must not strip the blur
-    /// mid-entrance. (@State storage is shared across
-    /// struct copies, so reading it in the delayed
-    /// closure sees the current generation, not the
-    /// capture-time one.)
-    @State private var appearGeneration = 0
 
+    // SMOOTHNESS FIX (2026-12-12): blur 10->0 REMOVED. An
+    // animated blur is a per-frame filter pass over the hero
+    // (and, via wtMenuTopDropIn call sites on cards, over
+    // glass+glow) for the whole 0.65s spring, stacked on the
+    // card reveals. Offset+opacity on a shorter spring keeps
+    // the drop-in feel at a fraction of the cost.
     func body(content: Content) -> some View {
-        Group {
-            if blurSettled {
-                // Entrance finished: same offset/opacity, no
-                // blur filter at all — the hero scrolls as a
-                // plain layer from here on.
-                content
-                    .offset(y: active ? 0 : -28)
-                    .opacity(active ? 1 : 0)
-                    .animation(.introLiquid.delay(delay), value: active)
-            } else {
-                content
-                    .offset(y: active ? 0 : -28)
-                    .opacity(active ? 1 : 0)
-                    .blur(radius: active ? 0 : 10)
-                    .animation(.introLiquid.delay(delay), value: active)
-            }
-        }
-        .onAppear {
-            appearGeneration += 1
-            let generation = appearGeneration
-            blurSettled = false
-            active = true
-            // The spring's response is 0.65s; +0.5s margin
-            // covers its settle tail (damping 0.85 overshoots
-            // slightly). At that point the radius is ~0, so
-            // dropping the filter is invisible.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.65 + delay + 0.5) {
-                if generation == appearGeneration && active {
-                    blurSettled = true
-                }
-            }
-        }
-        .onDisappear {
-            active = false
-            blurSettled = false
-        }
+        content
+            .offset(y: active ? 0 : -20)
+            .opacity(active ? 1 : 0)
+            .animation(.spring(response: 0.42, dampingFraction: 0.9, blendDuration: 0).delay(delay), value: active)
+            .onAppear { active = true }
+            .onDisappear { active = false }
     }
 }
 
@@ -236,28 +201,28 @@ struct WTHeroDropIn: ViewModifier {
 /// frames per card = less time paying that per visible
 /// card, while the drop still reads the same.
 struct WTScrollReveal: ViewModifier {
-    var delay: Double = 0.08
-
+    var delay: Double = 0.04
     @State private var revealed = false
 
+    // SMOOTHNESS FIX (2026-12-12, glow-lag): LATCHED, offset
+    // only. Previously: live two-way visibility + opacity
+    // 0->1 on every card — each scroll-in/out re-ran a spring
+    // forcing group compositing over the glass backdrop +
+    // glow stroke, continuously while scrolling, and entry
+    // fired every mounted card then hid below-fold ones.
+    // Now: a card glides up ONCE when it first becomes
+    // visible (visibility callback), never hides, no opacity
+    // (no group pass), shorter spring. Scrolling after entry
+    // is pure translation of cached layers.
     func body(content: Content) -> some View {
         content
-            .offset(y: revealed ? 0 : -18)
-            .opacity(revealed ? 1 : 0)
+            .offset(y: revealed ? 0 : -14)
             .animation(
-                .spring(response: 0.45, dampingFraction: 0.88, blendDuration: 0)
+                .spring(response: 0.34, dampingFraction: 0.92, blendDuration: 0)
                     .delay(delay),
                 value: revealed
             )
             .modifier(WTScrollVisibilityTracker(revealed: $revealed))
-            // Replay on menu entry/switch: leaving the page
-            // hides the cards again, so returning drops them
-            // in like the first time. (Scrolling off-screen
-            // does NOT fire this — a non-lazy VStack keeps
-            // its cards mounted — so the visibility tracker
-            // above is what replays the drop while staying
-            // in a menu.)
-            .onAppear { revealed = true }
             .onDisappear { revealed = false }
     }
 }
@@ -278,12 +243,12 @@ private struct WTScrollVisibilityTracker: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
             content.onScrollVisibilityChange(threshold: 0.01) { visible in
-                if revealed != visible {
-                    revealed = visible
+                if visible && !revealed {
+                    revealed = true
                 }
             }
         } else {
-            content
+            content.onAppear { revealed = true }
         }
     }
 }
@@ -314,55 +279,19 @@ private struct WTScrollVisibilityTracker: ViewModifier {
 
 struct WTMenuTopDropIn: ViewModifier {
     var delay: Double = 0
-
     @State private var active = false
-    /// True once the entrance spring has settled — the
-    /// blur filter can then leave the layer entirely.
-    @State private var blurSettled = false
-    /// Guards the settle timer against a quick disappear
-    /// + re-appear: a stale timer must not strip the blur
-    /// mid-entrance.
-    @State private var appearGeneration = 0
 
+    // SMOOTHNESS FIX: blur + gravity scale removed (per-frame
+    // filter + re-raster of header/cards during the spring,
+    // stacked on card reveals at every tab switch/push).
+    // Offset+opacity, shorter spring — same drop feel.
     func body(content: Content) -> some View {
-        Group {
-            if blurSettled {
-                // Entrance finished: same offset/opacity/
-                // scale, no blur filter at all — the header
-                // scrolls as a plain layer from here on.
-                content
-                    .offset(y: active ? 0 : -28)
-                    .opacity(active ? 1 : 0)
-                    .scaleEffect(active ? 1.0 : 0.96, anchor: .top)
-                    .animation(.introLiquid.delay(delay), value: active)
-            } else {
-                content
-                    .offset(y: active ? 0 : -28)
-                    .opacity(active ? 1 : 0)
-                    .scaleEffect(active ? 1.0 : 0.96, anchor: .top)
-                    .blur(radius: active ? 0 : 10)
-                    .animation(.introLiquid.delay(delay), value: active)
-            }
-        }
-        .onAppear {
-            appearGeneration += 1
-            let generation = appearGeneration
-            blurSettled = false
-            active = true
-            // The spring's response is 0.65s; +0.5s margin
-            // covers its settle tail (damping 0.85 overshoots
-            // slightly). At that point the radius is ~0, so
-            // dropping the filter is invisible.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.65 + delay + 0.5) {
-                if generation == appearGeneration && active {
-                    blurSettled = true
-                }
-            }
-        }
-        .onDisappear {
-            active = false
-            blurSettled = false
-        }
+        content
+            .offset(y: active ? 0 : -20)
+            .opacity(active ? 1 : 0)
+            .animation(.spring(response: 0.42, dampingFraction: 0.9, blendDuration: 0).delay(delay), value: active)
+            .onAppear { active = true }
+            .onDisappear { active = false }
     }
 }
 

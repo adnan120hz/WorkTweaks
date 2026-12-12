@@ -154,7 +154,10 @@ struct RootView: View {
         // card's reveal spring. The drop-ins still carry
         // the motion on arrival; the crossfade itself is
         // now the app's standard 0.25s `.wtMenu`.
-        .animation(.wtMenu, value: selectedTab)
+        // SMOOTHNESS FIX: no TabView crossfade — it animated
+        // both pages' glass+glow cards as a group on every
+        // switch, stacked on drop-in+reveal. Native instant
+        // switch; drop-ins carry the motion.
         .onAppear {
             console.start()
             // Fix round 8: install the Rust library's global log

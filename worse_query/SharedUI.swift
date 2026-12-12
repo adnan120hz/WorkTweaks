@@ -146,47 +146,31 @@ struct WTGlowEdge: ViewModifier {
     var cornerRadius: CGFloat = 16
     var enabled: Bool = true
 
+    // SMOOTHNESS FIX (2026-12-12, user: "semenjak ada light
+    // animasi ga smooth"): ONE static solid-color stroke.
+    // The previous version stacked TWO LinearGradient strokes
+    // (halo + core) in a ZStack overlay on every card; each
+    // gradient stroke is its own layer that the compositor
+    // re-rasters while the card's reveal/drop-in/crossfade
+    // animates opacity+offset over the Liquid Glass backdrop.
+    // A single solid stroke is plain vector drawing cached
+    // with the card layer — the light-blue glowing edge stays
+    // visible on every card, it just no longer costs a
+    // gradient pass per card per animated frame. Trade-off:
+    // the halo/gradient falloff is gone; the edge is a clean
+    // uniform light-blue line (smoothness wins, per user).
+    private static let edgeColor = Color(red: 0.40, green: 0.72, blue: 1.0).opacity(0.55)
+
     func body(content: Content) -> some View {
         if enabled {
-            content
-                .overlay {
-                    ZStack {
-                        // Halo: wide, faint — the part the old
-                        // blurred shadow used to fake. Centered
-                        // on the card edge, so ~2.5pt spills
-                        // onto the background and ~2.5pt tints
-                        // the glass rim (inner glow).
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .stroke(
-                                LinearGradient(
-                                    colors: [
-                                        Color(red: 0.45, green: 0.78, blue: 1.0).opacity(0.20),
-                                        Color(red: 0.35, green: 0.65, blue: 1.0).opacity(0.08),
-                                        Color(red: 0.55, green: 0.85, blue: 1.0).opacity(0.15),
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: 5
-                            )
-                        // Core: the original bright edge stroke,
-                        // unchanged.
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .stroke(
-                                LinearGradient(
-                                    colors: [
-                                        Color(red: 0.45, green: 0.78, blue: 1.0).opacity(0.85),
-                                        Color(red: 0.35, green: 0.65, blue: 1.0).opacity(0.35),
-                                        Color(red: 0.55, green: 0.85, blue: 1.0).opacity(0.65),
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: 1.2
-                            )
-                    }
+            content.overlay {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(Self.edgeColor, lineWidth: 1.4)
                     .allowsHitTesting(false)
-                }
+                    // The glow itself never animates: no
+                    // inherited animation may re-raster it.
+                    .transaction { $0.animation = nil }
+            }
         } else {
             content
         }
@@ -240,6 +224,25 @@ enum WTTabBarClearance {
 /// The flag theme lives in accent colors/gradients only —
 /// no flag graphics anywhere in the UI.
 
+/// Wraps page content in a GlassEffectContainer on iOS 26
+/// (shared backdrop pass for many glass cards = the render
+/// path Apple recommends for multiple glass effects);
+/// identity on older iOS.
+private struct WTGlassContainer<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 8) { content() }
+        } else {
+            content()
+        }
+    }
+}
+
+private func wtGlassContainer<Content: View>(@ViewBuilder content: @escaping () -> Content) -> some View {
+    WTGlassContainer(content: content)
+}
+
 struct WTGlassPage<Content: View>: View {
     @EnvironmentObject private var lang: WTLangStore
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -268,6 +271,12 @@ struct WTGlassPage<Content: View>: View {
 
     var body: some View {
         ScrollView {
+          // SMOOTHNESS FIX: one GlassEffectContainer for the
+          // whole page stack (iOS 26) so the ~10-17 glass
+          // cards share one backdrop pass instead of each
+          // sampling independently. Spacing 8 < card gap 20,
+          // so cards never merge/blend. iOS <26: plain stack.
+          wtGlassContainer {
             VStack(alignment: .leading, spacing: 20) {
                 content()
 
@@ -286,6 +295,7 @@ struct WTGlassPage<Content: View>: View {
             // Render-only (`.visualEffect` + `.scaleEffect`),
             // so layout and scroll bounds never move.
             .wtScrollScaleEffect(enabled: scrollScaleEffect)
+          }
         }
         .background(Color(.systemGroupedBackground))
         // Named scroll space for the scale effect above;

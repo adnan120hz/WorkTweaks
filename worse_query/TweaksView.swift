@@ -1145,7 +1145,9 @@ struct TweaksView: View {
             // treatment on push (one motion for the whole
             // list — per-row reveal is deliberately not used
             // inside this LazyVStack, see WTMotion.swift).
-            .wtHeroDropIn(delay: 0.08)
+            // SMOOTHNESS FIX: no hero drop-in on the whole
+            // list (animated the entire glass-card column on
+            // every push).
         }
         .scrollIndicators(.hidden)
         .background(Color(.systemGroupedBackground))

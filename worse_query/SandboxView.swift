@@ -24,7 +24,10 @@ import SwiftUI
 // default).
 
 struct SandboxView: View {
-    @ObservedObject var console: Console
+    // Plain let, NOT @ObservedObject: log flushes (<=10x/s)
+    // must not re-render the whole Sandbox page. Only the
+    // extracted SandboxLogCard observes the console.
+    let console: Console
     @EnvironmentObject private var lang: WTLangStore
     @Environment(\.openURL) private var openURL
     /// Automatic update detection (fix round 10, Task H): the
@@ -412,7 +415,9 @@ struct SandboxView: View {
                     .animation(.wtMenu, value: tweaksUIVersion)
                     .animation(.wtMenu, value: soundEffectsEnabled)
                     .animation(.wtMenu, value: mascotsEnabled)
-                    .animation(.wtMenu, value: liquidGlassEnabled)
+                    // No animation on liquidGlassEnabled: toggling
+                    // swaps every card surface app-wide; animating
+                    // that swap re-rasters all glass+glow at once.
                 }
 
                 // Utility menus — each opens its own page.
@@ -612,32 +617,7 @@ struct SandboxView: View {
 
                 WTSectionCard(header: "Log", headerIcon: "terminal", glowEdge: true) {
                     VStack(alignment: .leading, spacing: 0) {
-                        ScrollViewReader { proxy in
-                            ScrollView {
-                                Text(console.output)
-                                    .font(.system(.footnote, design: .monospaced))
-                                    .textSelection(.enabled)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .id("bottom")
-                            }
-                            .frame(height: 240)
-                            .onChange(of: console.output) { _, _ in
-                                // Item 19: the follow-scroll uses
-                                // the short menu ease, not the
-                                // 0.65s intro spring — a new log
-                                // line arrives often, and stacking
-                                // a long spring per line would lag
-                                // behind the output.
-                                withAnimation(.wtMenu) {
-                                    proxy.scrollTo("bottom", anchor: .bottom)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.top, 10)
-                        .padding(.bottom, 6)
-
+                        SandboxLogCard(console: console)
                         Divider()
                             .padding(.leading, 14)
 
@@ -1011,5 +991,43 @@ struct LanguagePickerSheet: View {
                 }
             }
         }
+    }
+}
+
+
+// MARK: - Sandbox log card (isolated console observation)
+
+/// The ONLY Sandbox subview observing Console, so log
+/// flushes re-render this card alone — not the whole page
+/// of glass+glow cards (smoothness fix 2026-12-12). Shows
+/// a tail of the transcript; full log lives in the Log tab.
+/// Follow-scroll is unanimated (animated scrollTo per flush
+/// stole frames during operations).
+private struct SandboxLogCard: View {
+    @ObservedObject var console: Console
+
+    private var tail: String {
+        let out = console.output
+        guard out.count > 8000 else { return out }
+        return String(out.suffix(8000))
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                Text(tail)
+                    .font(.system(.footnote, design: .monospaced))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .id("bottom")
+            }
+            .frame(height: 240)
+            .onChange(of: console.output) { _, _ in
+                proxy.scrollTo("bottom", anchor: .bottom)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
     }
 }

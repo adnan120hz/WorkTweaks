@@ -144,21 +144,21 @@ enum SupportInfo {
     ]
 
     /// The device's marketing iOS version, e.g. "27.0.1".
-    static var deviceVersion: String {
-        UIDevice.current.systemVersion
-    }
+    static let deviceVersion: String = UIDevice.current.systemVersion
 
     /// The device's iOS build number, e.g. "24A446"
     /// (sysctl kern.osversion — the same string Apple's build
     /// train uses, so it can be matched against the allowlist).
-    static var deviceBuild: String {
+    // Cached: immutable per launch; was 2 sysctls per access,
+    // hit ~6x per Sandbox body render.
+    static let deviceBuild: String = {
         var size = 0
         sysctlbyname("kern.osversion", nil, &size, nil, 0)
         guard size > 0 else { return "" }
         var buffer = [CChar](repeating: 0, count: size)
         sysctlbyname("kern.osversion", &buffer, &size, nil, 0)
         return String(cString: buffer)
-    }
+    }()
 
     /// The allowlist entry matching this device, if any.
     /// iOS 17 builds match the Airlift table too (fix round 10,
@@ -181,7 +181,8 @@ enum SupportInfo {
     /// (21A5248v) to the last listed build (24C65, iOS 27.3
     /// RC). Builds outside it — older than iOS 17.0 or newer
     /// than 27.3 RC — still land on the unsupported screen.
-    static var matchedRelease: SupportedRelease? {
+    // Cached: linear scan of ~115 releases per access before.
+    static let matchedRelease: SupportedRelease? = {
         if let exact = supportedReleases.first(where: { $0.build == deviceBuild })
             ?? airliftIOS17Releases.first(where: { $0.build == deviceBuild }) {
             return exact
@@ -198,7 +199,7 @@ enum SupportInfo {
             releaseDate: "",
             partial: true
         )
-    }
+    }()
 
     /// Every build the app launches on — the main table plus
     /// the iOS 17 rows. License & Credits lists this table, so
