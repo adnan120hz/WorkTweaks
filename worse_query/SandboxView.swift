@@ -14,10 +14,65 @@ import SwiftUI
 // the same construction as the Tweaks tab — presentation only;
 // every control behaves exactly as before.
 
+// MARK: - Glowing card edge (Sandbox, 2026-12-12)
+//
+// Every Sandbox card/box keeps its 3D glass line look and gains
+// a neat light-blue glowing edge: a light-blue gradient stroke
+// plus a soft blue shadow glow. One reusable modifier so the
+// banner slides and every Sandbox section card match exactly.
+// Tasteful in light and dark mode — the stroke is a mid light
+// blue at partial opacity, never a saturated neon. WTSectionCard
+// (SharedUI.swift) applies it to its card surface when a call
+// site passes glowEdge: true; the banner slides apply it
+// directly with their larger corner radius.
+
+struct WTGlowEdge: ViewModifier {
+    var cornerRadius: CGFloat = 16
+    var enabled: Bool = true
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .overlay {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .stroke(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 0.45, green: 0.78, blue: 1.0).opacity(0.85),
+                                    Color(red: 0.35, green: 0.65, blue: 1.0).opacity(0.35),
+                                    Color(red: 0.55, green: 0.85, blue: 1.0).opacity(0.65),
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1.2
+                        )
+                        .allowsHitTesting(false)
+                }
+                .shadow(color: Color(red: 0.35, green: 0.72, blue: 1.0).opacity(0.35), radius: 8, x: 0, y: 0)
+                .shadow(color: Color(red: 0.35, green: 0.72, blue: 1.0).opacity(0.16), radius: 16, x: 0, y: 2)
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    /// Light-blue glowing edge (see WTGlowEdge above).
+    func wtGlowEdge(cornerRadius: CGFloat = 16) -> some View {
+        modifier(WTGlowEdge(cornerRadius: cornerRadius))
+    }
+}
+
 struct SandboxView: View {
     @ObservedObject var console: Console
     @EnvironmentObject private var lang: WTLangStore
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// Banner pager page (0 identity, 1 support, 2 features).
+    /// No auto-advance — the user swipes; page dots show where
+    /// they are.
+    @State private var bannerPage = 0
     /// Automatic update detection (fix round 10, Task H): the
     /// shared checker runs once per launch from RootView; this
     /// view only observes its result for the notice below.
@@ -59,9 +114,15 @@ struct SandboxView: View {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
     }
 
-    /// Translated support line under the app name, e.g.
-    /// "Supported iOS • iOS 27.0.1 (24A446)".
+    /// Translated support line for banner slide 2, e.g.
+    /// "Supported iOS • iOS 27.0.1 (24A446)". Potential is
+    /// checked FIRST: iOS 27.3 beta 2 / beta 3 / RC are also
+    /// isPartiallySupported (their rows stay partial for every
+    /// gate), but their label is "Potential Supported".
     private var supportLine: String {
+        if SupportInfo.isPotentialSupported {
+            return lang.tr("Potential Supported iOS • %@", SupportInfo.deviceSummary)
+        }
         if SupportInfo.isPartiallySupported {
             return lang.tr("Partially Supported iOS • %@", SupportInfo.deviceSummary)
         }
@@ -71,30 +132,66 @@ struct SandboxView: View {
         return lang.tr("Unsupported iOS • %@", SupportInfo.deviceSummary)
     }
 
-    /// Translated support value for the device-details rows.
+    /// Translated support value for the device card's Support
+    /// row. Potential first, same reason as supportLine.
     private var supportValue: String {
+        if SupportInfo.isPotentialSupported { return lang.tr("Potential Supported") }
         if SupportInfo.isPartiallySupported { return lang.tr("Partially Supported") }
         if SupportInfo.isSupported { return lang.tr("Supported") }
         return lang.tr("Unsupported")
     }
 
-    /// 3105-style top banner (2026-12-12): the Sandbox menu
-    /// opens with a full-width gradient store banner instead
-    /// of the plain text header — app icon, kicker, big
-    /// "WorkTweaks", version chip, language version label,
-    /// support line, device line (model + iOS version, the
-    /// same values the identity card's rows show), update
-    /// notice, and the Get Subscriptions / tier pill as a
-    /// white capsule in the banner's bottom row. The
-    /// iPhone-outline symbol at bottom-trailing is the
-    /// mascot (SF Symbol only, fix round 6 rule) and follows
-    /// the Mascots toggle. Everything the old header and the
-    /// identity card's top block showed lives here now; the
-    /// card below keeps device details, Language, and the
-    /// mascot row. Sandbox-only — WTPageHeader in
+    /// Slideable top banner (2026-12-12): a 3-slide pager
+    /// (swipe, page dots, no auto-advance) replacing the single
+    /// indigo/purple banner, which repeated the device card's
+    /// Model / iOS / Support facts. Each fact now lives once:
+    ///   slide 1 — identity + subscription only, in a light
+    ///     card matching the menu cards around it (adaptive
+    ///     system colors, dark-mode safe — no indigo/purple);
+    ///   slide 2 — iOS support status for this device plus the
+    ///     supported-range summary;
+    ///   slide 3 — headline feature showcase.
+    /// The device card below keeps the Model / iOS Version /
+    /// Build / Support detail rows and Language. All three
+    /// slides share one height and the light-blue glowing
+    /// edge (wtGlowEdge). Mascot clusters (Apple logo +
+    /// iPhone-outline SF Symbols only) follow the Mascots
+    /// toggle exactly. Sandbox-only — WTPageHeader in
     /// SharedUI.swift is untouched, so no other tab changes.
     private var sandboxBanner: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        TabView(selection: $bannerPage) {
+            bannerIdentitySlide.tag(0)
+            bannerSupportSlide.tag(1)
+            bannerFeaturesSlide.tag(2)
+        }
+        .tabViewStyle(.page(indexDisplayMode: .always))
+        // Dots sit on their own capsule so they stay visible
+        // on the light first slide as well as the gradients.
+        .indexViewStyle(.page(backgroundDisplayMode: .always))
+        .frame(height: bannerHeight)
+    }
+
+    /// One shared slide height, growing with Dynamic Type so
+    /// slide 2's range lines never clip at Large Text (the
+    /// pager needs a definite height; the slides themselves
+    /// are maxHeight: .infinity inside it).
+    private var bannerHeight: CGFloat {
+        if dynamicTypeSize >= .accessibility1 { return 460 }
+        if dynamicTypeSize >= .xxxLarge { return 360 }
+        if dynamicTypeSize >= .xxLarge { return 320 }
+        return 238
+    }
+
+    /// Slide 1: app icon, WorkTweaks name, version chip,
+    /// language version label, update notice, and the Get
+    /// Subscriptions / tier pill — on the same light card
+    /// surface as the menu cards around it
+    /// (secondarySystemGroupedBackground over the grouped page
+    /// background, primary/secondary text), so it follows the
+    /// surrounding colors in light AND dark mode. No support
+    /// or device lines here anymore (slide 2 / device card).
+    private var bannerIdentitySlide: some View {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
                 // The real icon artwork for the current
                 // language — the same PNGs as the home-screen
@@ -108,23 +205,23 @@ struct SandboxView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(Color.white.opacity(0.35), lineWidth: 1)
+                            .stroke(Color(.separator).opacity(0.6), lineWidth: 1)
                     }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("WORKTWEAKS • SANDBOX")
                         .font(.system(size: 11, weight: .semibold))
                         .tracking(1.5)
-                        .foregroundStyle(Color.white.opacity(0.75))
+                        .foregroundStyle(Color.accentColor)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     Text("WorkTweaks")
                         .font(.system(size: 30, weight: .bold))
-                        .foregroundStyle(Color.white)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                     Text(lang.language.versionLabel)
                         .font(.caption)
-                        .foregroundStyle(Color.white.opacity(0.8))
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
@@ -132,31 +229,15 @@ struct SandboxView: View {
                 // source the old identity card read.
                 Text("v\(appVersion)")
                     .font(.caption.weight(.bold))
-                    .foregroundStyle(Color.white)
+                    .foregroundStyle(.primary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.18), in: Capsule())
+                    .background(Color(.tertiarySystemGroupedBackground), in: Capsule())
                     .overlay {
                         Capsule()
-                            .stroke(Color.white.opacity(0.3), lineWidth: 1)
+                            .stroke(Color(.separator).opacity(0.6), lineWidth: 1)
                     }
             }
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .center, spacing: 6) {
-                    Image(systemName: SupportInfo.isSupported ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                    Text(supportLine)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                HStack(alignment: .center, spacing: 6) {
-                    Image(systemName: "iphone")
-                    Text("\(machineName()) • iOS \(SupportInfo.deviceVersion)")
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-            }
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(Color.white.opacity(0.92))
 
             // Update notice (fix round 10, Task H): shown
             // only when a newer release exists on GitHub.
@@ -175,12 +256,14 @@ struct SandboxView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color(red: 0.55, green: 0.95, blue: 0.65))
+                    .foregroundStyle(Color.green)
                 }
                 .buttonStyle(.plain)
             }
 
-            HStack(spacing: 10) {
+            Spacer(minLength: 0)
+
+            HStack(alignment: .bottom, spacing: 10) {
                 // The pill shows the active tier ("Plus" /
                 // "Pro", with a checkmark seal) when
                 // subscribed, otherwise "Get Subscriptions",
@@ -200,54 +283,224 @@ struct SandboxView: View {
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                    .foregroundStyle(Color(red: 0.16, green: 0.12, blue: 0.45))
+                    .foregroundStyle(Color.white)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .background(Color.white, in: Capsule())
-                    .shadow(color: Color.black.opacity(0.18), radius: 6, x: 0, y: 3)
+                    .background(Color.accentColor, in: Capsule())
+                    .shadow(color: Color(red: 0.35, green: 0.72, blue: 1.0).opacity(0.35), radius: 6, x: 0, y: 3)
                 }
                 .buttonStyle(.plain)
                 Spacer(minLength: 0)
-                if mascotsEnabled {
-                    Image(systemName: "iphone")
-                        .font(.system(size: 40, weight: .light))
-                        .foregroundStyle(Color.white.opacity(0.45))
-                }
+                // Mascot cluster, bottom-trailing: Apple logo
+                // + iPhone outlines, symbols only.
+                bannerMascots(color: Color.accentColor.opacity(0.65), large: true)
             }
         }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 18)
+        .padding(.top, 16)
+        // Room for the page dots below the pill row.
+        .padding(.bottom, 30)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background {
             ZStack {
+                // Light card surface matching the menu cards
+                // around the banner; adaptive, so dark mode
+                // gets the dark card, never a hardcoded white.
+                Color(.secondarySystemGroupedBackground)
+                // Faint light-blue wash tying the slide to the
+                // glowing edge — a tint, not a colored banner.
                 LinearGradient(
                     colors: [
-                        Color(red: 0.13, green: 0.10, blue: 0.42),
-                        Color(red: 0.10, green: 0.28, blue: 0.72),
-                        Color(red: 0.38, green: 0.18, blue: 0.78),
+                        Color(red: 0.45, green: 0.78, blue: 1.0).opacity(0.14),
+                        Color.clear,
                     ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
-                // Soft decorative glow, top-trailing.
-                Circle()
-                    .fill(Color.white.opacity(0.14))
-                    .frame(width: 190, height: 190)
-                    .blur(radius: 28)
-                    .offset(x: 120, y: -95)
-                // Smaller violet glow, bottom-leading.
-                Circle()
-                    .fill(Color(red: 0.62, green: 0.36, blue: 0.98).opacity(0.35))
-                    .frame(width: 130, height: 130)
-                    .blur(radius: 30)
-                    .offset(x: -110, y: 80)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(Color.white.opacity(0.18), lineWidth: 1)
+        .wtGlowEdge(cornerRadius: 24)
+        // Inset so the glow is not clipped by the pager page.
+        .padding(.horizontal, 4)
+        .padding(.vertical, 4)
+    }
+
+    /// Slide 2: iOS support info — this device's support
+    /// status (supportLine) and the supported-range summary,
+    /// reusing SupportInfo's ranges. Blue/teal gradient (a
+    /// different color from slide 1 is fine here). The
+    /// potential range and, on a potential device, the status
+    /// line itself render in pale green.
+    private var bannerSupportSlide: some View {
+        // Fixed pale green for this dark gradient: the adaptive
+        // wtPotentialSupported would resolve to its darker
+        // light-mode value here and lose contrast.
+        let paleGreen = Color(red: 0.68, green: 0.92, blue: 0.72)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                Text(lang.tr("Supported iOS Versions"))
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(Color.white)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                bannerMascots(color: Color.white.opacity(0.55), large: false)
+            }
+
+            HStack(alignment: .center, spacing: 6) {
+                Image(systemName: SupportInfo.isSupported ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                Text(supportLine)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(SupportInfo.isPotentialSupported ? paleGreen : Color.white)
+
+            VStack(alignment: .leading, spacing: 5) {
+                bannerRangeLine(
+                    systemImage: "checkmark.circle.fill",
+                    text: lang.tr("Full support: iOS 27.0 beta 1–27.3 beta 1"),
+                    color: Color.white.opacity(0.88)
+                )
+                bannerRangeLine(
+                    systemImage: "circle.lefthalf.filled",
+                    text: lang.tr("Partially Supported: iOS 17, 18 and 26 — App Data & Airlift"),
+                    color: Color.white.opacity(0.88)
+                )
+                bannerRangeLine(
+                    systemImage: "sparkles",
+                    text: lang.tr("Potential Supported: iOS 27.3 beta 2, beta 3 and RC — partial restore, App Data may work"),
+                    color: paleGreen
+                )
+            }
+            Spacer(minLength: 0)
         }
-        .shadow(color: Color(red: 0.16, green: 0.12, blue: 0.45).opacity(0.35), radius: 16, x: 0, y: 8)
+        .padding(.horizontal, 18)
+        .padding(.top, 16)
+        .padding(.bottom, 30)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.03, green: 0.42, blue: 0.52),
+                    Color(red: 0.05, green: 0.34, blue: 0.74),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .wtGlowEdge(cornerRadius: 24)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 4)
+    }
+
+    /// One supported-range line on banner slide 2.
+    private func bannerRangeLine(systemImage: String, text: String, color: Color) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: systemImage)
+                .font(.caption.weight(.semibold))
+                .padding(.top, 1)
+            Text(text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.caption.weight(.medium))
+        .foregroundStyle(color)
+    }
+
+    /// Slide 3: headline feature showcase — existing
+    /// localized feature names with their menu SF Symbols,
+    /// on an emerald gradient. Showcase only: the rows are
+    /// not buttons, the real menus stay below.
+    private var bannerFeaturesSlide: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 10) {
+                Text(lang.tr("Features"))
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(Color.white)
+                Spacer(minLength: 0)
+                bannerMascots(color: Color.white.opacity(0.55), large: false)
+            }
+
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 8),
+                    GridItem(.flexible(), spacing: 8),
+                ],
+                spacing: 8
+            ) {
+                bannerFeatureChip(systemImage: "slider.horizontal.3", title: lang.tr("Tweaks"))
+                bannerFeatureChip(systemImage: "cpu.fill", title: lang.tr("Daemons"))
+                bannerFeatureChip(systemImage: "shippingbox.fill", title: lang.tr("Deploy Package"))
+                bannerFeatureChip(systemImage: "person.2.fill", title: lang.tr("Community"))
+                bannerFeatureChip(systemImage: "folder.fill", title: lang.tr("App Data"))
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 16)
+        .padding(.bottom, 30)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.04, green: 0.50, blue: 0.36),
+                    Color(red: 0.03, green: 0.38, blue: 0.48),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .wtGlowEdge(cornerRadius: 24)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 4)
+    }
+
+    /// One feature chip on banner slide 3.
+    private func bannerFeatureChip(systemImage: String, title: String) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: systemImage)
+                .font(.subheadline.weight(.semibold))
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(Color.white)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .background(Color.white.opacity(0.16), in: Capsule())
+        .overlay {
+            Capsule()
+                .stroke(Color.white.opacity(0.25), lineWidth: 1)
+        }
+    }
+
+    /// Mascot cluster for a banner slide: several Apple-logo
+    /// + iPhone-outline SF Symbols (symbols only, never
+    /// photos), slightly overlapping on one baseline.
+    /// Decoration only, hidden entirely when the Mascots
+    /// toggle is off — same switch as every other mascot.
+    @ViewBuilder
+    private func bannerMascots(color: Color, large: Bool) -> some View {
+        if mascotsEnabled {
+            HStack(alignment: .bottom, spacing: large ? -5 : -4) {
+                Image(systemName: "apple.logo")
+                    .font(.system(size: large ? 24 : 18, weight: .medium))
+                Image(systemName: "iphone.gen1")
+                    .font(.system(size: large ? 30 : 22, weight: .light))
+                Image(systemName: "iphone")
+                    .font(.system(size: large ? 38 : 27, weight: .light))
+                if large {
+                    Image(systemName: "apple.logo")
+                        .font(.system(size: 18, weight: .medium))
+                }
+            }
+            .foregroundStyle(color)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
     }
 
     var body: some View {
@@ -258,12 +511,10 @@ struct SandboxView: View {
             // WTScrollScaleEffect). Motion only — no layout,
             // content, or wording change.
             WTGlassPage(scrollScaleEffect: true) {
-                // 3105-style top banner (2026-12-12): gradient
-                // store banner carrying the icon, app name,
-                // version chip, support/device lines, update
-                // notice, and the subscription pill. Reuses
-                // existing strings only, so the banner adds no
-                // new translation keys. Sandbox-only;
+                // Slideable top banner (2026-12-12): 3 slides —
+                // identity + subscription (light card), iOS
+                // support status, feature showcase — with page
+                // dots and the glowing edge. Sandbox-only;
                 // WTPageHeader in SharedUI.swift is untouched.
                 // Item 19: same top drop-in as WTPageHeader
                 // (fix round 9, item 7: the menu-switch
@@ -271,12 +522,12 @@ struct SandboxView: View {
                 // page, never the scroll).
                 sandboxBanner.wtMenuTopDropIn()
 
-                // Device card: the identity block (icon, name,
-                // version, support line, update notice) moved
-                // into the banner above (2026-12-12); this card
-                // keeps the device details, the language picker
-                // row, and the mascot row, unchanged.
-                WTSectionCard {
+                // Device card: the device detail rows live
+                // here and only here (banner slide 1 is
+                // identity + subscription, slide 2 is the
+                // support status summary) — plus the language
+                // picker row and the mascot row, unchanged.
+                WTSectionCard(glowEdge: true) {
                     VStack(alignment: .leading, spacing: 0) {
                         // Compact device details, from the same data
                         // the support gate already computes. Rows
@@ -287,7 +538,14 @@ struct SandboxView: View {
                             deviceInfoRow(lang.tr("Model"), machineName())
                             deviceInfoRow(lang.tr("iOS Version"), SupportInfo.deviceVersion)
                             deviceInfoRow(lang.tr("Build"), SupportInfo.deviceBuild)
-                            deviceInfoRow(lang.tr("Support"), supportValue)
+                            deviceInfoRow(
+                                lang.tr("Support"),
+                                supportValue,
+                                // Potential Supported reads in
+                                // faded green; every other status
+                                // keeps the plain value color.
+                                valueColor: SupportInfo.isPotentialSupported ? Color.wtPotentialSupported : nil
+                            )
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
@@ -345,7 +603,7 @@ struct SandboxView: View {
                 // lock icon outside iOS 27.0 dev beta 1 –
                 // 27.3 beta 1 — the Tweaks tab shows its locked
                 // page there instead of the menus.
-                WTSectionCard(header: lang.tr("Tweaks"), headerIcon: SupportInfo.tweaksMenuUnlocked ? "slider.horizontal.3" : "lock.fill") {
+                WTSectionCard(header: lang.tr("Tweaks"), headerIcon: SupportInfo.tweaksMenuUnlocked ? "slider.horizontal.3" : "lock.fill", glowEdge: true) {
                     VStack(alignment: .leading, spacing: 6) {
                         Toggle(lang.tr("Start Tweaks Feature"), isOn: $tweaksEnabled)
                             .font(.subheadline.weight(.semibold))
@@ -426,7 +684,7 @@ struct SandboxView: View {
                 // Utility menus — each opens its own page.
                 // v7.0: grouped into labeled sections instead
                 // of one long list; every row is still here.
-                WTSectionCard(header: lang.tr("System"), headerIcon: "gearshape") {
+                WTSectionCard(header: lang.tr("System"), headerIcon: "gearshape", glowEdge: true) {
                     VStack(alignment: .leading, spacing: 0) {
                         utilityRow("Sandbox Escape", systemImage: "lock.open") {
                             SandboxEscapePage(path: $path, sandboxHandle: $sandboxHandle)
@@ -442,7 +700,7 @@ struct SandboxView: View {
                     }
                 }
 
-                WTSectionCard(header: lang.tr("Media"), headerIcon: "photo") {
+                WTSectionCard(header: lang.tr("Media"), headerIcon: "photo", glowEdge: true) {
                     VStack(alignment: .leading, spacing: 0) {
                         HStack(spacing: 10) {
                             RowIcon(systemImage: "externaldrive.fill")
@@ -474,7 +732,7 @@ struct SandboxView: View {
                     }
                 }
 
-                WTSectionCard(header: lang.tr("v8.0 Feature"), headerIcon: "arrow.triangle.2.circlepath") {
+                WTSectionCard(header: lang.tr("v8.0 Feature"), headerIcon: "arrow.triangle.2.circlepath", glowEdge: true) {
                     VStack(alignment: .leading, spacing: 0) {
                         highRiskUtilityRow(lang.tr("Disable Thermal"), systemImage: "thermometer") {
                             DisableThermalView()
@@ -532,7 +790,7 @@ struct SandboxView: View {
                     }
                 }
 
-                WTSectionCard(header: lang.tr("v9.0 Feature"), headerIcon: "arrow.triangle.2.circlepath") {
+                WTSectionCard(header: lang.tr("v9.0 Feature"), headerIcon: "arrow.triangle.2.circlepath", glowEdge: true) {
                     VStack(alignment: .leading, spacing: 0) {
                         // No HIGH RISK badge on this row (same
                         // treatment as the Disable OTA menu
@@ -544,7 +802,7 @@ struct SandboxView: View {
                     }
                 }
 
-                WTSectionCard(header: lang.tr("Diagnostics"), headerIcon: "stethoscope") {
+                WTSectionCard(header: lang.tr("Diagnostics"), headerIcon: "stethoscope", glowEdge: true) {
                     VStack(alignment: .leading, spacing: 0) {
                         utilityRow("Battery & Thermal", systemImage: "battery.100") {
                             BatteryDiagnosticsView()
@@ -560,7 +818,7 @@ struct SandboxView: View {
                     }
                 }
 
-                WTSectionCard(header: lang.tr("Files & Sharing"), headerIcon: "folder") {
+                WTSectionCard(header: lang.tr("Files & Sharing"), headerIcon: "folder", glowEdge: true) {
                     VStack(alignment: .leading, spacing: 0) {
                         utilityRow(lang.tr("App Data"), systemImage: "folder") {
                             AppDataView()
@@ -597,7 +855,7 @@ struct SandboxView: View {
                 }
 
 
-                WTSectionCard(header: lang.tr("Pairing & Airlift"), headerIcon: "airplane") {
+                WTSectionCard(header: lang.tr("Pairing & Airlift"), headerIcon: "airplane", glowEdge: true) {
                     VStack(alignment: .leading, spacing: 0) {
                         // Fix round 10, item 1: the built-in VPN
                         // menu is deleted — it needed a paid
@@ -618,7 +876,7 @@ struct SandboxView: View {
                     }
                 }
 
-                WTSectionCard(header: "Log", headerIcon: "terminal") {
+                WTSectionCard(header: "Log", headerIcon: "terminal", glowEdge: true) {
                     VStack(alignment: .leading, spacing: 0) {
                         ScrollViewReader { proxy in
                             ScrollView {
@@ -744,7 +1002,7 @@ struct SandboxView: View {
 
     /// One label/value line of the identity card's device-details
     /// block.
-    private func deviceInfoRow(_ label: String, _ value: String) -> some View {
+    private func deviceInfoRow(_ label: String, _ value: String, valueColor: Color? = nil) -> some View {
         HStack(alignment: .top) {
             Text(label)
                 .foregroundStyle(.secondary)
@@ -754,6 +1012,8 @@ struct SandboxView: View {
                 // truncating at Large Text.
                 .fixedSize(horizontal: false, vertical: true)
                 .multilineTextAlignment(.trailing)
+                .foregroundStyle(valueColor ?? Color.primary)
+                .fontWeight(valueColor == nil ? .regular : .semibold)
         }
         .font(.caption)
     }
@@ -775,7 +1035,7 @@ struct SandboxEscapePage: View {
 
     var body: some View {
         WTGlassPage {
-            WTSectionCard(header: lang.tr("Target Path")) {
+            WTSectionCard(header: lang.tr("Target Path"), glowEdge: true) {
                 TextField(lang.tr("Target"), text: $path)
                     .disabled(isConsumed)
                     .disableAutocorrection(true)
@@ -785,7 +1045,7 @@ struct SandboxEscapePage: View {
             }
             .wtMenuTopDropIn()
 
-            WTSectionCard(header: lang.tr("Escape")) {
+            WTSectionCard(header: lang.tr("Escape"), glowEdge: true) {
                 VStack(alignment: .leading, spacing: 0) {
                     Button {
                         sandboxHandle = consumeExtension(path)
@@ -820,7 +1080,7 @@ struct SandboxEscapePage: View {
                 .animation(.wtMenu, value: isConsumed)
             }
 
-            WTSectionCard(header: lang.tr("Utilities")) {
+            WTSectionCard(header: lang.tr("Utilities"), glowEdge: true) {
                 ShareLink(item: URL(fileURLWithPath: path)) {
                     Label(lang.tr("Share Contents"), systemImage: "square.and.arrow.up")
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -846,7 +1106,7 @@ struct PathEnumerationPage: View {
 
     var body: some View {
         WTGlassPage {
-            WTSectionCard(header: lang.tr("Enumeration")) {
+            WTSectionCard(header: lang.tr("Enumeration"), glowEdge: true) {
                 VStack(alignment: .leading, spacing: 0) {
                     // Reliable, but insanely slow
                     Button {
@@ -894,7 +1154,7 @@ struct AppGroupPage: View {
 
     var body: some View {
         WTGlassPage {
-            WTSectionCard(header: "App Group", footer: lang.tr("Error -1 means the signed app cannot access its App Group container. Diagnostics reads the groups from your signed provisioning profile and probes them all. If it reports no signed groups, the IPA was signed without an App Group and must be re-signed with one — no name typed here can fix that.")) {
+            WTSectionCard(header: "App Group", footer: lang.tr("Error -1 means the signed app cannot access its App Group container. Diagnostics reads the groups from your signed provisioning profile and probes them all. If it reports no signed groups, the IPA was signed without an App Group and must be re-signed with one — no name typed here can fix that."), glowEdge: true) {
                 VStack(alignment: .leading, spacing: 0) {
                     TextField("App Group ID", text: $groupText)
                         .disableAutocorrection(true)

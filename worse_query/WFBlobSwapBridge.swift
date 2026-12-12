@@ -17,6 +17,20 @@ import Foundation
 ///   jadi setelah fungsi ini selesai proses kita punya aksesnya.
 /// - `bs_grant` tidak mengembalikan nilai, jadi sukses/gagal ditentukan
 ///   dari apakah target benar-benar bisa dibaca setelah grant.
+/// Hasil grant yang bisa dibedakan caller, supaya kegagalan
+/// tidak pernah diam: path di luar wilayah BlobSwap beda
+/// penyebabnya dengan grant yang ditolak sistem, dan UI
+/// harus bisa bilang yang mana.
+enum WFGrantOutcome {
+    /// Target bisa dibaca setelah grant.
+    case granted
+    /// Path di luar Media/Containers — grant tidak pernah
+    /// diminta ke sistem.
+    case unsupportedPath
+    /// Grant diminta, tapi target tetap tidak bisa dibaca.
+    case denied
+}
+
 enum WFBlobSwap {
     static let mediaRoot = "/private/var/mobile/Media"
     static let containersRoot = "/private/var/mobile/Containers"
@@ -37,6 +51,14 @@ enum WFBlobSwap {
     /// setelah grant.
     @discardableResult
     static func grant(path: String) async -> Bool {
+        await grantDetailed(path: path) == .granted
+    }
+
+    /// Sama seperti `grant(path:)`, tapi mengembalikan alasan
+    /// kegagalannya. UI yang menampilkan error ke user wajib
+    /// pakai varian ini — Bool saja membuat kegagalan grant
+    /// tidak bisa dibedakan dari folder kosong.
+    static func grantDetailed(path: String) async -> WFGrantOutcome {
         await withCheckedContinuation { continuation in
             queue.async {
                 continuation.resume(returning: grantOnQueue(path: path))
@@ -49,22 +71,22 @@ enum WFBlobSwap {
     /// or from the bridge queue itself.
     @discardableResult
     static func grantBlocking(path: String) -> Bool {
-        queue.sync { grantOnQueue(path: path) }
+        queue.sync { grantOnQueue(path: path) } == .granted
     }
 
     /// Runs on the serial bridge queue only.
-    private static func grantOnQueue(path: String) -> Bool {
+    private static func grantOnQueue(path: String) -> WFGrantOutcome {
         let target = grantTarget(for: path)
 
         guard isSupported(path: target) else {
             print("[BlobSwap] ❌ FAILED — path di luar Media/Containers, grant dilewati: \(path)")
-            return false
+            return .unsupportedPath
         }
 
         if let cached = grantedRoots.first(where: { target == $0 || target.hasPrefix($0 + "/") }),
            FileManager.default.isReadableFile(atPath: target) {
             print("[BlobSwap] ⏭ SKIPPED — sudah ter-grant lewat \(cached)")
-            return true
+            return .granted
         }
 
         let readableBefore = FileManager.default.isReadableFile(atPath: target)
@@ -87,7 +109,7 @@ enum WFBlobSwap {
         } else {
             print("[BlobSwap] GAGAL mendapatkan akses: \(target) (\(duration)s). Cek log (bs) di atas untuk penyebabnya.")
         }
-        return readableAfter
+        return readableAfter ? .granted : .denied
     }
 
     private static func grantTarget(for rawPath: String) -> String {

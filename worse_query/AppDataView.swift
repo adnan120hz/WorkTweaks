@@ -1,32 +1,276 @@
 import SwiftUI
 
-// MARK: - App Data page (WorkFile port)
+// MARK: - App Data page (three methods)
 //
-// The App Data screen is WorkFile's file browser: Quick
-// Access roots (Media, App Groups, App Data) plus a manual
-// path entry, navigating into WFFileBrowserView and viewing
-// files with WFFileViewer. Access is granted per folder via
-// BlobSwap (WFBlobSwap / bs_grant), exactly as in WorkFile.
+// App Data has three independent ways to reach app
+// containers, and this container page is where the user
+// picks one — tapping App Data always lands here first,
+// never straight inside a method:
 //
-// This view is pushed inside WorkTweaks' existing
-// NavigationStacks, so there is no TabView here; the
-// value-based navigation destination WorkFile registered at
-// its stack root is registered on this view instead, keyed
-// by WFBrowserPath (not String, so it cannot collide with
-// any other destination in the host stack).
+//   Normal Method   — the v8.0 page: pathleak scan through
+//                     the worse_query escape.
+//                     iOS 26.0 – 27.3 beta 1 only.
+//   WorkFile Method — the WorkFile browser: Quick Access
+//                     roots (Media, App Groups, App Data)
+//                     plus a manual path, access granted
+//                     per folder via BlobSwap. No escape
+//                     needed, so it can work on iOS 27.3
+//                     beta 2 / 3 / RC too.
+//   Airlift Method  — the v8.0 page forced to its Airlift
+//                     scan: one container per bundle ID over
+//                     the pairing + VPN tunnel.
+//                     iOS 17 / 18 / 26 / 27 (27 up to
+//                     27.2 beta 2), pairing file + VPN needed.
+//
+// Each method keeps its own scan system and its own results
+// (AppDataV8View filters the shared manager per method; the
+// WorkFile browser lists through its own BlobSwap grants),
+// so switching methods never shows another method's list as
+// its own. A method that cannot run on this iOS shows an
+// explanation card here instead of a scan that is known to
+// fail. The selected method persists in UserDefaults
+// ("wt.appDataMethod"); the first visit defaults to Normal
+// where the escape works, otherwise WorkFile (the only
+// method with no version gate).
 
-/// Navigation value for one folder in the WorkFile browser.
-struct WFBrowserPath: Hashable, Identifiable {
-    let path: String
-    var id: String { path }
+enum AppDataMethod: String, CaseIterable, Identifiable {
+    case normal
+    case workFile
+    case airlift
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .normal: return "internaldrive"
+        case .workFile: return "folder"
+        case .airlift: return "paperplane"
+        }
+    }
+
+    /// English source string; translated through tr().
+    var titleKey: String {
+        switch self {
+        case .normal: return "Normal Method"
+        case .workFile: return "WorkFile Method"
+        case .airlift: return "Airlift Method"
+        }
+    }
+
+    /// One honest line about how this method reaches
+    /// containers and what it needs. English source string;
+    /// translated through tr().
+    var descriptionKey: String {
+        switch self {
+        case .normal:
+            return "Scans every app container on this iPhone through the worse_query escape. Works on iOS 26.0 – 27.3 beta 1."
+        case .workFile:
+            return "Browses Media, App Groups and App Data folders with a BlobSwap grant per folder. No escape needed, so it can work on iOS 27.3 beta 2 / 3 / RC too."
+        case .airlift:
+            return "Resolves one app container at a time by bundle ID over the pairing + VPN tunnel. Needs the pairing file and the VPN connected. iOS 17 / 18 / 26 / 27, iOS 27 up to 27.2 beta 2."
+        }
+    }
+
+    /// Why this method cannot run on this iOS, or nil when it
+    /// can. WorkFile has no version gate — its grant either
+    /// works on the device or fails honestly in the browser.
+    /// English source string; translated through tr().
+    var unavailableReasonKey: String? {
+        switch self {
+        case .normal:
+            switch SupportInfo.normalDeployGate {
+            case .available:
+                return nil
+            case .belowMinimum:
+                return "Normal Method needs iOS 26.0 or later — the escape does not exist on this iOS. Try Airlift Method or WorkFile Method instead."
+            case .aboveMaximum:
+                return "Normal Method is blocked on this iOS: worse_query is patched in iOS 27.3 beta 2, so the escape scan cannot run. Try WorkFile Method instead."
+            case .unknownBuild:
+                return "Could not read this iPhone's iOS build number, so Normal Method cannot check whether the escape works here. Try WorkFile Method instead."
+            }
+        case .airlift:
+            switch SupportInfo.airliftDeployGate {
+            case .available:
+                return nil
+            case .belowMinimum:
+                return "Airlift Method needs iOS 17 or later. Try WorkFile Method instead."
+            case .aboveMaximum:
+                return "Airlift Method is blocked above iOS 27.2 beta 2 on this iOS. Try WorkFile Method instead."
+            case .unknownBuild:
+                return "Could not read this iPhone's iOS build number, so Airlift Method cannot check whether it works here. Try WorkFile Method instead."
+            }
+        case .workFile:
+            return nil
+        }
+    }
 }
 
 struct AppDataView: View {
+    @EnvironmentObject private var wtLang: WTLangStore
+    @AppStorage("wt.appDataMethod") private var storedMethod = ""
+
+    /// The selected method. Before the user ever picks one
+    /// (empty stored value) the default is Normal where the
+    /// escape works, otherwise WorkFile. The picker is shown
+    /// either way — the default only decides which method's
+    /// page is under it.
+    private var method: AppDataMethod {
+        if let stored = AppDataMethod(rawValue: storedMethod) {
+            return stored
+        }
+        return SupportInfo.normalDeployAvailable ? .normal : .workFile
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            methodPicker
+            methodDescription
+            Divider()
+            methodContent
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle(wtLang.tr("App Data"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    // MARK: Picker + description
+
+    private var methodPicker: some View {
+        HStack(spacing: 8) {
+            ForEach(AppDataMethod.allCases) { candidate in
+                Button {
+                    SoundEffects.playTap()
+                    storedMethod = candidate.rawValue
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: candidate.icon)
+                            .font(.body)
+                        Text(wtLang.tr(candidate.titleKey))
+                            .font(.caption.weight(.semibold))
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if candidate.unavailableReasonKey != nil {
+                            Text(wtLang.tr("Not on this iOS"))
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(candidate == method
+                                  ? Color.accentColor.opacity(0.18)
+                                  : Color(.secondarySystemGroupedBackground))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(candidate == method ? Color.accentColor : Color.clear,
+                                    lineWidth: 1.5)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(candidate == method ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+    }
+
+    private var methodDescription: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(wtLang.tr(method.descriptionKey))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let reasonKey = method.unavailableReasonKey {
+                Label(wtLang.tr(reasonKey), systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
+    }
+
+    // MARK: Method pages
+
+    @ViewBuilder
+    private var methodContent: some View {
+        if method.unavailableReasonKey != nil {
+            // Known-blocked on this iOS: the explanation above
+            // is the whole page. No scan is started, so there
+            // is no broken/empty result to misread.
+            unavailableCard
+        } else {
+            switch method {
+            case .normal:
+                AppDataV8View(forcedMethod: .normal)
+            case .workFile:
+                AppDataWorkFileView()
+            case .airlift:
+                AppDataV8View(forcedMethod: .airlift)
+            }
+        }
+    }
+
+    private var unavailableCard: some View {
+        ScrollView {
+            WTSectionCard {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(wtLang.tr("%@ is not available on this iOS (%@).",
+                                     wtLang.tr(method.titleKey),
+                                     SupportInfo.deviceSummary),
+                          systemImage: "lock.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(wtLang.tr("Nothing was scanned and nothing was changed. Pick another method above — each method reaches containers a different way, so one being blocked does not block the others."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            }
+            .padding(16)
+        }
+    }
+}
+
+// MARK: - WorkFile method page
+//
+// The WorkFile file browser: Quick Access roots (Media, App
+// Groups, App Data) plus a manual path entry, navigating
+// into WFFileBrowserView and viewing files with
+// WFFileViewer. Access is granted per folder via BlobSwap
+// (WFBlobSwap / bs_grant), exactly as in WorkFile.
+//
+// Navigation uses destination-style NavigationLinks, like
+// the rest of the app. The previous value-based links
+// (NavigationLink(value: WFBrowserPath) with TWO
+// navigationDestination registrations for the same type —
+// `for:` and `item:` — on this page) are gone: duplicate
+// destination registration for one type is undefined in
+// SwiftUI and matches the device report (tap only
+// highlights / pushes then immediately pops, with no error
+// shown). Destination-style links need no registration, so
+// a tap always pushes the browser, and the browser itself
+// reports grant/listing failures on screen.
+
+struct AppDataWorkFileView: View {
+    @EnvironmentObject private var wtLang: WTLangStore
     @State private var manualPath = ""
     @State private var manualPathError: String?
-    @State private var goToPath: WFBrowserPath?
+    @State private var manualDestination = ""
+    @State private var showManualDestination = false
 
-    private let roots: [(title: String, subtitle: String, path: String, icon: String)] = [
+    private let roots: [(titleKey: String, subtitle: String, path: String, icon: String)] = [
         ("Media (Photos/Music)", "/private/var/mobile/Media",
          "/private/var/mobile/Media", "photo.on.rectangle"),
         ("App Groups", "Containers/Shared/AppGroup",
@@ -38,12 +282,13 @@ struct AppDataView: View {
     var body: some View {
         List {
             Section {
-
                 ForEach(roots, id: \.path) { root in
-                    NavigationLink(value: WFBrowserPath(path: root.path)) {
+                    NavigationLink {
+                        WFFileBrowserView(path: root.path)
+                    } label: {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(root.title)
+                                Text(wtLang.tr(root.titleKey))
                                 Text(root.subtitle)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
@@ -54,9 +299,9 @@ struct AppDataView: View {
                     }
                 }
             } header: {
-                Text("Quick Access (BlobSwap)")
+                Text(wtLang.tr("Quick Access (BlobSwap)"))
             } footer: {
-                Text("Folder Bundle/Application dikunci oleh sistem dan tidak dapat diakses.")
+                Text(wtLang.tr("The Bundle/Application folder is locked by the system and cannot be accessed."))
             }
 
             Section {
@@ -65,34 +310,35 @@ struct AppDataView: View {
                     .disableAutocorrection(true)
                     .font(.system(.footnote, design: .monospaced))
 
-                Button("Open Path") {
+                Button(wtLang.tr("Open Path")) {
                     let path = manualPath.trimmingCharacters(in: .whitespacesAndNewlines)
                     if WFBlobSwap.isSupported(path: path) {
                         manualPathError = nil
-                        goToPath = WFBrowserPath(path: path)
+                        manualDestination = path
+                        showManualDestination = true
                     } else {
-                        manualPathError = "Path harus di dalam /private/var/mobile/Media atau /private/var/mobile/Containers/..."
+                        manualPathError = wtLang.tr("WorkFile Method can only open paths inside /private/var/mobile/Media or /private/var/mobile/Containers/... — this path is outside both, so no grant was requested.")
                     }
                 }
                 .disabled(manualPath.trimmingCharacters(in: .whitespaces).isEmpty)
 
                 if let manualPathError {
-                    Text(manualPathError)
+                    Label(manualPathError, systemImage: "exclamationmark.triangle.fill")
                         .font(.footnote)
                         .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             } header: {
-                Text("Go to Path")
+                Text(wtLang.tr("Go to Path"))
             } footer: {
-                Text("BlobSwap hanya bisa memberikan akses ke Media dan Containers.")
+                Text(wtLang.tr("BlobSwap can only grant access to Media and Containers."))
             }
         }
-        .navigationTitle("App Data")
-        .navigationDestination(for: WFBrowserPath.self) { target in
-            WFFileBrowserView(path: target.path)
-        }
-        .navigationDestination(item: $goToPath) { target in
-            WFFileBrowserView(path: target.path)
-        }
+        .background(
+            NavigationLink(destination: WFFileBrowserView(path: manualDestination),
+                           isActive: $showManualDestination) {
+                EmptyView()
+            }
+        )
     }
 }

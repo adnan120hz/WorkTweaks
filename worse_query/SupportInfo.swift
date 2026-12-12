@@ -30,7 +30,22 @@ struct SupportedRelease: Identifiable {
     /// and so are iOS 27.3 Beta 2, Beta 3 and RC (fix round 3,
     /// item 26 — worse_query is patched in 27.3 beta 2, so beta 2 and
     /// later cannot be fully supported; beta 1 is fully supported).
+    /// The 27.3 Beta 2 / Beta 3 / RC rows keep partial == true (every
+    /// gate below reads it exactly as before) but are LABELLED
+    /// "Potential Supported" — see isPotentialSupported.
     let partial: Bool
+
+    /// iOS 27.3 Beta 2 / Beta 3 / RC only: shown as "Potential
+    /// Supported" in faded green (2026-12-12) because the WorkFile
+    /// App Data method can work on these builds even though
+    /// worse_query is patched there. Label only — this flag
+    /// changes no gate: tweaksMenuUnlocked, the Deploy gates and
+    /// isPartiallySupported all behave exactly as before, and UI
+    /// checks this BEFORE isPartiallySupported when picking a
+    /// status label.
+    var isPotentialSupported: Bool {
+        SupportInfo.potentialSupportedBuilds.contains(build)
+    }
 
     var id: String { build }
 
@@ -51,7 +66,8 @@ enum SupportInfo {
     /// Airlift only. iOS 27 is fully supported up to 27.2.1 and
     /// 27.3 Beta 1; iOS 27.3 Beta 2, Beta 3 and RC are partially
     /// supported too (fix round 3, item 26 — worse_query is patched
-    /// in 27.3 beta 2).
+    /// in 27.3 beta 2), labelled "Potential Supported" since
+    /// 2026-12-12 (the WorkFile App Data method can work there).
     static let supportedReleases: [SupportedRelease] = [
         SupportedRelease(version: "iOS 18.0 Beta 1", build: "22A5282m", notes: "Developer Beta 1", releaseDate: "June 10, 2024", partial: true),
         SupportedRelease(version: "iOS 18.0 Beta 2", build: "22A5297f", notes: "Developer Beta 2 / Public Beta 1", releaseDate: "June 24, 2024", partial: true),
@@ -100,8 +116,9 @@ enum SupportInfo {
         SupportedRelease(version: "iOS 27.2", build: "24B119", notes: "Final Release", releaseDate: "October 26, 2026"),
         SupportedRelease(version: "iOS 27.2.1", build: "24B156", notes: "Bug Fix Patch", releaseDate: ""),
         SupportedRelease(version: "iOS 27.3 Beta 1", build: "24C5037i", notes: "Developer + Public Beta", releaseDate: "November 3, 2026"),
-        // iOS 27.3 Beta 2, Beta 3 and RC — partially supported
-        // (fix round 3, item 26). Builds are the user's list, in
+        // iOS 27.3 Beta 2, Beta 3 and RC — partially supported,
+        // labelled "Potential Supported" (2026-12-12; partial stays
+        // true so no gate changes). Builds are the user's list, in
         // order: 24C5049d is Beta 2 (worse_query patched here),
         // 24C5049f is Beta 3, 24C5058a and 24C65 are the RC group.
         // The exact RC sub-label for 24C65 is unverified, so both
@@ -112,6 +129,18 @@ enum SupportInfo {
         SupportedRelease(version: "iOS 27.3 Beta 3", build: "24C5049f", notes: "Developer Beta 3", releaseDate: "", partial: true),
         SupportedRelease(version: "iOS 27.3 RC", build: "24C5058a", notes: "Release Candidate", releaseDate: "", partial: true),
         SupportedRelease(version: "iOS 27.3 RC", build: "24C65", notes: "Release Candidate", releaseDate: "", partial: true),
+    ]
+
+    /// The builds labelled "Potential Supported": iOS 27.3
+    /// Beta 2 (24C5049d), Beta 3 (24C5049f) and RC (24C5058a,
+    /// 24C65). worse_query is patched from beta 2, so these can
+    /// never be fully supported, but the WorkFile App Data
+    /// method can work there — hence "potential", in faded
+    /// green, instead of the orange partial label. Exact build
+    /// set on purpose: an unlisted build in this train keeps
+    /// the plain partial label until it is listed here.
+    static let potentialSupportedBuilds: Set<String> = [
+        "24C5049d", "24C5049f", "24C5058a", "24C65",
     ]
 
     /// The device's marketing iOS version, e.g. "27.0.1".
@@ -186,8 +215,20 @@ enum SupportInfo {
 
     /// True when the device's build is on the allowlist but only
     /// partially supported (App Data + Airlift). iOS 17, iOS 18 and iOS 26.
+    /// Also true on iOS 27.3 Beta 2 / Beta 3 / RC — those rows stay
+    /// partial for every gate; only their label changed to
+    /// "Potential Supported" (isPotentialSupported below, which
+    /// status UI must check first).
     static var isPartiallySupported: Bool {
         matchedRelease?.partial == true
+    }
+
+    /// True only on iOS 27.3 Beta 2 / Beta 3 / RC: the device is
+    /// labelled "Potential Supported" (faded green) because the
+    /// WorkFile App Data method can work there. Display only —
+    /// no lock or gate reads this.
+    static var isPotentialSupported: Bool {
+        matchedRelease?.isPotentialSupported == true
     }
 
     /// Tweaks menu (worse_query sandbox escape): unlocked ONLY

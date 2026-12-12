@@ -17,13 +17,12 @@ import AirliftFFI
 //     ".." component, so a package cannot escape its target
 //     container or touch another app.
 //
-// Resolution uses WorkFile's identification: BlobSwap-grant
-// the scope's container root, list its UUID folders, and
-// match each folder's
-// .com.apple.mobile_container_manager.metadata.plist
-// MCMMetadataIdentifier against the manifest identifier.
-//
-// Execution holds a BlobSwap grant on the resolved container. Every
+// Resolution and execution follow the chosen DeployMethod
+// (see the enum below): Normal identifies via the
+// LSApplicationWorkspace map and grants through
+// consumeExtension (the v8.0 way), WorkFile identifies via
+// BlobSwap + container metadata plist and grants through
+// BlobSwap, Airlift writes through the tunnel exploit. Every
 // replaced file is first copied into the app's backup store
 // (DeployBackups/<timestamp>-<bundleID>/ in our App Group
 // container, mirroring relative paths) together with a
@@ -77,6 +76,13 @@ struct DeployReceipt: Codable {
     /// such a receipt — it cannot know what the originals were.
     /// Defaults to false so receipts written before v8.0 decode.
     var backupUnavailable: Bool = false
+    /// DeployMethod raw value that ran this deploy
+    /// ("normal" / "workFile" / "airlift"). Empty for
+    /// receipts written before the method choice existed.
+    /// Restore does not require it — it re-resolves with the
+    /// currently chosen method and falls back to the other
+    /// local method — it is recorded for the Log.
+    var method: String = ""
 }
 
 struct DeployHistoryEntry: Identifiable {
@@ -107,27 +113,71 @@ struct DeployRunResult {
     var failed: Int { lines.count - succeeded }
 }
 
-// MARK: - Deploy method (v8.0)
+// MARK: - Deploy method
 //
-// Deploy package has exactly two methods. Normal is the
-// existing flow (manifest → resolve → backup → write files →
-// receipt). Airlift runs the same flow but the file writes go
-// through the Airlift exploit (al_exploit_write_dir, the proven
-// FFI call behind the passcode and wallet flashes) over the
-// pairing + VPN tunnel, so it works on iOS 17/18/26/27 (iOS 27
-// capped at 27.2 beta 2) where worse_query does not. Which
-// method is offered is SupportInfo's gate, not this enum.
+// Deploy package has three selectable methods, differing in
+// how the target container is identified and granted:
+//
+//   - Normal (the v8.0 way): identification via the
+//     LSApplicationWorkspace container map
+//     (wtApplicationContainerMap, Application scope only —
+//     AppGroup/InternalDaemon fall back to WorkFile
+//     identification, logged), execution grant via
+//     consumeExtension (SandboxBridge, the worse_query
+//     sandbox-extension grant Normal used before WorkFile),
+//     held for the whole deploy and released after.
+//   - WorkFile (default): identification via BlobSwap grant
+//     on the scope root + MCMMetadataIdentifier in each
+//     container's metadata plist, execution grant via
+//     WFBlobSwap.grantBlocking. This preserves the behaviour
+//     that shipped before the method choice existed.
+//   - Airlift: the same package flow, but the file writes go
+//     through the Airlift exploit (al_exploit_write_dir) over
+//     the pairing + VPN tunnel, so it works on iOS 17/18/26/27
+//     (iOS 27 capped at 27.2 beta 2) where worse_query does
+//     not. Identification stays as before: local WorkFile
+//     identification first, then the tunnel lookup for
+//     Application targets.
+//
+// Which method is offered is SupportInfo's gate (Normal and
+// Airlift), not this enum; WorkFile is offered broadly —
+// BlobSwap is not proven on every build, and its row says so.
+// The choice persists in UserDefaults (wt.deployMethod) and
+// defaults to WorkFile. Quota: WorkFile is a local deploy
+// like Normal, so it burns the Normal quota; Airlift burns
+// the Airlift quota (see DeployView).
 
 enum DeployMethod: String, CaseIterable, Identifiable {
     case normal
+    case workFile
     case airlift
 
     var id: String { rawValue }
 
-    /// The method offered first: Normal when it is available
-    /// on this device, otherwise Airlift when it is.
-    static var defaultMethod: DeployMethod {
-        SupportInfo.normalDeployAvailable ? .normal : .airlift
+    /// English name for Log lines and error messages.
+    var logName: String {
+        switch self {
+        case .normal: return "Normal Method"
+        case .workFile: return "WorkFile Method"
+        case .airlift: return "Airlift Method"
+        }
+    }
+
+    /// True for the two on-device methods (Normal, WorkFile);
+    /// Airlift writes over the tunnel instead.
+    var isLocal: Bool { self != .airlift }
+
+    static let defaultsKey = "wt.deployMethod"
+
+    /// The persisted choice, or WorkFile when none was saved
+    /// yet (the default preserves current behaviour).
+    static func persistedOrDefault() -> DeployMethod {
+        UserDefaults.standard.string(forKey: defaultsKey)
+            .flatMap(DeployMethod.init(rawValue:)) ?? .workFile
+    }
+
+    func persist() {
+        UserDefaults.standard.set(rawValue, forKey: Self.defaultsKey)
     }
 }
 
@@ -138,7 +188,11 @@ final class DeployManager: ObservableObject {
 
     @Published var isResolving = false
     @Published var resolvedContainerPath: String?
+    /// WTLang key (with %@ placeholders) for the last resolve
+    /// failure; `resolveErrorArgs` holds its arguments, so the
+    /// view can translate it (the manager has no lang store).
     @Published var resolveError: String?
+    @Published var resolveErrorArgs: [String] = []
 
     @Published var isDeploying = false
     @Published var lastResult: DeployRunResult?
@@ -436,42 +490,106 @@ final class DeployManager: ObservableObject {
 
     // MARK: Resolution
 
+    /// Container root for a manifest scope.
+    static func containerRoot(forScope scope: String) -> String {
+        switch scope {
+        case "Application":
+            return "/private/var/mobile/Containers/Data/Application"
+        case "AppGroup":
+            return "/private/var/mobile/Containers/Shared/AppGroup"
+        default:
+            return "/private/var/mobile/Containers/Data/System"
+        }
+    }
+
+    /// Identify a container with one local method (Normal or
+    /// WorkFile). Normal uses the LSApplicationWorkspace map,
+    /// which only covers Application data containers — for
+    /// AppGroup/InternalDaemon it falls back to WorkFile
+    /// identification and logs that honestly (the execution
+    /// grant still follows the chosen method). Airlift is not
+    /// a local identification method; passing it identifies
+    /// the WorkFile way, which is what Airlift resolution has
+    /// always tried first. Blocks; background queue only.
+    static func identifyContainer(scope: String, identifier: String, method: DeployMethod) -> String? {
+        let root = containerRoot(forScope: scope)
+        switch method {
+        case .normal where scope == "Application":
+            return findContainerViaLSMap(identifier: identifier)
+        case .normal:
+            print("[Deploy][Normal] the LS map covers Application containers only — identifying this \(scope) target with the WorkFile Method instead")
+            return findContainer(root: root, identifier: identifier, logMethod: DeployMethod.workFile.logName)
+        case .workFile, .airlift:
+            return findContainer(root: root, identifier: identifier, logMethod: method.logName)
+        }
+    }
+
+    /// Normal identification (v8.0): invert the
+    /// LSApplicationWorkspace map (container path -> bundle
+    /// ID) and look the manifest identifier up in it. Exact
+    /// match wins; a typed plain bundle ID also matches the
+    /// ONE app whose bundle ID is that ID plus a suffix — the
+    /// same unique-only rule findContainer applies to
+    /// metadata identifiers, never a guess between candidates
+    /// (and never the reverse: a longer identifier must not
+    /// land in a shorter-ID app's container). Blocks (map
+    /// build); background queue only.
+    static func findContainerViaLSMap(identifier: String) -> String? {
+        let map = wtApplicationContainerMap()
+        guard !map.isEmpty else {
+            print("[Deploy][Normal] LS map is empty — cannot identify \(identifier)")
+            return nil
+        }
+        var exact: [String] = []
+        var related: [String] = []
+        for (path, bundleID) in map {
+            if bundleID == identifier {
+                exact.append(path)
+            } else if bundleID.hasPrefix(identifier + ".") {
+                related.append(path)
+            }
+        }
+        if exact.count == 1 {
+            print("[Deploy][Normal] LS map: \(identifier) -> \(exact[0])")
+            return exact[0]
+        }
+        if exact.isEmpty, related.count == 1 {
+            print("[Deploy][Normal] LS map: \(identifier) matched one related bundle ID -> \(related[0])")
+            return related[0]
+        }
+        print("[Deploy][Normal] LS map: no unique container for \(identifier) (\(exact.count) exact, \(related.count) related, \(map.count) mapped)")
+        return nil
+    }
+
     /// Resolve the manifest's identifier to a live container
-    /// the WorkFile way (BlobSwap grant + metadata plist, see
-    /// findContainer). With viaAirlift, an Application target
-    /// local identification cannot find is looked up over the
-    /// Airlift tunnel instead (al_find_app_container — a
-    /// failed lookup is an honest error, never a guessed
-    /// path). AppGroup and InternalDaemon have no FFI
-    /// resolver, so they stay local only even via Airlift.
-    func resolveTarget(package: LoadedDeployPackage, containers: [AppContainer], viaAirlift: Bool = false) {
-        // `containers` (the old App Data scan) is no longer
-        // used for identification — WorkFile's method below
-        // finds the target by itself. The parameter stays so
-        // existing call sites compile unchanged.
+    /// with the chosen method. Normal and WorkFile identify
+    /// locally (see identifyContainer); a failure is an honest
+    /// error naming the method — no silent switch to another
+    /// method. Airlift keeps its existing order: local WorkFile
+    /// identification first, then the tunnel lookup
+    /// (al_find_app_container) for Application targets only —
+    /// AppGroup and InternalDaemon have no FFI resolver, so
+    /// they stay local only even via Airlift.
+    func resolveTarget(package: LoadedDeployPackage, containers: [AppContainer], method: DeployMethod) {
+        // `containers` (the old App Data scan) is not used for
+        // identification — each method finds the target by
+        // itself. The parameter stays so existing call sites
+        // compile unchanged.
         _ = containers
         resolvedContainerPath = nil
         resolveError = nil
+        resolveErrorArgs = []
 
-        let root: String
-        switch package.scope {
-        case "Application":
-            root = "/private/var/mobile/Containers/Data/Application"
-        case "AppGroup":
-            root = "/private/var/mobile/Containers/Shared/AppGroup"
-        default:
-            root = "/private/var/mobile/Containers/Data/System"
-        }
-
+        let root = Self.containerRoot(forScope: package.scope)
         isResolving = true
-        print("[Deploy] resolving \(package.bundleID) under \(root) (BlobSwap + metadata plist)…")
+        print("[Deploy][\(method.logName)] resolving \(package.bundleID) (scope \(package.scope), root \(root))…")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var found = Self.findContainer(root: root, identifier: package.bundleID)
-            if found == nil, viaAirlift, package.scope == "Application" {
-                // WorkFile identification found nothing (on
-                // iOS 17/18 the local grant may not reach):
-                // ask the Airlift tunnel, as before.
-                print("[Deploy] BlobSwap identification found nothing for \(package.bundleID) — trying the Airlift tunnel lookup…")
+            var found = Self.identifyContainer(scope: package.scope, identifier: package.bundleID, method: method)
+            if found == nil, method == .airlift, package.scope == "Application" {
+                // Local identification found nothing (on iOS
+                // 17/18 the local grant may not reach): ask
+                // the Airlift tunnel, as before.
+                print("[Deploy][Airlift] local identification found nothing for \(package.bundleID) — trying the Airlift tunnel lookup…")
                 found = Self.findContainerViaAirlift(bundleID: package.bundleID)
             }
             DispatchQueue.main.async {
@@ -479,13 +597,24 @@ final class DeployManager: ObservableObject {
                 self.isResolving = false
                 if let found {
                     self.resolvedContainerPath = found
-                    print("[Deploy] resolved \(package.bundleID) -> \(found)")
-                } else if viaAirlift, package.scope != "Application" {
-                    self.resolveError = "Target container not found for \(package.bundleID) — Airlift cannot look up \(package.scope) targets over the tunnel (only Application targets)."
-                    print("[Deploy] no container under \(root) matches \(package.bundleID) — Airlift has no resolver for this scope")
+                    print("[Deploy][\(method.logName)] resolved \(package.bundleID) -> \(found)")
+                } else if method == .airlift, package.scope != "Application" {
+                    self.resolveError = "Target container not found for %@ with the Airlift Method — Airlift cannot look up %@ targets over the tunnel (only Application targets). Try switching the deploy method above (Normal or WorkFile)."
+                    self.resolveErrorArgs = [package.bundleID, package.scope]
+                    print("[Deploy][Airlift] no container under \(root) matches \(package.bundleID) — Airlift has no resolver for this scope")
                 } else {
-                    self.resolveError = "Target container not found for \(package.bundleID)"
-                    print("[Deploy] no container under \(root) matches \(package.bundleID)")
+                    // One key per method so the method name
+                    // itself translates with the sentence.
+                    switch method {
+                    case .normal:
+                        self.resolveError = "Target container not found for %@ with the Normal Method. Try switching the deploy method above (WorkFile or Airlift)."
+                    case .workFile:
+                        self.resolveError = "Target container not found for %@ with the WorkFile Method. Try switching the deploy method above (Normal or Airlift)."
+                    case .airlift:
+                        self.resolveError = "Target container not found for %@ with the Airlift Method. Try switching the deploy method above (Normal or WorkFile)."
+                    }
+                    self.resolveErrorArgs = [package.bundleID]
+                    print("[Deploy][\(method.logName)] no container matches \(package.bundleID)")
                 }
             }
         }
@@ -531,7 +660,7 @@ final class DeployManager: ObservableObject {
     /// the ONE container whose identifier is that ID plus a
     /// team suffix (this app's own container), as before.
     /// Blocks (grant + listing); background queue only.
-    static func findContainer(root: String, identifier: String) -> String? {
+    static func findContainer(root: String, identifier: String, logMethod: String = "WorkFile Method") -> String? {
         // BlobSwap only grants /private/var/mobile/... paths;
         // normalize the /var/mobile/... spelling older call
         // sites (restore receipts) still pass.
@@ -541,7 +670,7 @@ final class DeployManager: ObservableObject {
         }
         _ = WFBlobSwap.grantBlocking(path: root)
         guard let uuids = try? FileManager.default.contentsOfDirectory(atPath: root) else {
-            print("[Deploy] could not list \(root) after BlobSwap grant")
+            print("[Deploy][\(logMethod)] could not list \(root) after BlobSwap grant")
             return nil
         }
         var prefixed: [String] = []
@@ -561,7 +690,7 @@ final class DeployManager: ObservableObject {
             }
         }
         if prefixed.count == 1 {
-            print("[Deploy] \(identifier) resolved via metadata plist (team-suffixed identifier) -> \(prefixed[0])")
+            print("[Deploy][\(logMethod)] \(identifier) resolved via metadata plist (team-suffixed identifier) -> \(prefixed[0])")
             return prefixed[0]
         }
         return nil
@@ -569,12 +698,40 @@ final class DeployManager: ObservableObject {
 
     // MARK: Execution
 
-    func deploy(package: LoadedDeployPackage) {
+    /// Acquire the execution grant for one local method on a
+    /// resolved container. Normal: consumeExtension (the
+    /// worse_query sandbox-extension grant, SandboxBridge) —
+    /// the returned release closure MUST run when the work is
+    /// done. WorkFile: WFBlobSwap.grantBlocking, whose grant
+    /// needs no release. Airlift never grants locally for its
+    /// writes, so it returns false here. Blocks; background
+    /// queue only.
+    static func acquireLocalGrant(path: String, method: DeployMethod) -> (granted: Bool, release: () -> Void) {
+        switch method {
+        case .normal:
+            let handle = consumeExtension(path)
+            print("[Deploy][Normal] consumeExtension grant for \(path) -> \(handle)")
+            guard handle > 0 else { return (false, {}) }
+            return (true, { releaseExtension(handle) })
+        case .workFile:
+            let granted = WFBlobSwap.grantBlocking(path: path)
+            print("[Deploy][WorkFile] BlobSwap grant for \(path) -> \(granted)")
+            return (granted, {})
+        case .airlift:
+            return (false, {})
+        }
+    }
+
+    /// Local deploy (Normal or WorkFile — Airlift has its own
+    /// entry point below). The grant follows the method; a
+    /// grant failure is reported, never silently retried with
+    /// the other method.
+    func deploy(package: LoadedDeployPackage, method: DeployMethod) {
         guard let containerPath = resolvedContainerPath, !isDeploying else { return }
         isDeploying = true
         lastResult = nil
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = Self.performDeploy(package: package, containerPath: containerPath)
+            let result = Self.performDeploy(package: package, containerPath: containerPath, method: method)
             DispatchQueue.main.async {
                 self?.isDeploying = false
                 self?.lastResult = result
@@ -1052,7 +1209,8 @@ final class DeployManager: ObservableObject {
             containerPath: containerPath,
             timestamp: ISO8601DateFormatter().string(from: Date()),
             files: receiptFiles,
-            backupUnavailable: backupUnavailable
+            backupUnavailable: backupUnavailable,
+            method: DeployMethod.airlift.rawValue
         )
         let receiptURL = backupDir.appendingPathComponent("receipt.json")
         if let receiptData = try? JSONEncoder().encode(receipt) {
@@ -1152,7 +1310,7 @@ final class DeployManager: ObservableObject {
         }
     }
 
-    private static func performDeploy(package: LoadedDeployPackage, containerPath: String) -> DeployRunResult {
+    private static func performDeploy(package: LoadedDeployPackage, containerPath: String, method: DeployMethod) -> DeployRunResult {
         guard let storeRoot = storeRootURL() else {
             return DeployRunResult(
                 lines: [DeployRunLine(path: "", ok: false, message: "The App Group container is unavailable, so there is no backup store — nothing was deployed.")],
@@ -1162,14 +1320,16 @@ final class DeployManager: ObservableObject {
         let folderName = "\(timestampStamp())-\(package.bundleID.replacingOccurrences(of: "/", with: "_"))"
         let backupDir = storeRoot.appendingPathComponent(folderName, isDirectory: true)
 
-        let granted = WFBlobSwap.grantBlocking(path: containerPath)
-        print("[Deploy] BlobSwap grant for \(containerPath) -> \(granted)")
-        guard granted else {
+        let grant = acquireLocalGrant(path: containerPath, method: method)
+        guard grant.granted else {
             return DeployRunResult(
-                lines: [DeployRunLine(path: "", ok: false, message: "BlobSwap could not grant access to the target container — nothing was deployed.")],
+                lines: [DeployRunLine(path: "", ok: false, message: "The \(method.logName) could not grant access to the target container — nothing was deployed. Try switching the deploy method above.")],
                 receiptFolderName: nil
             )
         }
+        // Normal's sandbox-extension handle is released when
+        // the deploy finishes (WorkFile's release is a no-op).
+        defer { grant.release() }
 
         do {
             try FileManager.default.createDirectory(at: backupDir, withIntermediateDirectories: true)
@@ -1202,7 +1362,7 @@ final class DeployManager: ObservableObject {
                 do {
                     try FileManager.default.createDirectory(atPath: (backupPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
                     try FileManager.default.copyItem(atPath: destPath, toPath: backupPath)
-                    print("[Deploy] backed up \(file.relativePath)")
+                    print("[Deploy][\(method.logName)] backed up \(file.relativePath)")
                 } catch {
                     ok = false
                     message = "Backup failed: \(error.localizedDescription)"
@@ -1233,7 +1393,7 @@ final class DeployManager: ObservableObject {
                 size: file.data.count,
                 status: ok ? "ok" : "failed"
             ))
-            print("[Deploy] \(file.relativePath): \(ok ? "ok" : "FAILED") — \(message)")
+            print("[Deploy][\(method.logName)] \(file.relativePath): \(ok ? "ok" : "FAILED") — \(message)")
         }
 
         let receipt = DeployReceipt(
@@ -1242,14 +1402,15 @@ final class DeployManager: ObservableObject {
             scope: package.scope,
             containerPath: containerPath,
             timestamp: ISO8601DateFormatter().string(from: Date()),
-            files: receiptFiles
+            files: receiptFiles,
+            method: method.rawValue
         )
         let receiptURL = backupDir.appendingPathComponent("receipt.json")
         if let receiptData = try? JSONEncoder().encode(receipt) {
             try? receiptData.write(to: receiptURL)
-            print("[Deploy] receipt written to \(receiptURL.path)")
+            print("[Deploy][\(method.logName)] receipt written to \(receiptURL.path)")
         } else {
-            print("[Deploy] WARNING: the receipt could not be written — this deploy will not appear in Deploy History.")
+            print("[Deploy][\(method.logName)] WARNING: the receipt could not be written — this deploy will not appear in Deploy History.")
         }
 
         return DeployRunResult(lines: lines, receiptFolderName: folderName)
@@ -1298,12 +1459,18 @@ final class DeployManager: ObservableObject {
         return entries.sorted { $0.folderName > $1.folderName }
     }
 
-    func restore(entry: DeployHistoryEntry, containers: [AppContainer]) {
+    /// Restore with the currently chosen method. Restore is
+    /// always a local write, so an Airlift choice restores
+    /// with WorkFile first; whichever local method is chosen,
+    /// the other local method is the fallback (see
+    /// performRestore) — a receipt stays restorable regardless
+    /// of the method that deployed it or is chosen now.
+    func restore(entry: DeployHistoryEntry, containers: [AppContainer], method: DeployMethod) {
         guard !isRestoring else { return }
         isRestoring = true
         restoreResult = nil
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = Self.performRestore(entry: entry, containers: containers)
+            let result = Self.performRestore(entry: entry, containers: containers, method: method)
             DispatchQueue.main.async {
                 self?.isRestoring = false
                 self?.restoreResult = result
@@ -1317,16 +1484,22 @@ final class DeployManager: ObservableObject {
         }
     }
 
-    private static func performRestore(entry: DeployHistoryEntry, containers: [AppContainer]) -> DeployRunResult {
+    private static func performRestore(entry: DeployHistoryEntry, containers: [AppContainer], method: DeployMethod) -> DeployRunResult {
+        _ = containers
         let receipt = entry.receipt
-        print("[Deploy] restore of \(entry.folderName) started (\(receipt.bundleID), scope \(receipt.scope))")
+        // Local methods in try order: the chosen one first,
+        // the other local method as fallback. Airlift cannot
+        // restore (no tunnel write-back of originals), so an
+        // Airlift choice starts from WorkFile, the default.
+        let localOrder: [DeployMethod] = method == .normal ? [.normal, .workFile] : [.workFile, .normal]
+        print("[Deploy][Restore] restore of \(entry.folderName) started (\(receipt.bundleID), scope \(receipt.scope), deployed via \(receipt.method.isEmpty ? "unknown (old receipt)" : receipt.method), chosen method \(method.logName), trying \(localOrder.map(\.logName).joined(separator: " then ")))")
 
         // A receipt whose deploy could not back anything up
         // (Airlift on iOS 17/18) holds no originals at all:
         // restoring would have to guess, so it refuses outright
         // instead of deleting files it cannot replace.
         if receipt.backupUnavailable {
-            print("[Deploy] restore refused — receipt \(entry.folderName) has no backup (Airlift could not read the originals)")
+            print("[Deploy][Restore] restore refused — receipt \(entry.folderName) has no backup (Airlift could not read the originals)")
             return DeployRunResult(
                 lines: [DeployRunLine(path: "", ok: false, message: "No backup was made for this deploy (Airlift on iOS 17/18 cannot read the originals), so nothing can be restored automatically.")],
                 receiptFolderName: nil
@@ -1335,40 +1508,53 @@ final class DeployManager: ObservableObject {
 
         // The recorded container path is used while it still
         // exists; otherwise the target is re-resolved by
-        // bundle ID, exactly like a fresh deploy.
-        var containerPath = receipt.containerPath
+        // bundle ID with the chosen local method, falling back
+        // to the other local method. The grant follows the
+        // same order, independently: a container identified
+        // one way may still need the other way's grant. Every
+        // step logs which method succeeded.
+        var containerPath: String?
         var isDirectory: ObjCBool = false
-        let recordedExists = FileManager.default.fileExists(atPath: containerPath, isDirectory: &isDirectory) && isDirectory.boolValue
-        if !recordedExists {
-            print("[Deploy] recorded container \(containerPath) no longer exists — re-resolving by bundle ID")
-            let resolved: String?
-            _ = containers
-            switch receipt.scope {
-            case "Application":
-                resolved = findContainer(root: "/private/var/mobile/Containers/Data/Application", identifier: receipt.bundleID)
-            case "AppGroup":
-                resolved = findContainer(root: "/private/var/mobile/Containers/Shared/AppGroup", identifier: receipt.bundleID)
-            default:
-                resolved = findContainer(root: "/private/var/mobile/Containers/Data/System", identifier: receipt.bundleID)
+        if FileManager.default.fileExists(atPath: receipt.containerPath, isDirectory: &isDirectory), isDirectory.boolValue {
+            containerPath = receipt.containerPath
+            print("[Deploy][Restore] recorded container still exists: \(receipt.containerPath)")
+        } else {
+            print("[Deploy][Restore] recorded container \(receipt.containerPath) no longer exists — re-resolving by bundle ID")
+            for candidate in localOrder {
+                if let resolved = identifyContainer(scope: receipt.scope, identifier: receipt.bundleID, method: candidate) {
+                    containerPath = resolved
+                    print("[Deploy][Restore] re-resolved \(receipt.bundleID) with the \(candidate.logName) -> \(resolved)")
+                    break
+                }
+                print("[Deploy][Restore] the \(candidate.logName) found no container for \(receipt.bundleID)")
             }
-            guard let resolved else {
-                return DeployRunResult(
-                    lines: [DeployRunLine(path: "", ok: false, message: "Target container not found for \(receipt.bundleID) — the recorded container is gone and re-resolution found nothing.")],
-                    receiptFolderName: nil
-                )
-            }
-            containerPath = resolved
-            print("[Deploy] re-resolved \(receipt.bundleID) -> \(containerPath)")
         }
-
-        let granted = WFBlobSwap.grantBlocking(path: containerPath)
-        print("[Deploy] BlobSwap grant for restore on \(containerPath) -> \(granted)")
-        guard granted else {
+        guard let containerPath else {
             return DeployRunResult(
-                lines: [DeployRunLine(path: "", ok: false, message: "BlobSwap could not grant access to the target container — nothing was restored.")],
+                lines: [DeployRunLine(path: "", ok: false, message: "Target container not found for \(receipt.bundleID) — the recorded container is gone and neither the Normal Method nor the WorkFile Method could re-resolve it. Nothing was restored.")],
                 receiptFolderName: nil
             )
         }
+
+        var grant: (granted: Bool, release: () -> Void) = (false, {})
+        var grantedBy: DeployMethod?
+        for candidate in localOrder {
+            let attempt = acquireLocalGrant(path: containerPath, method: candidate)
+            if attempt.granted {
+                grant = attempt
+                grantedBy = candidate
+                break
+            }
+            print("[Deploy][Restore] the \(candidate.logName) could not grant \(containerPath) — trying the next local method")
+        }
+        guard grant.granted, let grantedBy else {
+            return DeployRunResult(
+                lines: [DeployRunLine(path: "", ok: false, message: "Neither the Normal Method nor the WorkFile Method could grant access to the target container — nothing was restored.")],
+                receiptFolderName: nil
+            )
+        }
+        print("[Deploy][Restore] grant held via the \(grantedBy.logName) for \(containerPath)")
+        defer { grant.release() }
 
         var lines: [DeployRunLine] = []
         for file in receipt.files {
@@ -1412,7 +1598,7 @@ final class DeployManager: ObservableObject {
                 }
             }
             lines.append(DeployRunLine(path: file.path, ok: ok, message: message))
-            print("[Deploy] restore \(file.path): \(ok ? "ok" : "FAILED") — \(message)")
+            print("[Deploy][Restore] \(file.path): \(ok ? "ok" : "FAILED") — \(message)")
         }
         return DeployRunResult(lines: lines, receiptFolderName: nil)
     }

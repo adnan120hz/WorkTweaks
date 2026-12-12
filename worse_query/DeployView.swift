@@ -417,9 +417,11 @@ struct DeployPreviewSection: View {
 
     @State private var wantsResolve = false
 
-    /// The chosen deploy method. Defaults to Normal when it is
-    /// available on this device, otherwise Airlift.
-    @State private var method: DeployMethod = DeployMethod.defaultMethod
+    /// The chosen deploy method: the persisted choice
+    /// (wt.deployMethod), defaulting to WorkFile. A forced
+    /// method overrides it on appear without overwriting the
+    /// persisted choice.
+    @State private var method: DeployMethod = DeployMethod.persistedOrDefault()
     /// Pairing + VPN status, for the Airlift transport gate.
     @State private var transportStatus = TransportGate.check()
     /// Subscription state, observed so the Apply button
@@ -458,19 +460,25 @@ struct DeployPreviewSection: View {
     var body: some View {
         Group {
             if let package {
-                // MARK: Deploy method (v8.0)
+                // MARK: Deploy method
                 //
-                // Exactly two options, each with its supported
-                // iOS range and gated to that range. Normal is
-                // the existing worse_query flow; Airlift runs
-                // the same package flow through the Airlift
-                // exploit over the pairing + VPN tunnel.
+                // Three options, each gated honestly. Normal
+                // is the v8.0 flow (LS identification +
+                // worse_query grant); WorkFile identifies via
+                // BlobSwap + container metadata and is the
+                // default; Airlift runs the same package flow
+                // through the Airlift exploit over the pairing
+                // + VPN tunnel. The choice persists
+                // (wt.deployMethod) unless the host forced one.
                 WTSectionCard(header: wtLang.tr("Deploy Method")) {
                     VStack(alignment: .leading, spacing: 0) {
                         if let forced = forcedMethod {
                             methodRow(forced)
                         } else {
                             methodRow(.normal)
+                            Divider()
+                                .padding(.leading, 14)
+                            methodRow(.workFile)
                             Divider()
                                 .padding(.leading, 14)
                             methodRow(.airlift)
@@ -619,8 +627,11 @@ struct DeployPreviewSection: View {
                                     deployMethodUsed = .airlift
                                     deployManager.deployViaAirlift(package: package, recordQuota: !communityInstall)
                                 } else {
-                                    deployMethodUsed = .normal
-                                    deployManager.deploy(package: package)
+                                    // Normal and WorkFile are both
+                                    // local deploys and share the
+                                    // Normal quota.
+                                    deployMethodUsed = method
+                                    deployManager.deploy(package: package, method: method)
                                 }
                             } label: {
                                 Group {
@@ -659,7 +670,7 @@ struct DeployPreviewSection: View {
                                     .contentShape(Rectangle())
                             }
                             if let resolveError = deployManager.resolveError {
-                                Text(resolveError)
+                                Text(String(format: wtLang.tr(resolveError), arguments: deployManager.resolveErrorArgs))
                                     .font(.caption)
                                     .foregroundStyle(.orange)
                                     .padding(.horizontal, 14)
@@ -697,12 +708,19 @@ struct DeployPreviewSection: View {
             wantsResolve = false
             transportStatus = TransportGate.check()
         }
-        .onChange(of: method) { _, _ in
+        .onChange(of: method) { _, newMethod in
+            // Persist the choice — unless the host forced this
+            // method, which must not overwrite the user's own
+            // saved choice.
+            if forcedMethod == nil {
+                newMethod.persist()
+            }
             // The target resolves differently per method
-            // (Airlift can fall back to the tunnel lookup),
+            // (LS map vs metadata plist vs tunnel lookup),
             // so switching methods re-resolves from scratch.
             deployManager.resolvedContainerPath = nil
             deployManager.resolveError = nil
+            deployManager.resolveErrorArgs = []
             deployManager.lastResult = nil
             autoResolve()
         }
@@ -712,14 +730,14 @@ struct DeployPreviewSection: View {
         .onChange(of: appDataManager.didScan) { _, done in
             if done, wantsResolve, let package, package.scope == "Application" {
                 wantsResolve = false
-                deployManager.resolveTarget(package: package, containers: appDataManager.containers, viaAirlift: method == .airlift)
+                deployManager.resolveTarget(package: package, containers: appDataManager.containers, method: method)
             }
         }
         .onChange(of: deployManager.lastResult?.receiptFolderName) { _, folder in
-            // Normal-deploy quota: DeployManager records
+            // Local-deploy quota: DeployManager records
             // Airlift successes itself, but it is not
-            // subscription-aware for Normal — so the view
-            // records a successful Normal deploy here, once
+            // subscription-aware for Normal/WorkFile — so the
+            // view records a successful local deploy here, once
             // per receipt folder (receipt names are unique
             // per run). A failed deploy has no receipt folder
             // (or zero successes), so failures never consume
@@ -742,7 +760,9 @@ struct DeployPreviewSection: View {
                 }
                 return
             }
-            guard deployMethodUsed == .normal else { return }
+            // Normal and WorkFile both burn the Normal quota;
+            // Airlift successes are counted by DeployManager.
+            guard let used = deployMethodUsed, used.isLocal else { return }
             recordedNormalDeployReceipt = folder
             SubscriptionStore.recordNormalDeploySuccess()
         }
@@ -754,7 +774,11 @@ struct DeployPreviewSection: View {
     /// Whether the currently selected method is offered on
     /// this device. The Apply button stays disabled otherwise.
     private var methodAvailable: Bool {
-        method == .normal ? SupportInfo.normalDeployAvailable : SupportInfo.airliftDeployAvailable
+        switch method {
+        case .normal: return SupportInfo.normalDeployAvailable
+        case .workFile: return true
+        case .airlift: return SupportInfo.airliftDeployAvailable
+        }
     }
 
     /// Quota line under the Apply button, or nil when there
@@ -789,17 +813,50 @@ struct DeployPreviewSection: View {
                 return wtLang.tr("Normal deploys left: %d of 20", max(0, SubscriptionStore.plusNormalDeployUses - normalDeployCount))
             }
             return wtLang.tr("Deploy via normal needs a Plus or Pro subscription.")
+        case .workFile:
+            // WorkFile is a local deploy like Normal and
+            // shares its quota counter.
+            if tier == .pro { return nil }
+            if tier == .plus {
+                return wtLang.tr("WorkFile deploys left: %d of 20", max(0, SubscriptionStore.plusNormalDeployUses - normalDeployCount))
+            }
+            return wtLang.tr("Deploy via WorkFile needs a Plus or Pro subscription.")
         }
     }
 
     /// One Deploy Method option row: title, supported iOS
-    /// range, what it does, and — when the gate closes it —
-    /// the honest reason, in orange. Unavailable options
-    /// cannot be selected.
+    /// range (or identification mechanism), what it does, and
+    /// — when the gate closes it — the honest reason, in
+    /// orange. Unavailable options cannot be selected.
+    /// WorkFile has no SupportInfo gate: it is offered
+    /// broadly, and its description says BlobSwap is not
+    /// proven on every build instead of promising a range.
     private func methodRow(_ option: DeployMethod) -> some View {
-        let gate = option == .normal ? SupportInfo.normalDeployGate : SupportInfo.airliftDeployGate
+        let gate: SupportInfo.DeployGate
+        switch option {
+        case .normal: gate = SupportInfo.normalDeployGate
+        case .workFile: gate = .available
+        case .airlift: gate = SupportInfo.airliftDeployGate
+        }
         let available = gate == .available
         let selected = method == option
+        let title: String
+        let range: String
+        let detail: String
+        switch option {
+        case .normal:
+            title = wtLang.tr("Normal Deploy")
+            range = "iOS 26.0 – iOS 27.3 beta 1"
+            detail = wtLang.tr("The v8.0 way: identifies the target via LaunchServices and writes with the sandbox escape (worse_query). No pairing file or VPN needed.")
+        case .workFile:
+            title = wtLang.tr("WorkFile Deploy")
+            range = "BlobSwap + container metadata plist"
+            detail = wtLang.tr("Identifies the target from its container metadata and writes locally with the BlobSwap grant. No pairing file or VPN needed. Not proven on every iOS build — if it fails, try Normal or Airlift.")
+        case .airlift:
+            title = wtLang.tr("Deploy via Airlift")
+            range = "iOS 17 / 18 / 26 / 27 · iOS 27 up to 27.2 beta 2"
+            detail = wtLang.tr("Writes the package through the Airlift exploit over the pairing + VPN tunnel. The transport below must be ready first.")
+        }
         return Button {
             guard available else { return }
             SoundEffects.playTap()
@@ -812,7 +869,7 @@ struct DeployPreviewSection: View {
                     .padding(.top, 1)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text(wtLang.tr(option == .normal ? "Normal Deploy" : "Deploy via Airlift"))
+                        Text(title)
                             .font(.subheadline.weight(.semibold))
                         if !available {
                             Text(wtLang.tr("Not available on this iOS version"))
@@ -820,12 +877,10 @@ struct DeployPreviewSection: View {
                                 .foregroundStyle(.orange)
                         }
                     }
-                    Text(option == .normal ? "iOS 26.0 – iOS 27.3 beta 1" : "iOS 17 / 18 / 26 / 27 · iOS 27 up to 27.2 beta 2")
+                    Text(range)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                    Text(wtLang.tr(option == .normal
-                        ? "Uses the sandbox escape (worse_query) to write files directly. No pairing file or VPN needed."
-                        : "Writes the package through the Airlift exploit over the pairing + VPN tunnel. The transport below must be ready first."))
+                    Text(detail)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -848,7 +903,8 @@ struct DeployPreviewSection: View {
     }
 
     /// The user-facing reason a Deploy method is gated off on
-    /// this device.
+    /// this device. WorkFile is never gated, so it never
+    /// reaches the reason strings.
     private func gateReason(_ option: DeployMethod, _ gate: SupportInfo.DeployGate) -> String {
         switch gate {
         case .available:
@@ -908,12 +964,11 @@ struct DeployPreviewSection: View {
     /// Resolve the presented package's target by itself:
     /// the manifest names the target, the destinations come
     /// from the zip — v5 has no location picking.
-    /// Identification is WorkFile's (BlobSwap grant +
-    /// metadata plist inside DeployManager), so it no longer
-    /// waits for an App Data scan.
+    /// Identification follows the chosen method inside
+    /// DeployManager, so it never waits for an App Data scan.
     private func autoResolve() {
         guard let package else { return }
-        deployManager.resolveTarget(package: package, containers: appDataManager.containers, viaAirlift: method == .airlift)
+        deployManager.resolveTarget(package: package, containers: appDataManager.containers, method: method)
     }
 }
 
@@ -986,7 +1041,7 @@ struct DeployHistoryView: View {
                                     .foregroundStyle(.secondary)
                                 Button {
                                     restoringID = entry.id
-                                    deployManager.restore(entry: entry, containers: appDataManager.containers)
+                                    deployManager.restore(entry: entry, containers: appDataManager.containers, method: DeployMethod.persistedOrDefault())
                                 } label: {
                                     if deployManager.isRestoring && restoringID == entry.id {
                                         HStack(spacing: 8) {

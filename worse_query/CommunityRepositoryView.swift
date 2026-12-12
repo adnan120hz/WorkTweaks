@@ -336,8 +336,6 @@ struct CommunityRepositoryView: View {
     @State private var installedBundleIDs: Set<String> = []
     @State private var isLoading = true
     @State private var loadError: String?
-    @State private var codeText = ""
-    @State private var codeError = false
 
     private var installsLeft: Int {
         max(0, CommunityQuota.freeInstalls - communityInstallsUsed)
@@ -360,24 +358,6 @@ struct CommunityRepositoryView: View {
                         Text(wtLang.tr("Community installs left: %d of 7", installsLeft))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(installsLeft > 0 ? Color.primary : Color.orange)
-
-                        HStack(spacing: 8) {
-                            TextField(wtLang.tr("Unlimited code"), text: $codeText)
-                                .textFieldStyle(.roundedBorder)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                            Button(wtLang.tr("Unlock")) {
-                                redeemCode()
-                            }
-                            .buttonStyle(.bordered)
-                            .disabled(codeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
-
-                        if codeError {
-                            Label(wtLang.tr("That code is not correct."), systemImage: "exclamationmark.triangle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                        }
                     }
                 }
                 .padding(.horizontal, 14)
@@ -597,23 +577,6 @@ struct CommunityRepositoryView: View {
                     loadError = wtLang.tr(PackageDownloadError.server.messageKey)
                 }
             }
-        }
-    }
-
-    /// The temporary unlimited code: exact match after
-    /// trimming + lowercasing. Wrong code only shows the
-    /// error — no penalty, no lockout.
-    private func redeemCode() {
-        SoundEffects.playTap()
-        let entered = codeText
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        if entered == CommunityQuota.unlimitedCode {
-            communityUnlimited = true
-            codeText = ""
-            codeError = false
-        } else {
-            codeError = true
         }
     }
 }

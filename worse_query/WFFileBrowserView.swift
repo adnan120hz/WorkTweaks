@@ -6,10 +6,18 @@ import SwiftUI
 struct WFFileBrowserView: View {
     let path: String
 
+    @EnvironmentObject private var wtLang: WTLangStore
     @State private var items: [WFFileItem] = []
     @State private var isLoading = false
-    @State private var errorMessage: String?
-    @State private var accessDenied = false
+    /// Grant outcome of the last load. Nil until the first
+    /// load finishes. A denied/unsupported grant is ALWAYS
+    /// shown on screen (see errorSection) — never folded
+    /// into "empty folder" and never hidden behind a partial
+    /// listing.
+    @State private var grantOutcome: WFGrantOutcome?
+    /// Listing failure of the last load, if the directory
+    /// could not be read at all.
+    @State private var listingError: String?
     @State private var showHidden = false
     @State private var searchText = ""
 
@@ -18,67 +26,92 @@ struct WFFileBrowserView: View {
         return items.filter { $0.name.localizedCaseInsensitiveContains(searchText) }
     }
 
+    /// The honest failure line for the last load, or nil when
+    /// the grant succeeded and the listing read fine. Names
+    /// the method (WorkFile) and the exact failure, so a
+    /// failed tap never looks like an empty folder.
+    private var failureMessage: String? {
+        switch grantOutcome {
+        case .unsupportedPath:
+            return wtLang.tr("WorkFile Method cannot open this path: BlobSwap only grants folders inside /private/var/mobile/Media or /private/var/mobile/Containers/..., so no grant was requested.")
+        case .denied:
+            if let listingError {
+                return wtLang.tr("WorkFile Method failed here: the BlobSwap grant was refused and the folder could not be read (%@).", listingError)
+            }
+            if items.isEmpty {
+                return wtLang.tr("WorkFile Method failed here: the BlobSwap grant was refused, so this folder shows as empty — it is not necessarily empty.")
+            }
+            return wtLang.tr("WorkFile Method warning: the BlobSwap grant was refused. What is listed below may be incomplete.")
+        case .granted:
+            if let listingError {
+                return wtLang.tr("WorkFile Method failed here: access was granted, but reading the folder failed (%@).", listingError)
+            }
+            return nil
+        case nil:
+            return nil
+        }
+    }
+
     var body: some View {
         List {
-            if isLoading && items.isEmpty {
+            if let failureMessage {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label(wtLang.tr("WorkFile Method — couldn't open this folder"),
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.headline)
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(failureMessage)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(path)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(wtLang.tr("Try again, or go back and try another method — Normal or Airlift reach containers a different way. The (bs) and [BlobSwap] lines are in the Log."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button(wtLang.tr("Try Again")) { Task { await load() } }
+                            .buttonStyle(.bordered)
+                            .disabled(isLoading)
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+
+            if isLoading && items.isEmpty && grantOutcome == nil {
                 HStack {
                     Spacer()
-                    ProgressView("Membaca direktori...")
+                    ProgressView(wtLang.tr("Reading directory…"))
                     Spacer()
                 }
                 .padding(.vertical, 20)
-            } else if let errorMessage, items.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(accessDenied ? "Akses Ditolak Sistem" : "Gagal Membuka Folder")
-                        .font(.headline)
-                        .foregroundStyle(.red)
-                    if accessDenied {
-                        Text("BlobSwap mungkin tidak memiliki izin untuk folder ini.")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    }
-                    Text(errorMessage)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(path)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                    Text("Lihat Log untuk log (bs) dan [BlobSwap] GAGAL mendapatkan akses.")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                    Button("Coba Lagi") { Task { await load() } }
-                        .buttonStyle(.bordered)
-                }
-                .padding(.vertical)
             } else if visibleItems.isEmpty {
-                if searchText.isEmpty && accessDenied {
-                    VStack(spacing: 8) {
-                        Image(systemName: "lock.shield")
-                            .font(.largeTitle)
-                            .foregroundStyle(.gray)
-                        Text("Folder Kosong / Akses Ditolak")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        Text("BlobSwap tidak memiliki izin baca untuk folder ini.")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                            .multilineTextAlignment(.center)
-                        Button("Coba Lagi") { Task { await load() } }
-                            .buttonStyle(.bordered)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 40)
-                } else {
+                if failureMessage == nil && !isLoading {
+                    // Grant succeeded and the listing read
+                    // fine: this folder really is empty (or
+                    // the search matched nothing).
                     ContentUnavailableView(
-                        searchText.isEmpty ? "Folder Kosong" : "Tidak Ada Hasil",
+                        searchText.isEmpty ? wtLang.tr("Empty Folder") : wtLang.tr("No Results"),
                         systemImage: "folder",
-                        description: Text(searchText.isEmpty ? path : "Tidak ada file yang cocok dengan \"\(searchText)\".")
+                        description: Text(searchText.isEmpty ? path : wtLang.tr("No file matches \"%@\".", searchText))
                     )
                 }
             } else {
                 ForEach(visibleItems) { item in
                     if item.isDirectory {
-                        NavigationLink(value: WFBrowserPath(path: item.path)) {
+                        // Destination-style link, like the
+                        // rest of the app: no
+                        // navigationDestination registration
+                        // to depend on, so a tap always
+                        // pushes (the old value-based link
+                        // could silently only highlight).
+                        NavigationLink {
+                            WFFileBrowserView(path: item.path)
+                        } label: {
                             WFFileRow(item: item)
                         }
                     } else {
@@ -93,18 +126,18 @@ struct WFFileBrowserView: View {
         }
         .navigationTitle((path as NSString).lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $searchText, prompt: "Cari file")
+        .searchable(text: $searchText, prompt: wtLang.tr("Search files"))
         .refreshable { await load() }
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Menu {
                     Toggle(isOn: $showHidden) {
-                        Label("Show Hidden Files", systemImage: "eye")
+                        Label(wtLang.tr("Show Hidden Files"), systemImage: "eye")
                     }
                     Button {
                         UIPasteboard.general.string = path
                     } label: {
-                        Label("Copy Path", systemImage: "doc.on.doc")
+                        Label(wtLang.tr("Copy Path"), systemImage: "doc.on.doc")
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -116,12 +149,20 @@ struct WFFileBrowserView: View {
 
     private func load() async {
         isLoading = true
-        errorMessage = nil
-        accessDenied = false
+        listingError = nil
         defer { isLoading = false }
 
-        // Minta akses via BlobSwap sebelum membaca
-        let granted = await WFBlobSwap.grant(path: path)
+        // Minta akses via BlobSwap sebelum membaca. Hasilnya
+        // dibedakan (granted / unsupportedPath / denied) dan
+        // selalu ditampilkan kalau gagal — tidak boleh diam.
+        let outcome = await WFBlobSwap.grantDetailed(path: path)
+        grantOutcome = outcome
+        print("[BlobSwap] hasil grant untuk \(path): \(outcome)")
+
+        guard outcome != .unsupportedPath else {
+            items = []
+            return
+        }
 
         let directory = path
         let includeHidden = showHidden
@@ -151,11 +192,9 @@ struct WFFileBrowserView: View {
                     return $0.name.localizedStandardCompare($1.name) == .orderedAscending
                 }
             }.value
-            accessDenied = !granted && items.isEmpty
         } catch {
             items = []
-            accessDenied = !granted
-            errorMessage = error.localizedDescription
+            listingError = error.localizedDescription
             print("[BlobSwap] gagal membaca \(path): \(error.localizedDescription)")
         }
     }
@@ -171,6 +210,7 @@ struct WFFileItem: Identifiable {
 }
 
 struct WFFileRow: View {
+    @EnvironmentObject private var wtLang: WTLangStore
     let item: WFFileItem
 
     var body: some View {
@@ -194,7 +234,7 @@ struct WFFileRow: View {
             Button {
                 UIPasteboard.general.string = item.path
             } label: {
-                Label("Copy Path", systemImage: "doc.on.doc")
+                Label(wtLang.tr("Copy Path"), systemImage: "doc.on.doc")
             }
         }
     }

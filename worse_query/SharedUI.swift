@@ -192,6 +192,11 @@ struct WTSectionCard<Content: View>: View {
     /// section headers. Nil keeps the plain caption.
     var headerIcon: String? = nil
     var footer: String? = nil
+    /// Light-blue glowing edge around the card itself (Sandbox
+    /// home, 2026-12-12). Opt-in: default false keeps every
+    /// other page's cards exactly as they were. The modifier
+    /// (WTGlowEdge / wtGlowEdge()) lives in SandboxView.swift.
+    var glowEdge: Bool = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -223,6 +228,9 @@ struct WTSectionCard<Content: View>: View {
             // buttons that don't declare one.
             .buttonStyle(.plain)
             .wtGlassCard(cornerRadius: 16)
+            // Glow wraps the card surface only — never the
+            // header caption above it or the footer below.
+            .modifier(WTGlowEdge(cornerRadius: 16, enabled: glowEdge))
 
             if let footer {
                 Text(footer)
@@ -352,6 +360,27 @@ struct RowIcon: View {
     }
 }
 
+// MARK: - Potential-supported color
+//
+// iOS 27.3 Beta 2 / Beta 3 / RC are labelled "Potential
+// Supported" in a faded/pale green (2026-12-12) — softer than
+// the full-support green, clearly not the orange partial
+// label. Adaptive so it stays readable on the light card in
+// light mode and pale (not neon) in dark mode. On the dark
+// Sandbox banner gradient the slide uses its own fixed pale
+// green instead, since this adaptive color would resolve to
+// the darker light-mode value there.
+
+extension Color {
+    static var wtPotentialSupported: Color {
+        Color(uiColor: UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor(red: 0.62, green: 0.88, blue: 0.66, alpha: 1)
+                : UIColor(red: 0.30, green: 0.62, blue: 0.38, alpha: 1)
+        })
+    }
+}
+
 // MARK: - Supported releases table
 //
 // Renders SupportInfo.supportedReleases with the four columns
@@ -363,19 +392,16 @@ struct SupportedReleaseRow: View {
     let release: SupportedRelease
 
     // iOS 27.3 Beta 2 / Beta 3 / RC (24C5049d, 24C5049f, 24C5058a,
-    // 24C65): worse_query is patched from beta 2, so App Data does
-    // NOT run here — and there is NO Airlift on these builds
-    // either. Only the partial-restore features run (round 2,
-    // 2026-12-11 — the old "& Airlift" in this label was wrong).
+    // 24C65): worse_query is patched from beta 2 and there is NO
+    // Airlift on these builds, but the WorkFile App Data method
+    // can work here — so since 2026-12-12 these rows are labelled
+    // "Potential Supported" in faded green (partial restore runs,
+    // App Data may work) instead of the orange partial label.
     // Every other partial row (iOS 17/18/26) really is "Only App
-    // Data & Airlift" and keeps the old key below, untouched.
-    private var isPartialRestoreOnly273: Bool {
-        ["24C5049d", "24C5049f", "24C5058a", "24C65"].contains(release.build)
-    }
-
+    // Data & Airlift" and keeps the old key and orange, untouched.
     private var partialSupportLabelKey: String {
-        isPartialRestoreOnly273
-            ? "Partially Supported — Only Partial Restore"
+        release.isPotentialSupported
+            ? "Potential Supported — Partial Restore, App Data May Work"
             : "Partially Supported — Only App Data & Airlift"
     }
 
@@ -395,7 +421,7 @@ struct SupportedReleaseRow: View {
             if release.partial {
                 Text(wtLang.tr(partialSupportLabelKey))
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(release.isPotentialSupported ? Color.wtPotentialSupported : Color.orange)
             }
         }
         .padding(.vertical, 2)
