@@ -2,15 +2,20 @@ import SwiftUI
 
 // MARK: - Community Repository
 //
-// Deploy packages made by users on the package-builder web
-// (worktweaks-subscription.vercel.app/community) and stored
-// in the private community repo. Unlike the three curated
-// repositories, this list is LIVE: it is fetched from the
-// web on every visit, so a package someone uploads appears
-// here with no app update. Nothing is bundled and no
-// subscription code is sent — the download endpoint hands
-// out a signed URL for the one file the user chose, same
-// shape as the free repository.
+// Community is a marketplace of user repositories
+// ("folders") made on the package-builder web
+// (worktweaks-subscription.vercel.app/community) and
+// stored server-side. This list is LIVE: fetched on
+// every visit, so a repository someone creates appears
+// here with no app update. Each repository has a custom
+// name, a profile picture, a credit name, optional
+// TikTok/YouTube links (Pro and up), deploy packages
+// and PosterBoard .tindes files — Free table first,
+// Paid table below. Paid packages are locked for
+// everyone; buying happens on the seller's page (the
+// app only shows the lock and the price for now).
+// Limits and tiers are enforced server-side; the app
+// only displays what the server returns.
 //
 // Quota (user decision, 2026-12-12): 7 Community installs
 // total, counted only on a successful deploy Apply inside
@@ -19,9 +24,15 @@ import SwiftUI
 // the subscription deploy quotas. A plain temporary code
 // (entered in the header below, no server check, no HMAC)
 // unlocks unlimited Community installs on this install.
+//
+// Fallback: if the repositories endpoint fails (older
+// server not deployed yet), the screen falls back to the
+// previous flat package list (action=list) so nothing
+// breaks before the server update lands.
 
-/// One community package as the list endpoint returns it.
-/// Field names match api/community.js catalog entries.
+/// One community package as the flat list endpoint
+/// returns it. Field names match api/community.js
+/// catalog entries.
 struct CommunityPackage: Decodable, Identifiable {
     let id: String
     /// Zip file name in the community repo,
@@ -29,17 +40,16 @@ struct CommunityPackage: Decodable, Identifiable {
     let file: String
     let name: String?
     let bundleID: String
-    /// "Application" | "AppGroup" | "InternalDaemon"
+    /// "Application" | "AppGroup" | "InternalDaemon";
+    /// empty when the repository endpoint does not send it.
     let scope: String
     /// Zip size in bytes — row display and the
     /// download-progress denominator.
     let zipSize: Int64
     let files: [PackageCatalogFile]
-    /// Uploader's Google display name — the only uploader
-    /// identity shown. The server records the Gmail for
-    /// moderation but strips it from the public list, and
-    /// the app never shows it (user order 2026-12-12).
-    /// Nil for packages uploaded before names were captured.
+    /// Uploader credit shown publicly — the front part of
+    /// the Gmail, never the full address (user order
+    /// 2026-12-12). Nil for older packages.
     let uploaderName: String?
     /// ISO8601 upload timestamp.
     let createdAt: String?
@@ -49,15 +59,102 @@ struct CommunityPackage: Decodable, Identifiable {
     }
 }
 
+/// Social links a repository owner may show (Pro+).
+/// Either may be missing/null.
+struct CommunitySocials: Decodable {
+    let tiktok: String?
+    let youtube: String?
+}
+
+/// One user repository ("folder") in the Community list.
+struct CommunityRepository: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let ownerName: String?
+    /// Profile picture URL, or null.
+    let avatar: String?
+    let socials: CommunitySocials?
+    /// "free" | "plus" | "pro" | "ultra" (server-decided).
+    let tier: String?
+    let packageCount: Int?
+    let paidCount: Int?
+}
+
+/// One package inside a repository. Free packages come
+/// first, Paid below (server-sorted).
+struct CommunityRepoPackage: Decodable, Identifiable {
+    let id: String
+    let name: String?
+    let bundleId: String?
+    let description: String?
+    let paid: Bool?
+    /// Price in rupiah for Paid packages, else null.
+    let price: Int?
+    let file: String
+    let size: Int64?
+    /// "deploy" | "tindes"
+    let kind: String?
+
+    var isPaid: Bool { paid ?? false }
+    var isTindes: Bool { (kind ?? "deploy") == "tindes" }
+    var displayName: String {
+        name ?? (file as NSString).deletingPathExtension
+    }
+
+    /// Adapt to the existing install/detail flow. The
+    /// repository endpoint sends no file list or scope,
+    /// so those stay empty and the detail hides them.
+    func asCommunityPackage(ownerName: String?) -> CommunityPackage {
+        CommunityPackage(
+            id: id,
+            file: file,
+            name: name,
+            bundleID: bundleId ?? "",
+            scope: "",
+            zipSize: size ?? 0,
+            files: [],
+            uploaderName: ownerName,
+            createdAt: nil
+        )
+    }
+}
+
 enum CommunityAPI {
     static let endpoint = URL(string: "https://worktweaks-subscription.vercel.app/api/community")!
 
-    /// GET ?action=list — newest first, straight from the
-    /// server. Throws PackageDownloadError so the list can
-    /// show the same honest messages as the other repos.
+    /// GET ?action=repos — the repository folders.
+    static func fetchRepositories() async throws -> [CommunityRepository] {
+        struct Reply: Decodable { let repositories: [CommunityRepository] }
+        let reply: Reply = try await get(query: [URLQueryItem(name: "action", value: "repos")])
+        return reply.repositories
+    }
+
+    /// GET ?action=repo&id=… — one repository with its
+    /// packages, free first then paid.
+    static func fetchRepository(id: String) async throws -> (CommunityRepository, [CommunityRepoPackage]) {
+        struct Reply: Decodable {
+            let repository: CommunityRepository
+            let packages: [CommunityRepoPackage]
+        }
+        let reply: Reply = try await get(query: [
+            URLQueryItem(name: "action", value: "repo"),
+            URLQueryItem(name: "id", value: id),
+        ])
+        return (reply.repository, reply.packages)
+    }
+
+    /// GET ?action=list — the previous flat package list,
+    /// kept as the fallback while the repositories
+    /// endpoint is not live yet.
     static func fetchList() async throws -> [CommunityPackage] {
+        struct Reply: Decodable { let packages: [CommunityPackage] }
+        let reply: Reply = try await get(query: [URLQueryItem(name: "action", value: "list")])
+        return reply.packages
+    }
+
+    private static func get<T: Decodable>(query: [URLQueryItem]) async throws -> T {
         var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "action", value: "list")]
+        components.queryItems = query
         let data: Data
         let response: URLResponse
         do {
@@ -68,44 +165,54 @@ enum CommunityAPI {
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             throw PackageDownloadError.server
         }
-        struct Reply: Decodable { let packages: [CommunityPackage] }
-        guard let reply = try? JSONDecoder().decode(Reply.self, from: data) else {
+        guard let reply = try? JSONDecoder().decode(T.self, from: data) else {
             throw PackageDownloadError.server
         }
-        return reply.packages
+        return reply
     }
 
-    /// Download one community zip to a temporary file and
+    /// Download one community file to a temporary file and
     /// return its URL. The caller owns the file and must
     /// delete it when done. Progress is 0...1, delivered
     /// on the main actor — same contract as
-    /// PackageDownloader.download.
+    /// PackageDownloader.download. Only ever called for
+    /// free files; Paid files are never requested (the
+    /// server answers 402 for them).
     static func download(
-        _ package: CommunityPackage,
+        file: String,
+        expectedSize: Int64,
         progress: @escaping @MainActor (Double) -> Void
     ) async throws -> URL {
-        let signedURL = try await requestSignedURL(for: package)
+        let signedURL = try await requestSignedURL(file: file)
+        let ext = (file as NSString).pathExtension
         let destination = FileManager.default.temporaryDirectory
-            .appendingPathComponent("wt-package-\(UUID().uuidString).zip")
+            .appendingPathComponent("wt-community-\(UUID().uuidString)" + (ext.isEmpty ? "" : ".\(ext)"))
         let transfer = PackageFileTransfer(
             url: signedURL,
             destination: destination,
-            expectedSize: package.zipSize,
+            expectedSize: expectedSize,
             progress: progress
         )
         return try await transfer.run()
     }
 
+    static func download(
+        _ package: CommunityPackage,
+        progress: @escaping @MainActor (Double) -> Void
+    ) async throws -> URL {
+        try await download(file: package.file, expectedSize: package.zipSize, progress: progress)
+    }
+
     /// POST {action: "download", file} — no subscription
-    /// code, no tier: community packages are free to fetch,
-    /// the 7-install quota gates deploying them instead.
-    private static func requestSignedURL(for package: CommunityPackage) async throws -> URL {
+    /// code, no tier: free community files are free to
+    /// fetch, the 7-install quota gates deploying them.
+    private static func requestSignedURL(file: String) async throws -> URL {
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "action": "download",
-            "file": package.file,
+            "file": file,
         ])
 
         let data: Data
@@ -147,14 +254,85 @@ enum CommunityQuota {
     static let unlimitedCode = "com.collab.wt"
 }
 
-// MARK: - List
+/// "Rp 10.000" formatting for Paid prices.
+func wtFormatRupiah(_ amount: Int) -> String {
+    let formatter = NumberFormatter()
+    formatter.numberStyle = .decimal
+    formatter.groupingSeparator = "."
+    formatter.usesGroupingSeparator = true
+    let grouped = formatter.string(from: NSNumber(value: amount)) ?? "\(amount)"
+    return "Rp \(grouped)"
+}
+
+// MARK: - Shared bits
+
+/// Repository profile picture: circle at the left,
+/// AsyncImage when the server sent a URL, otherwise the
+/// owner's initial on a tinted circle.
+struct CommunityAvatarView: View {
+    let avatar: String?
+    let name: String
+    var size: CGFloat = 44
+
+    var body: some View {
+        Group {
+            if let avatar, let url = URL(string: avatar) {
+                AsyncImage(url: url) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image
+                            .resizable()
+                            .scaledToFill()
+                    default:
+                        fallback
+                    }
+                }
+            } else {
+                fallback
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+    }
+
+    private var fallback: some View {
+        ZStack {
+            Circle()
+                .fill(Color.accentColor.opacity(0.18))
+            Text(String(name.prefix(1)).uppercased())
+                .font(.headline.weight(.semibold))
+                .foregroundStyle(Color.accentColor)
+        }
+    }
+}
+
+/// Plus/Pro/Ultra badge; free (or unknown) shows nothing.
+struct CommunityTierBadge: View {
+    let tier: String?
+
+    var body: some View {
+        if let tier, ["plus", "pro", "ultra"].contains(tier.lowercased()) {
+            Text(tier.capitalized)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.purple)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.purple.opacity(0.15), in: Capsule())
+        }
+    }
+}
+
+// MARK: - Repository list
 
 struct CommunityRepositoryView: View {
     @EnvironmentObject private var wtLang: WTLangStore
     @AppStorage("wt.communityInstallsUsed") private var communityInstallsUsed = 0
     @AppStorage("wt.communityUnlimited") private var communityUnlimited = false
 
-    @State private var packages: [CommunityPackage] = []
+    @State private var repositories: [CommunityRepository] = []
+    /// Flat-list fallback (older server): non-nil only
+    /// when action=repos failed and action=list answered.
+    @State private var fallbackPackages: [CommunityPackage]?
     @State private var installedBundleIDs: Set<String> = []
     @State private var isLoading = true
     @State private var loadError: String?
@@ -169,7 +347,7 @@ struct CommunityRepositoryView: View {
         WTGlassPage {
             WTSectionCard {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(wtLang.tr("Packages made by the community on the WorkTweaks package builder — tap one to install it into its app. Packages download when you install them."))
+                    Text(wtLang.tr("Repositories made by the community — open one to install its packages. Packages download when you install them."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -211,7 +389,7 @@ struct CommunityRepositoryView: View {
                 WTSectionCard {
                     HStack(spacing: 10) {
                         ProgressView()
-                        Text(wtLang.tr("Loading community packages…"))
+                        Text(wtLang.tr("Loading community repositories…"))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -238,63 +416,26 @@ struct CommunityRepositoryView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                 }
-            } else if packages.isEmpty {
-                WTSectionCard {
-                    Text(wtLang.tr("No community packages yet"))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+            } else if let fallbackPackages {
+                if fallbackPackages.isEmpty {
+                    emptyCard
+                } else {
+                    flatPackageList(fallbackPackages)
                 }
+            } else if repositories.isEmpty {
+                emptyCard
             } else {
                 WTSectionCard {
                     VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(packages.enumerated()), id: \.element.id) { index, package in
+                        ForEach(Array(repositories.enumerated()), id: \.element.id) { index, repository in
                             if index > 0 {
                                 Divider()
                                     .padding(.leading, 14)
                             }
                             NavigationLink {
-                                CommunityPackageDetailView(package: package)
+                                CommunityRepoDetailView(repository: repository)
                             } label: {
-                                HStack(alignment: .top, spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        HStack(spacing: 6) {
-                                            Text(package.displayName)
-                                                .font(.subheadline.weight(.semibold))
-                                                .fixedSize(horizontal: false, vertical: true)
-                                            if installedBundleIDs.contains(package.bundleID) {
-                                                Text(wtLang.tr("Installed"))
-                                                    .font(.caption.weight(.semibold))
-                                                    .foregroundStyle(.green)
-                                                    .padding(.horizontal, 6)
-                                                    .padding(.vertical, 2)
-                                                    .background(Color.green.opacity(0.15), in: Capsule())
-                                            }
-                                        }
-                                        Text(package.bundleID)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                        Text(wtLang.tr("Files (%d)", package.files.count) + " • " + wtFormatSize(package.zipSize))
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                        if let uploaderName = package.uploaderName {
-                                            Text(wtLang.tr("by %@", uploaderName))
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                                .fixedSize(horizontal: false, vertical: true)
-                                        }
-                                    }
-                                    Spacer(minLength: 0)
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.tertiary)
-                                }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 10)
-                                .contentShape(Rectangle())
+                                repositoryRow(repository)
                             }
                             .buttonStyle(.plain)
                             .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
@@ -323,19 +464,138 @@ struct CommunityRepositoryView: View {
         }
     }
 
+    private var emptyCard: some View {
+        WTSectionCard {
+            Text(wtLang.tr("No community repositories yet"))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+        }
+    }
+
+    private func repositoryRow(_ repository: CommunityRepository) -> some View {
+        HStack(spacing: 12) {
+            CommunityAvatarView(
+                avatar: repository.avatar,
+                name: repository.ownerName ?? repository.name
+            )
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(repository.name)
+                        .font(.subheadline.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    CommunityTierBadge(tier: repository.tier)
+                }
+                if let ownerName = repository.ownerName {
+                    Text(wtLang.tr("by %@", ownerName))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 6) {
+                    if let packageCount = repository.packageCount {
+                        Text(wtLang.tr("%d packages", packageCount))
+                    }
+                    if let paidCount = repository.paidCount, paidCount > 0 {
+                        Label(wtLang.tr("%d paid", paidCount), systemImage: "lock.fill")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+    }
+
+    /// Previous flat list, shown only while the server
+    /// has no repositories endpoint yet.
+    private func flatPackageList(_ packages: [CommunityPackage]) -> some View {
+        WTSectionCard {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(packages.enumerated()), id: \.element.id) { index, package in
+                    if index > 0 {
+                        Divider()
+                            .padding(.leading, 14)
+                    }
+                    NavigationLink {
+                        CommunityPackageDetailView(package: package)
+                    } label: {
+                        HStack(alignment: .top, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(package.displayName)
+                                        .font(.subheadline.weight(.semibold))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    if installedBundleIDs.contains(package.bundleID) {
+                                        Text(wtLang.tr("Installed"))
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.green)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Color.green.opacity(0.15), in: Capsule())
+                                    }
+                                }
+                                Text(package.bundleID)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(wtLang.tr("Files (%d)", package.files.count) + " • " + wtFormatSize(package.zipSize))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                if let uploaderName = package.uploaderName {
+                                    Text(wtLang.tr("by %@", uploaderName))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+                }
+            }
+        }
+    }
+
     private func load() {
         isLoading = true
         loadError = nil
         Task { @MainActor in
             do {
-                packages = try await CommunityAPI.fetchList()
+                repositories = try await CommunityAPI.fetchRepositories()
+                fallbackPackages = nil
                 isLoading = false
-            } catch let error as PackageDownloadError {
-                isLoading = false
-                loadError = wtLang.tr(error.messageKey)
             } catch {
-                isLoading = false
-                loadError = wtLang.tr(PackageDownloadError.server.messageKey)
+                // Older server without repositories yet —
+                // fall back to the flat list so Community
+                // keeps working until the server deploys.
+                do {
+                    fallbackPackages = try await CommunityAPI.fetchList()
+                    repositories = []
+                    isLoading = false
+                } catch let error as PackageDownloadError {
+                    isLoading = false
+                    loadError = wtLang.tr(error.messageKey)
+                } catch {
+                    isLoading = false
+                    loadError = wtLang.tr(PackageDownloadError.server.messageKey)
+                }
             }
         }
     }
@@ -354,6 +614,376 @@ struct CommunityRepositoryView: View {
             codeError = false
         } else {
             codeError = true
+        }
+    }
+}
+
+// MARK: - Repository detail (Free table, then Paid)
+
+struct CommunityRepoDetailView: View {
+    @EnvironmentObject private var wtLang: WTLangStore
+    @Environment(\.openURL) private var openURL
+    let repository: CommunityRepository
+
+    @State private var detail: CommunityRepository?
+    @State private var packages: [CommunityRepoPackage] = []
+    @State private var isLoading = true
+    @State private var loadError: String?
+    @State private var paidNotice: CommunityRepoPackage?
+
+    private var shown: CommunityRepository { detail ?? repository }
+    private var freePackages: [CommunityRepoPackage] { packages.filter { !$0.isPaid } }
+    private var paidPackages: [CommunityRepoPackage] { packages.filter { $0.isPaid } }
+
+    var body: some View {
+        WTGlassPage {
+            WTSectionCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 12) {
+                        CommunityAvatarView(
+                            avatar: shown.avatar,
+                            name: shown.ownerName ?? shown.name,
+                            size: 56
+                        )
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(shown.name)
+                                    .font(.headline)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                CommunityTierBadge(tier: shown.tier)
+                            }
+                            if let ownerName = shown.ownerName {
+                                Text(wtLang.tr("by %@", ownerName))
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+
+                    if let socials = shown.socials,
+                       socials.tiktok != nil || socials.youtube != nil {
+                        HStack(spacing: 8) {
+                            if let tiktok = socials.tiktok, let url = URL(string: tiktok) {
+                                Button {
+                                    SoundEffects.playTap()
+                                    openURL(url)
+                                } label: {
+                                    Label("TikTok", systemImage: "music.note")
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                            if let youtube = socials.youtube, let url = URL(string: youtube) {
+                                Button {
+                                    SoundEffects.playTap()
+                                    openURL(url)
+                                } label: {
+                                    Label("YouTube", systemImage: "play.rectangle.fill")
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                        }
+                        .font(.caption.weight(.semibold))
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+            }
+            .wtMenuTopDropIn()
+
+            if isLoading {
+                WTSectionCard {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text(wtLang.tr("Loading packages…"))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+            } else if let loadError {
+                WTSectionCard {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label(loadError, systemImage: "exclamationmark.triangle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button {
+                            SoundEffects.playTap()
+                            load()
+                        } label: {
+                            Label(wtLang.tr("Try Again"), systemImage: "arrow.clockwise")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+            } else if packages.isEmpty {
+                WTSectionCard {
+                    Text(wtLang.tr("No packages in this repository yet"))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                }
+            } else {
+                if !freePackages.isEmpty {
+                    packageSection(title: wtLang.tr("Free"), packages: freePackages)
+                }
+                if !paidPackages.isEmpty {
+                    packageSection(title: wtLang.tr("Paid"), packages: paidPackages)
+                }
+            }
+        }
+        .navigationTitle(shown.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .alert(item: $paidNotice) { package in
+            Alert(
+                title: Text(package.displayName),
+                message: Text(paidMessage(package)),
+                dismissButton: .default(Text("OK"))
+            )
+        }
+        .onAppear { load() }
+    }
+
+    private func paidMessage(_ package: CommunityRepoPackage) -> String {
+        if let price = package.price {
+            return wtLang.tr("This is a paid package (%@). Buying from the seller is coming soon — it cannot be installed from here yet.", wtFormatRupiah(price))
+        }
+        return wtLang.tr("This is a paid package. Buying from the seller is coming soon — it cannot be installed from here yet.")
+    }
+
+    private func packageSection(title: String, packages: [CommunityRepoPackage]) -> some View {
+        WTSectionCard(header: title) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(packages.enumerated()), id: \.element.id) { index, package in
+                    if index > 0 {
+                        Divider()
+                            .padding(.leading, 14)
+                    }
+                    if package.isPaid {
+                        // Locked for everyone — no install
+                        // attempt is ever made for Paid.
+                        Button {
+                            SoundEffects.playTap()
+                            paidNotice = package
+                        } label: {
+                            packageRow(package)
+                        }
+                        .buttonStyle(.plain)
+                    } else if package.isTindes {
+                        NavigationLink {
+                            CommunityTindesDetailView(package: package, ownerName: shown.ownerName)
+                        } label: {
+                            packageRow(package)
+                        }
+                        .buttonStyle(.plain)
+                        .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+                    } else {
+                        NavigationLink {
+                            CommunityPackageDetailView(
+                                package: package.asCommunityPackage(ownerName: shown.ownerName)
+                            )
+                        } label: {
+                            packageRow(package)
+                        }
+                        .buttonStyle(.plain)
+                        .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+                    }
+                }
+            }
+        }
+    }
+
+    private func packageRow(_ package: CommunityRepoPackage) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: package.isPaid
+                ? "lock.fill"
+                : (package.isTindes ? "photo.on.rectangle.angled" : "shippingbox.fill"))
+                .foregroundStyle(package.isPaid ? Color.orange : Color.accentColor)
+                .frame(width: 22)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(package.displayName)
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                if package.isTindes {
+                    Text(wtLang.tr("PosterBoard (.tindes)"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if let bundleId = package.bundleId {
+                    Text(bundleId)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let description = package.description, !description.isEmpty {
+                    Text(description)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let size = package.size {
+                    Text(wtFormatSize(size))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            if package.isPaid {
+                if let price = package.price {
+                    Text(wtFormatRupiah(price))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.orange)
+                }
+            } else {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+    }
+
+    private func load() {
+        isLoading = true
+        loadError = nil
+        Task { @MainActor in
+            do {
+                let (repository, packages) = try await CommunityAPI.fetchRepository(id: repository.id)
+                detail = repository
+                self.packages = packages
+                isLoading = false
+            } catch let error as PackageDownloadError {
+                isLoading = false
+                loadError = wtLang.tr(error.messageKey)
+            } catch {
+                isLoading = false
+                loadError = wtLang.tr(PackageDownloadError.server.messageKey)
+            }
+        }
+    }
+}
+
+// MARK: - PosterBoard (.tindes) detail
+//
+// A .tindes is a PosterBoard wallpaper file, not a
+// deploy package: download it and hand it to the share
+// sheet so the user can save it to Files / open it in
+// PosterBoard tooling. No quota is burned.
+
+struct CommunityTindesDetailView: View {
+    @EnvironmentObject private var wtLang: WTLangStore
+    let package: CommunityRepoPackage
+    let ownerName: String?
+
+    @State private var downloadProgress: Double?
+    @State private var downloadError: String?
+    @State private var downloadTask: Task<Void, Never>?
+
+    var body: some View {
+        WTGlassPage {
+            WTSectionCard {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(wtLang.tr("PosterBoard (.tindes)"), systemImage: "photo.on.rectangle.angled")
+                        .font(.subheadline.weight(.semibold))
+                    if let description = package.description, !description.isEmpty {
+                        Text(description)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let ownerName {
+                        Text(wtLang.tr("by %@", ownerName))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let size = package.size {
+                        Text(wtFormatSize(size))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(wtLang.tr("Download the .tindes file, then save it to Files or open it with your PosterBoard tool."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if let downloadProgress {
+                        ProgressView(value: downloadProgress)
+                        Text(wtLang.tr("Downloading… %d%%", Int(downloadProgress * 100)))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Button {
+                            download()
+                        } label: {
+                            Label(wtLang.tr("Download .tindes"), systemImage: "arrow.down.circle")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if let downloadError {
+                        Label(downloadError, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            }
+            .wtMenuTopDropIn()
+        }
+        .navigationTitle(package.displayName)
+        .navigationBarTitleDisplayMode(.inline)
+        .onDisappear {
+            downloadTask?.cancel()
+            downloadTask = nil
+        }
+    }
+
+    private func download() {
+        guard downloadProgress == nil else { return }
+        SoundEffects.playTap()
+        downloadError = nil
+        downloadProgress = 0
+        downloadTask = Task { @MainActor in
+            do {
+                let fileURL = try await CommunityAPI.download(
+                    file: package.file,
+                    expectedSize: package.size ?? 0
+                ) { fraction in
+                    if downloadProgress != nil {
+                        downloadProgress = fraction
+                    }
+                }
+                downloadProgress = nil
+                // Rename to the real file name so Files /
+                // PosterBoard see a .tindes, then share.
+                let namedURL = FileManager.default.temporaryDirectory
+                    .appendingPathComponent(package.file)
+                try? FileManager.default.removeItem(at: namedURL)
+                try? FileManager.default.moveItem(at: fileURL, to: namedURL)
+                DeploySharePresenter.present(items: [namedURL])
+            } catch let error as PackageDownloadError {
+                downloadProgress = nil
+                if error != .cancelled {
+                    downloadError = wtLang.tr(error.messageKey)
+                }
+            } catch {
+                downloadProgress = nil
+                downloadError = wtLang.tr(PackageDownloadError.server.messageKey)
+            }
         }
     }
 }
@@ -583,11 +1213,13 @@ struct CommunityPackageDetailView: View {
                 LabeledContent(wtLang.tr("Bundle ID"), value: package.bundleID)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
-                Divider()
-                    .padding(.leading, 14)
-                LabeledContent(wtLang.tr("Scope"), value: package.scope)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
+                if !package.scope.isEmpty {
+                    Divider()
+                        .padding(.leading, 14)
+                    LabeledContent(wtLang.tr("Scope"), value: package.scope)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                }
                 if let uploaderName = package.uploaderName {
                     Divider()
                         .padding(.leading, 14)
@@ -605,6 +1237,7 @@ struct CommunityPackageDetailView: View {
             }
         }
 
+        if !package.files.isEmpty {
         WTSectionCard(header: wtLang.tr("Files (%d)", package.files.count)) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(package.files.enumerated()), id: \.offset) { index, file in
@@ -623,6 +1256,7 @@ struct CommunityPackageDetailView: View {
                     .padding(.vertical, 8)
                 }
             }
+        }
         }
     }
 

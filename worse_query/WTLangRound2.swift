@@ -305,6 +305,25 @@ extension WTStrings {
         "Uploaded %d file(s) to Google Drive, %d already there.": "Mengunggah %d file ke Google Drive, %d sudah ada di sana.",
     ]
 
+    // Community marketplace repositories (2026-12-12).
+    // Indonesian only; other languages fall back to English.
+    static let newStrings8ID: [String: String] = [
+        "Repositories made by the community — open one to install its packages. Packages download when you install them.": "Repository buatan komunitas — buka salah satu untuk install package-nya. Package diunduh saat kamu install.",
+        "Loading community repositories…": "Memuat repository komunitas…",
+        "No community repositories yet": "Belum ada repository komunitas",
+        "%d packages": "%d package",
+        "%d paid": "%d berbayar",
+        "Loading packages…": "Memuat package…",
+        "No packages in this repository yet": "Belum ada package di repository ini",
+        "Free": "Gratis",
+        "Paid": "Berbayar",
+        "PosterBoard (.tindes)": "PosterBoard (.tindes)",
+        "This is a paid package (%@). Buying from the seller is coming soon — it cannot be installed from here yet.": "Ini package berbayar (%@). Beli dari penjualnya segera hadir — belum bisa diinstall dari sini.",
+        "This is a paid package. Buying from the seller is coming soon — it cannot be installed from here yet.": "Ini package berbayar. Beli dari penjualnya segera hadir — belum bisa diinstall dari sini.",
+        "Download the .tindes file, then save it to Files or open it with your PosterBoard tool.": "Unduh file .tindes-nya, lalu simpan ke Files atau buka dengan tool PosterBoard kamu.",
+        "Download .tindes": "Unduh .tindes",
+    ]
+
     // Round-2 strings for Vietnamese — 57 keys
     static let newStrings2Vi: [String: String] = [
 
