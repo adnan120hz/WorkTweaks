@@ -35,7 +35,12 @@ struct CommunityPackage: Decodable, Identifiable {
     /// download-progress denominator.
     let zipSize: Int64
     let files: [PackageCatalogFile]
-    let uploaderEmail: String?
+    /// Uploader's Google display name — the only uploader
+    /// identity shown. The server records the Gmail for
+    /// moderation but strips it from the public list, and
+    /// the app never shows it (user order 2026-12-12).
+    /// Nil for packages uploaded before names were captured.
+    let uploaderName: String?
     /// ISO8601 upload timestamp.
     let createdAt: String?
 
@@ -275,8 +280,8 @@ struct CommunityRepositoryView: View {
                                         Text(wtLang.tr("Files (%d)", package.files.count) + " • " + wtFormatSize(package.zipSize))
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
-                                        if let uploader = package.uploaderEmail {
-                                            Text(wtLang.tr("by %@", uploader))
+                                        if let uploaderName = package.uploaderName {
+                                            Text(wtLang.tr("by %@", uploaderName))
                                                 .font(.caption)
                                                 .foregroundStyle(.secondary)
                                                 .fixedSize(horizontal: false, vertical: true)
@@ -583,10 +588,10 @@ struct CommunityPackageDetailView: View {
                 LabeledContent(wtLang.tr("Scope"), value: package.scope)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
-                if let uploader = package.uploaderEmail {
+                if let uploaderName = package.uploaderName {
                     Divider()
                         .padding(.leading, 14)
-                    LabeledContent(wtLang.tr("Uploaded by"), value: uploader)
+                    LabeledContent(wtLang.tr("Uploaded by"), value: uploaderName)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 9)
                 }
