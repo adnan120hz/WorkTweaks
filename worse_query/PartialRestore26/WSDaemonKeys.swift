@@ -68,18 +68,30 @@ enum WSDaemonKeys {
     // which therefore grows from 104 to 124 keys. `allowedKeys`
     // itself stays verbatim.
 
-    /// Category A — bigger battery saving (19). Subscriber-only
-    /// in the menu (Plus/Pro); no free use.
+    /// Category A — biggest battery saving (6 only, user order
+    /// 2026-12-12: paid daemons reduced to the six with the
+    /// largest saving potential — photo/media ML analysis,
+    /// Apple Intelligence tasks, knowledge construction, Duet
+    /// prediction, Spotlight knowledge indexing).
+    /// Subscriber-only in the menu (Plus/Pro); no free use.
     static let biggerSaving = [
         "com.apple.photoanalysisd",
         "com.apple.mediaanalysisd",
-        "com.apple.photosface",
         "com.apple.intelligencetasksd",
         "com.apple.knowledgeconstructiond",
-        "com.apple.suggestd",
         "com.apple.duetexpertd",
-        "com.apple.proactiveeventtrackerd",
         "com.apple.spotlightknowledged",
+    ]
+
+    /// Category B — safe, small saving (28: the original 15
+    /// plus the 13 moved out of the paid category 2026-12-12).
+    /// Free 1 apply, then Plus +3 (4 total), Pro unlimited —
+    /// the Disable Thermal quota shape
+    /// (ThermalDIFreeUse.Action.daemons).
+    static let safeSmallSaving = [
+        "com.apple.photosface",
+        "com.apple.suggestd",
+        "com.apple.proactiveeventtrackerd",
         "com.apple.spotlightknowledged.updater",
         "com.apple.siriknowledged",
         "com.apple.ospredictiond",
@@ -90,12 +102,6 @@ enum WSDaemonKeys {
         "com.apple.peopled",
         "com.apple.watchlistd",
         "com.apple.gamed",
-    ]
-
-    /// Category B — safe, small saving (15). Free 1 apply, then
-    /// Plus +3 (4 total), Pro unlimited — the Disable Thermal
-    /// quota shape (ThermalDIFreeUse.Action.daemons).
-    static let safeSmallSaving = [
         "com.apple.analyticsd",
         "com.apple.analyticsagent",
         "com.apple.diagnosticd",
