@@ -89,25 +89,111 @@ func wtPathleakChildren(_ root: String) -> [String]? {
 /// behaviour is unchanged; the plist is only tried when the
 /// xattr is nil, and a success is logged so a device test can
 /// prove which path resolved each container.
+///
+/// Diagnostics (2026-12-12, iOS 27.3 beta 1 report): every
+/// failure step now logs why — grant handle code, xattr errno,
+/// metadata-plist read/parse error — because rows still came
+/// back as bare UUIDs there and a silent nil left the Log with
+/// nothing to prove which step breaks. Two robustness steps
+/// follow the known plist names, still under the same grant:
+/// list the container directory and try any other entry whose
+/// name contains "metadata" and ends ".plist" (in case the
+/// file was renamed on that version), and — for a known-name
+/// file that exists in the listing but would not read under
+/// the directory grant — one direct grant on the file itself.
+/// Logging stays per-container and never includes file
+/// contents; on 27.0.1 the xattr succeeds first and none of
+/// this runs, so behaviour there is unchanged.
 func wtContainerIdentifier(atPath path: String) -> String? {
     let handle = consumeExtension(path)
-    guard handle > 0 else { return nil }
+    guard handle > 0 else {
+        print("[containers] \(path) identifier grant failed: handle \(handle)")
+        return nil
+    }
     defer { releaseExtension(handle) }
 
     var buf = [CChar](repeating: 0, count: 512)
     let len = getxattr(path, "com.apple.containermanager.identifier", &buf, 511, 0, 0)
+    // Capture errno before anything else can overwrite it.
+    let xattrErrno = errno
     if len > 0 { return String(cString: buf) }
+    print("[containers] \(path) identifier xattr failed: len \(len) errno \(xattrErrno)")
 
-    for name in [".com.apple.mobile_container_manager.metadata.plist",
-                 "com.apple.mobile_container_manager.metadata.plist"] {
-        let url = URL(fileURLWithPath: (path as NSString).appendingPathComponent(name))
-        guard let data = try? Data(contentsOf: url),
-              let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
-              let identifier = plist["MCMMetadataIdentifier"] as? String else {
-            continue
+    /// Read + parse one metadata plist, returning the
+    /// identifier or a short error description for the Log.
+    func identifier(inPlistNamed name: String) -> (identifier: String?, error: String?) {
+        let filePath = (path as NSString).appendingPathComponent(name)
+        let data: Data
+        do {
+            data = try Data(contentsOf: URL(fileURLWithPath: filePath))
+        } catch {
+            let nsError = error as NSError
+            return (nil, "read \(nsError.domain) \(nsError.code)")
         }
-        print("[containers] \(path) identifier via metadata plist: \(identifier)")
-        return identifier
+        do {
+            let plist = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
+            guard let dict = plist as? [String: Any],
+                  let identifier = dict["MCMMetadataIdentifier"] as? String else {
+                return (nil, "no MCMMetadataIdentifier key")
+            }
+            return (identifier, nil)
+        } catch {
+            let nsError = error as NSError
+            return (nil, "parse \(nsError.domain) \(nsError.code)")
+        }
+    }
+
+    let knownNames = [".com.apple.mobile_container_manager.metadata.plist",
+                      "com.apple.mobile_container_manager.metadata.plist"]
+    for name in knownNames {
+        let result = identifier(inPlistNamed: name)
+        if let identifier = result.identifier {
+            print("[containers] \(path) identifier via metadata plist \(name): \(identifier)")
+            return identifier
+        }
+        print("[containers] \(path) metadata plist \(name) failed: \(result.error ?? "unknown")")
+    }
+
+    // Both known names failed. List the container under the
+    // same grant: the listing proves whether a known-name file
+    // exists at all, and surfaces a renamed metadata plist.
+    let entries: [String]
+    do {
+        entries = try FileManager.default.contentsOfDirectory(atPath: path)
+    } catch {
+        let nsError = error as NSError
+        print("[containers] \(path) listing failed under grant: \(nsError.domain) \(nsError.code)")
+        return nil
+    }
+
+    // A known-name file exists but would not read under the
+    // directory grant: try one direct grant on the file path.
+    if let existingName = knownNames.first(where: { entries.contains($0) }) {
+        let filePath = (path as NSString).appendingPathComponent(existingName)
+        let fileHandle = consumeExtension(filePath)
+        if fileHandle > 0 {
+            let result = identifier(inPlistNamed: existingName)
+            releaseExtension(fileHandle)
+            if let identifier = result.identifier {
+                print("[containers] \(path) identifier via direct file grant on \(existingName): \(identifier)")
+                return identifier
+            }
+            print("[containers] \(path) direct file grant on \(existingName) still failed: \(result.error ?? "unknown")")
+        } else {
+            print("[containers] \(path) direct file grant on \(existingName) failed: handle \(fileHandle)")
+        }
+    }
+
+    // Any other metadata-looking plist in the listing.
+    for name in entries where !knownNames.contains(name)
+        && name.lowercased().contains("metadata")
+        && name.lowercased().hasSuffix(".plist") {
+        let result = identifier(inPlistNamed: name)
+        if let identifier = result.identifier {
+            print("[containers] \(path) identifier via metadata plist \(name): \(identifier)")
+            return identifier
+        }
+        print("[containers] \(path) metadata plist \(name) failed: \(result.error ?? "unknown")")
     }
     return nil
 }

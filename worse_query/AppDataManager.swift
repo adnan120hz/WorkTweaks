@@ -121,6 +121,22 @@ final class AppDataManager: ObservableObject {
 
     func rescan() {
         guard !isScanning else { return }
+        // The Normal pathleak scan needs the escape, which only
+        // works on iOS 26.0–27.3 beta 1 (the same gate Deploy
+        // uses). Outside that range pathleak still finds the
+        // container UUID directories but every grant is refused,
+        // so the list filled with bare UUIDs and no app names
+        // (iOS 17/18, 27.3 beta 2+). Refuse the scan there and
+        // leave the list untouched — Airlift-resolved containers
+        // survive — with didScan set so scanIfNeeded() does not
+        // retry (and re-log) on every appearance. Airlift resolve
+        // is the way to identify containers on those versions.
+        guard SupportInfo.normalDeployAvailable else {
+            didScan = true
+            scanSummary = "Normal scan unavailable on \(SupportInfo.deviceSummary) — resolve containers via Airlift instead."
+            print("[AppData] Normal scan skipped — escape unavailable on \(SupportInfo.deviceSummary); use Via Airlift")
+            return
+        }
         isScanning = true
         didScan = false
         scanSummary = nil

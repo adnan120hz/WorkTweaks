@@ -253,7 +253,13 @@ struct AppDataView: View {
                 Button(wtLang.tr("Rescan")) {
                     manager.rescan()
                 }
-                .disabled(manager.isScanning)
+                // Rescan is the Normal pathleak scan: outside
+                // iOS 26.0–27.3 beta 1 the escape is unavailable
+                // and the scan can only produce bare UUIDs, so
+                // the button is disabled there (the orange gate
+                // reason in the Containers card explains why;
+                // Airlift resolve still works).
+                .disabled(manager.isScanning || !SupportInfo.normalDeployAvailable)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -321,6 +327,12 @@ struct AppDataView: View {
         var parts: [String] = []
         if container.bundleID != container.directoryName {
             parts.append(container.directoryName)
+        } else {
+            // Unresolved container: the title is just the UUID,
+            // so show the full path as the subtitle — the row
+            // stays identifiable by its location instead of
+            // being a bare number with only an item count.
+            parts.append(container.path)
         }
         if let count = container.itemCount {
             parts.append(wtLang.tr(count == 1 ? "%d item" : "%d items", count))
