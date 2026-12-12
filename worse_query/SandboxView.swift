@@ -78,66 +78,176 @@ struct SandboxView: View {
         return lang.tr("Unsupported")
     }
 
-    /// Sandbox-local header: mirrors WTPageHeader exactly
-    /// (same layout and fonts: 13pt semibold kicker with
-    /// 1.5 tracking in the accent color, 34pt bold title,
-    /// 15pt secondary subtitle). The header mascots are
-    /// GONE (fix round 10, item 3 — the user said they are
-    /// ugly here). The ONLY difference: the title row is an
-    /// HStack with the pill-shaped button sitting tight
-    /// beside the big title (v8.0 fix round 2: no wide gap
-    /// between title and pill). The pill shows the active
-    /// tier ("Plus" / "Pro", with a checkmark seal) when
-    /// subscribed, otherwise "Get Subscriptions", and opens
-    /// the same subscriptions sheet. Sandbox-only — nothing
-    /// in SharedUI.swift changes, so no other tab's header
-    /// is affected.
-    private var sandboxHeader: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("WORKTWEAKS • SANDBOX")
-                    .font(.system(size: 13, weight: .semibold))
-                    .tracking(1.5)
-                    .foregroundStyle(Color.accentColor)
-                HStack(spacing: 8) {
-                    Text("Sandbox")
-                        .font(.system(size: 34, weight: .bold))
-                        // Fix round 10, item 3: one line, always —
-                        // the pill beside it used to squeeze the
-                        // title until it wrapped as "Sandbo" /
-                        // "X". Shrinks slightly instead of
-                        // wrapping (same pattern as the identity
-                        // card's name row).
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                    Button {
-                        SoundEffects.playTap()
-                        showSubscriptions = true
-                    } label: {
-                        HStack(spacing: 4) {
-                            if SubscriptionStore.hasSubscription {
-                                Image(systemName: "checkmark.seal.fill")
-                            }
-                            Text(SubscriptionStore.hasSubscription
-                                ? (SubscriptionTier(rawValue: subscriptionTierRaw) ?? .none).displayName
-                                : lang.tr("Get Subscriptions"))
-                        }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Color.accentColor.opacity(0.12), in: Capsule())
+    /// 3105-style top banner (2026-12-12): the Sandbox menu
+    /// opens with a full-width gradient store banner instead
+    /// of the plain text header — app icon, kicker, big
+    /// "WorkTweaks", version chip, language version label,
+    /// support line, device line (model + iOS version, the
+    /// same values the identity card's rows show), update
+    /// notice, and the Get Subscriptions / tier pill as a
+    /// white capsule in the banner's bottom row. The
+    /// iPhone-outline symbol at bottom-trailing is the
+    /// mascot (SF Symbol only, fix round 6 rule) and follows
+    /// the Mascots toggle. Everything the old header and the
+    /// identity card's top block showed lives here now; the
+    /// card below keeps device details, Language, and the
+    /// mascot row. Sandbox-only — WTPageHeader in
+    /// SharedUI.swift is untouched, so no other tab changes.
+    private var sandboxBanner: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                // The real icon artwork for the current
+                // language — the same PNGs as the home-screen
+                // alternate icons, so the banner follows the
+                // language live, in sync with the home-screen
+                // icon switch.
+                Image(uiImage: WTHeaderIcon.image(for: lang.language))
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 52, height: 52)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(Color.white.opacity(0.35), lineWidth: 1)
                     }
-                    .buttonStyle(.plain)
-                    Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("WORKTWEAKS • SANDBOX")
+                        .font(.system(size: 11, weight: .semibold))
+                        .tracking(1.5)
+                        .foregroundStyle(Color.white.opacity(0.75))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Text("WorkTweaks")
+                        .font(.system(size: 30, weight: .bold))
+                        .foregroundStyle(Color.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    Text(lang.language.versionLabel)
+                        .font(.caption)
+                        .foregroundStyle(Color.white.opacity(0.8))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Text(supportLine)
-                    .font(.system(size: 15))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                // Version chip, from the bundle — the same
+                // source the old identity card read.
+                Text("v\(appVersion)")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.white.opacity(0.18), in: Capsule())
+                    .overlay {
+                        Capsule()
+                            .stroke(Color.white.opacity(0.3), lineWidth: 1)
+                    }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .center, spacing: 6) {
+                    Image(systemName: SupportInfo.isSupported ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                    Text(supportLine)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(alignment: .center, spacing: 6) {
+                    Image(systemName: "iphone")
+                    Text("\(machineName()) • iOS \(SupportInfo.deviceVersion)")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(Color.white.opacity(0.92))
+
+            // Update notice (fix round 10, Task H): shown
+            // only when a newer release exists on GitHub.
+            // Tapping opens the release page in Safari;
+            // nothing is downloaded or installed.
+            if updateChecker.updateAvailable, let latest = updateChecker.latestVersion {
+                Button {
+                    SoundEffects.playTap()
+                    if let url = updateChecker.latestReleaseURL {
+                        openURL(url)
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.down.circle.fill")
+                        Text(lang.tr("Update available: v%@ — tap to view the release.", latest))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color(red: 0.55, green: 0.95, blue: 0.65))
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 10) {
+                // The pill shows the active tier ("Plus" /
+                // "Pro", with a checkmark seal) when
+                // subscribed, otherwise "Get Subscriptions",
+                // and opens the same subscriptions sheet.
+                Button {
+                    SoundEffects.playTap()
+                    showSubscriptions = true
+                } label: {
+                    HStack(spacing: 4) {
+                        if SubscriptionStore.hasSubscription {
+                            Image(systemName: "checkmark.seal.fill")
+                        }
+                        Text(SubscriptionStore.hasSubscription
+                            ? (SubscriptionTier(rawValue: subscriptionTierRaw) ?? .none).displayName
+                            : lang.tr("Get Subscriptions"))
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .foregroundStyle(Color(red: 0.16, green: 0.12, blue: 0.45))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Color.white, in: Capsule())
+                    .shadow(color: Color.black.opacity(0.18), radius: 6, x: 0, y: 3)
+                }
+                .buttonStyle(.plain)
+                Spacer(minLength: 0)
+                if mascotsEnabled {
+                    Image(systemName: "iphone")
+                        .font(.system(size: 40, weight: .light))
+                        .foregroundStyle(Color.white.opacity(0.45))
+                }
             }
         }
+        .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.13, green: 0.10, blue: 0.42),
+                        Color(red: 0.10, green: 0.28, blue: 0.72),
+                        Color(red: 0.38, green: 0.18, blue: 0.78),
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                // Soft decorative glow, top-trailing.
+                Circle()
+                    .fill(Color.white.opacity(0.14))
+                    .frame(width: 190, height: 190)
+                    .blur(radius: 28)
+                    .offset(x: 120, y: -95)
+                // Smaller violet glow, bottom-leading.
+                Circle()
+                    .fill(Color(red: 0.62, green: 0.36, blue: 0.98).opacity(0.35))
+                    .frame(width: 130, height: 130)
+                    .blur(radius: 30)
+                    .offset(x: -110, y: 80)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(Color.white.opacity(0.18), lineWidth: 1)
+        }
+        .shadow(color: Color(red: 0.16, green: 0.12, blue: 0.45).opacity(0.35), radius: 16, x: 0, y: 8)
     }
 
     var body: some View {
@@ -148,126 +258,26 @@ struct SandboxView: View {
             // WTScrollScaleEffect). Motion only — no layout,
             // content, or wording change.
             WTGlassPage(scrollScaleEffect: true) {
-                // Header block (v8.0 fix): kicker + big title +
-                // subtitle, replacing the large navigation title.
-                // The subtitle reuses the support line, so the
-                // header adds no new translation keys.
-                // Sandbox-local header (subscription pill):
-                // mirrors WTPageHeader exactly — kicker + big
-                // title + subtitle, .rocket friend at
-                // top-trailing when mascots are on — except
-                // the title row carries the tier / Get
-                // Subscriptions pill on the same line as the
-                // title. Sandbox-only; WTPageHeader in
-                // SharedUI.swift is untouched.
+                // 3105-style top banner (2026-12-12): gradient
+                // store banner carrying the icon, app name,
+                // version chip, support/device lines, update
+                // notice, and the subscription pill. Reuses
+                // existing strings only, so the banner adds no
+                // new translation keys. Sandbox-only;
+                // WTPageHeader in SharedUI.swift is untouched.
                 // Item 19: same top drop-in as WTPageHeader
                 // (fix round 9, item 7: the menu-switch
                 // gravity motion — top only, never the whole
                 // page, never the scroll).
-                sandboxHeader.wtMenuTopDropIn()
+                sandboxBanner.wtMenuTopDropIn()
 
-                // Front door identity: app icon, name, and this
-                // device's support status — v7.0 themed header:
-                // "{Language} Version" under the name (name text
-                // only, no flag graphic), version in the theme
-                // color, and the language picker row at the bottom.
+                // Device card: the identity block (icon, name,
+                // version, support line, update notice) moved
+                // into the banner above (2026-12-12); this card
+                // keeps the device details, the language picker
+                // row, and the mascot row, unchanged.
                 WTSectionCard {
                     VStack(alignment: .leading, spacing: 0) {
-                        HStack(spacing: 14) {
-                            // The real icon artwork for the
-                            // current language — the same PNGs
-                            // as the home-screen alternate
-                            // icons, so the box follows the
-                            // language live, in sync with the
-                            // home-screen icon switch.
-                            Image(uiImage: WTHeaderIcon.image(for: lang.language))
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 64, height: 64)
-                                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            VStack(alignment: .leading, spacing: 3) {
-                                // One Text with mixed fonts, so
-                                // the version sits exactly on the
-                                // "WorkTweaks" baseline (an HStack
-                                // lets the smaller text float).
-                                // (v8.0 fix round 4, item 1): the
-                                // version label is a small caption
-                                // again — round 3 item 28 made it
-                                // 34pt like the big "Sandbox" title
-                                // and it dominated the card, so it
-                                // is reverted to the original
-                                // caption size.
-                                // lineLimit(1) + minimumScaleFactor
-                                // keep the row on one line (shrinking
-                                // slightly at large Dynamic Type)
-                                // instead of wrapping or truncating.
-                                // The lineLimit / minimumScaleFactor
-                                // go OUTSIDE the parens: they are
-                                // View-level modifiers (Text has no
-                                // minimumScaleFactor of its own), so
-                                // chaining them inside the Text + Text
-                                // concatenation breaks it — the `+`
-                                // needs both sides to be Text.
-                                // Inside the parens it is one Text
-                                // with mixed fonts, exactly as before.
-                                (Text("WorkTweaks")
-                                    .font(.title3.weight(.semibold))
-                                + Text(" v\(appVersion)")
-                                    .font(.caption)
-                                    .foregroundStyle(lang.theme.accent))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                                Text(lang.language.versionLabel)
-                                    // Wraps to two lines at large
-                                    // Dynamic Type sizes instead
-                                    // of truncating.
-                                    .fixedSize(horizontal: false, vertical: true)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                // Badge centered against the FULL
-                                // two-line support text, not
-                                // pinned to its first line.
-                                HStack(alignment: .center, spacing: 5) {
-                                    Image(systemName: SupportInfo.isSupported ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                                        .foregroundStyle(SupportInfo.isSupported ? Color.accentColor : .orange)
-                                    Text(supportLine)
-                                        // Wraps to two lines at large
-                                        // Dynamic Type sizes instead
-                                        // of truncating.
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                // Update notice (fix round 10,
-                                // Task H): shown only when a newer
-                                // release exists on GitHub. Tapping
-                                // opens the release page in Safari;
-                                // nothing is downloaded or installed.
-                                if updateChecker.updateAvailable, let latest = updateChecker.latestVersion {
-                                    Button {
-                                        SoundEffects.playTap()
-                                        if let url = updateChecker.latestReleaseURL {
-                                            openURL(url)
-                                        }
-                                    } label: {
-                                        HStack(spacing: 5) {
-                                            Image(systemName: "arrow.down.circle.fill")
-                                            Text(lang.tr("Update available: v%@ — tap to view the release.", latest))
-                                                .fixedSize(horizontal: false, vertical: true)
-                                        }
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.green)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 14)
-
-                        Divider()
-                            .padding(.leading, 14)
-
                         // Compact device details, from the same data
                         // the support gate already computes. Rows
                         // only (v8.0 fix round 2): the front-photo
