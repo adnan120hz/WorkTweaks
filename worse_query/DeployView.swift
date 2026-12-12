@@ -463,12 +463,13 @@ struct DeployPreviewSection: View {
                 // MARK: Deploy method
                 //
                 // Three options, each gated honestly. Normal
-                // is the v8.0 flow (LS identification +
-                // worse_query grant); WorkFile identifies via
-                // BlobSwap + container metadata and is the
-                // default; Airlift runs the same package flow
-                // through the Airlift exploit over the pairing
-                // + VPN tunnel. The choice persists
+                // and Airlift are 100% the v8.0 flow (App Data
+                // scan / pathleak identification +
+                // consumeExtension grant; Airlift writes via
+                // the tunnel exploit). WorkFile is direct
+                // deploy only — scan containers (BlobSwap +
+                // metadata plist), then deploy, no browsing —
+                // and is the default. The choice persists
                 // (wt.deployMethod) unless the host forced one.
                 WTSectionCard(header: wtLang.tr("Deploy Method")) {
                     VStack(alignment: .leading, spacing: 0) {
@@ -582,7 +583,9 @@ struct DeployPreviewSection: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(wtLang.tr("Resolving the target container…"))
                                         .font(.subheadline)
-                                    Text(wtLang.tr("Identifying the container — this can take a while."))
+                                    Text(method == .workFile
+                                        ? wtLang.tr("Scanning containers with BlobSwap + metadata plist — this can take a while.")
+                                        : (package.scope == "Application" ? appDataManager.scanPhase : wtLang.tr("Enumerating containers with pathleak — this can take a while.")))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -716,7 +719,7 @@ struct DeployPreviewSection: View {
                 newMethod.persist()
             }
             // The target resolves differently per method
-            // (LS map vs metadata plist vs tunnel lookup),
+            // (scan/pathleak vs metadata plist vs tunnel),
             // so switching methods re-resolves from scratch.
             deployManager.resolvedContainerPath = nil
             deployManager.resolveError = nil
@@ -728,7 +731,9 @@ struct DeployPreviewSection: View {
             autoResolve()
         }
         .onChange(of: appDataManager.didScan) { _, done in
-            if done, wantsResolve, let package, package.scope == "Application" {
+            // v8.0 scan-wait resolve: Normal/Airlift only.
+            // WorkFile scans containers itself, never waits.
+            if done, wantsResolve, method != .workFile, let package, package.scope == "Application" {
                 wantsResolve = false
                 deployManager.resolveTarget(package: package, containers: appDataManager.containers, method: method)
             }
@@ -847,11 +852,11 @@ struct DeployPreviewSection: View {
         case .normal:
             title = wtLang.tr("Normal Deploy")
             range = "iOS 26.0 – iOS 27.3 beta 1"
-            detail = wtLang.tr("The v8.0 way: identifies the target via LaunchServices and writes with the sandbox escape (worse_query). No pairing file or VPN needed.")
+            detail = wtLang.tr("Uses the sandbox escape (worse_query) to write files directly. No pairing file or VPN needed.")
         case .workFile:
             title = wtLang.tr("WorkFile Deploy")
             range = "BlobSwap + container metadata plist"
-            detail = wtLang.tr("Identifies the target from its container metadata and writes locally with the BlobSwap grant. No pairing file or VPN needed. Not proven on every iOS build — if it fails, try Normal or Airlift.")
+            detail = wtLang.tr("Direct deploy only — no browsing. Scans containers with the BlobSwap grant + container metadata plist, then deploys straight to the target. No pairing file or VPN needed. Not proven on every iOS build — if it fails, try Normal or Airlift.")
         case .airlift:
             title = wtLang.tr("Deploy via Airlift")
             range = "iOS 17 / 18 / 26 / 27 · iOS 27 up to 27.2 beta 2"
@@ -963,11 +968,23 @@ struct DeployPreviewSection: View {
 
     /// Resolve the presented package's target by itself:
     /// the manifest names the target, the destinations come
-    /// from the zip — v5 has no location picking.
-    /// Identification follows the chosen method inside
-    /// DeployManager, so it never waits for an App Data scan.
+    /// from the zip — v5 has no location picking. Normal /
+    /// Airlift are 100% v8.0: the Application scope waits
+    /// for the App Data scan when it has not run yet, then
+    /// resolves against it. WorkFile never waits — it scans
+    /// containers itself (BlobSwap + metadata plist) and
+    /// deploys directly, no browsing.
     private func autoResolve() {
         guard let package else { return }
+        if method != .workFile, package.scope == "Application", appDataManager.containers.isEmpty, !appDataManager.didScan {
+            // The Application scope resolves against the App
+            // Data scan — run it first, resolve when it lands.
+            wantsResolve = true
+            if !appDataManager.isScanning {
+                appDataManager.rescan()
+            }
+            return
+        }
         deployManager.resolveTarget(package: package, containers: appDataManager.containers, method: method)
     }
 }
@@ -1041,7 +1058,7 @@ struct DeployHistoryView: View {
                                     .foregroundStyle(.secondary)
                                 Button {
                                     restoringID = entry.id
-                                    deployManager.restore(entry: entry, containers: appDataManager.containers, method: DeployMethod.persistedOrDefault())
+                                    deployManager.restore(entry: entry, containers: appDataManager.containers, method: DeployMethod(rawValue: entry.receipt.method) ?? .normal)
                                 } label: {
                                     if deployManager.isRestoring && restoringID == entry.id {
                                         HStack(spacing: 8) {

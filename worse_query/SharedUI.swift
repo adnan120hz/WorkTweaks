@@ -91,6 +91,71 @@ extension View {
     }
 }
 
+// MARK: - Glowing card edge (all features, 2026-12-12)
+//
+// Every card/box keeps its glass surface and gains a neat
+// light-blue glowing edge: a light-blue gradient stroke plus
+// a soft blue shadow glow. Born on the Sandbox home; now the
+// default on WTSectionCard so Tweaks-adjacent feature menus,
+// Extra, Backup, Deploy, Community, App Data, Daemons /
+// Thermal and every other section card match exactly, and
+// custom cards opt in with `.wtGlowEdge(...)` directly
+// (LogView's console card). Tasteful in light and dark mode
+// — the stroke is a mid light blue at partial opacity, never
+// a saturated neon.
+//
+// CHEAP VERSION (lag fix, same day): the Sandbox original
+// stacked TWO shadows (radius 8 @ 0.35 + radius 16 @ 0.16)
+// on every card. A SwiftUI shadow forces an offscreen render
+// of the whole card, and the radius-16 pass blurs a wide
+// halo — multiplied by every card on a page, re-rasterised
+// through the scroll-reveal offset/opacity animation and
+// (Sandbox) the scroll-scale visualEffect, that was the
+// heaviest per-frame cost in the UI. Now ONE shadow
+// (radius 6 @ 0.30): the gradient stroke carries the glow
+// look, the single small shadow just lifts it off the
+// background. No `.drawingGroup()` rasterisation — that
+// would flatten the Liquid Glass backdrop and the text with
+// it, and re-rasterise on any content change.
+
+struct WTGlowEdge: ViewModifier {
+    var cornerRadius: CGFloat = 16
+    var enabled: Bool = true
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .overlay {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .stroke(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 0.45, green: 0.78, blue: 1.0).opacity(0.85),
+                                    Color(red: 0.35, green: 0.65, blue: 1.0).opacity(0.35),
+                                    Color(red: 0.55, green: 0.85, blue: 1.0).opacity(0.65),
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1.2
+                        )
+                        .allowsHitTesting(false)
+                }
+                .shadow(color: Color(red: 0.35, green: 0.72, blue: 1.0).opacity(0.30), radius: 6, x: 0, y: 0)
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    /// Light-blue glowing edge (see WTGlowEdge above), for
+    /// custom cards that don't go through WTSectionCard.
+    func wtGlowEdge(cornerRadius: CGFloat = 16) -> some View {
+        modifier(WTGlowEdge(cornerRadius: cornerRadius))
+    }
+}
+
 // MARK: - Glass page scaffolding
 //
 // Since v3.8 every page shares the Tweaks page's construction:
@@ -192,11 +257,15 @@ struct WTSectionCard<Content: View>: View {
     /// section headers. Nil keeps the plain caption.
     var headerIcon: String? = nil
     var footer: String? = nil
-    /// Light-blue glowing edge around the card itself (Sandbox
-    /// home, 2026-12-12). Opt-in: default false keeps every
-    /// other page's cards exactly as they were. The modifier
-    /// (WTGlowEdge / wtGlowEdge()) lives in SandboxView.swift.
-    var glowEdge: Bool = false
+    /// Light-blue glowing edge around the card itself.
+    /// Default TRUE since 2026-12-12 (glow in all features):
+    /// every section card in the app glows unless a call site
+    /// explicitly passes glowEdge: false. Sandbox's explicit
+    /// glowEdge: true sites are now redundant but harmless.
+    /// The modifier (WTGlowEdge / wtGlowEdge()) lives above
+    /// in this file — cheap single-shadow version, see its
+    /// MARK comment for the lag reasoning.
+    var glowEdge: Bool = true
     @ViewBuilder let content: () -> Content
 
     var body: some View {

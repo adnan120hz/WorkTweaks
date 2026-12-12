@@ -10,12 +10,13 @@ import SwiftUI
 //   Normal Method   — the v8.0 page: pathleak scan through
 //                     the worse_query escape.
 //                     iOS 26.0 – 27.3 beta 1 only.
-//   WorkFile Method — the WorkFile browser: Quick Access
-//                     roots (Media, App Groups, App Data)
-//                     plus a manual path, access granted
-//                     per folder via BlobSwap. No escape
-//                     needed, so it can work on iOS 27.3
-//                     beta 2 / 3 / RC too.
+//   WorkFile Method — direct Deploy Package only: scan
+//                     containers (BlobSwap grant + container
+//                     metadata plist), then deploy straight
+//                     to the target. NO file browsing here
+//                     (no Quick Access / Media / App Groups).
+//                     No escape needed, so it can work on
+//                     iOS 27.3 beta 2 / 3 / RC too.
 //   Airlift Method  — the v8.0 page forced to its Airlift
 //                     scan: one container per bundle ID over
 //                     the pairing + VPN tunnel.
@@ -23,8 +24,9 @@ import SwiftUI
 //                     27.2 beta 2), pairing file + VPN needed.
 //
 // Each method keeps its own scan system and its own results
-// (AppDataV8View filters the shared manager per method; the
-// WorkFile browser lists through its own BlobSwap grants),
+// (AppDataV8View filters the shared manager per method;
+// WorkFile has no list at all — its tab explains the direct
+// deploy and jumps to Deploy with WorkFile preselected),
 // so switching methods never shows another method's list as
 // its own. A method that cannot run on this iOS shows an
 // explanation card here instead of a scan that is known to
@@ -65,7 +67,7 @@ enum AppDataMethod: String, CaseIterable, Identifiable {
         case .normal:
             return "Scans every app container on this iPhone through the worse_query escape. Works on iOS 26.0 – 27.3 beta 1."
         case .workFile:
-            return "Browses Media, App Groups and App Data folders with a BlobSwap grant per folder. No escape needed, so it can work on iOS 27.3 beta 2 / 3 / RC too."
+            return "Direct Deploy Package only: scans containers with BlobSwap + metadata plist, then deploys straight to the target. No file browsing in this method. No escape needed, so it can work on iOS 27.3 beta 2 / 3 / RC too."
         case .airlift:
             return "Resolves one app container at a time by bundle ID over the pairing + VPN tunnel. Needs the pairing file and the VPN connected. iOS 17 / 18 / 26 / 27, iOS 27 up to 27.2 beta 2."
         }
@@ -73,7 +75,7 @@ enum AppDataMethod: String, CaseIterable, Identifiable {
 
     /// Why this method cannot run on this iOS, or nil when it
     /// can. WorkFile has no version gate — its grant either
-    /// works on the device or fails honestly in the browser.
+    /// works on the device or fails honestly during deploy.
     /// English source string; translated through tr().
     var unavailableReasonKey: String? {
         switch self {
@@ -245,100 +247,57 @@ struct AppDataView: View {
 
 // MARK: - WorkFile method page
 //
-// The WorkFile file browser: Quick Access roots (Media, App
-// Groups, App Data) plus a manual path entry, navigating
-// into WFFileBrowserView and viewing files with
-// WFFileViewer. Access is granted per folder via BlobSwap
-// (WFBlobSwap / bs_grant), exactly as in WorkFile.
-//
-// Navigation uses destination-style NavigationLinks, like
-// the rest of the app. The previous value-based links
-// (NavigationLink(value: WFBrowserPath) with TWO
-// navigationDestination registrations for the same type —
-// `for:` and `item:` — on this page) are gone: duplicate
-// destination registration for one type is undefined in
-// SwiftUI and matches the device report (tap only
-// highlights / pushes then immediately pops, with no error
-// shown). Destination-style links need no registration, so
-// a tap always pushes the browser, and the browser itself
-// reports grant/listing failures on screen.
+// WorkFile is ONLY a direct-deploy method: Deploy scans the
+// containers (BlobSwap grant on the scope root + each
+// container's metadata plist) and deploys straight to the
+// package's target — there is no file browsing in this
+// method, so this tab opens no browser (no Quick Access, no
+// Media / App Groups roots, no manual path). It explains
+// that and jumps to the Deploy page with WorkFile forced /
+// preselected. The old WF browser files may stay in the
+// target unused; nothing in the UI reaches them anymore.
+// Browsing stays Normal / Airlift only, unchanged.
 
 struct AppDataWorkFileView: View {
     @EnvironmentObject private var wtLang: WTLangStore
-    @State private var manualPath = ""
-    @State private var manualPathError: String?
-    @State private var manualDestination = ""
-    @State private var showManualDestination = false
-
-    private let roots: [(titleKey: String, subtitle: String, path: String, icon: String)] = [
-        ("Media (Photos/Music)", "/private/var/mobile/Media",
-         "/private/var/mobile/Media", "photo.on.rectangle"),
-        ("App Groups", "Containers/Shared/AppGroup",
-         "/private/var/mobile/Containers/Shared/AppGroup", "square.grid.2x2"),
-        ("App Data (User Data)", "Containers/Data/Application",
-         "/private/var/mobile/Containers/Data/Application", "internaldrive"),
-    ]
 
     var body: some View {
-        List {
-            Section {
-                ForEach(roots, id: \.path) { root in
-                    NavigationLink {
-                        WFFileBrowserView(path: root.path)
-                    } label: {
-                        Label {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(wtLang.tr(root.titleKey))
-                                Text(root.subtitle)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        } icon: {
-                            Image(systemName: root.icon)
-                        }
-                    }
-                }
-            } header: {
-                Text(wtLang.tr("Quick Access (BlobSwap)"))
-            } footer: {
-                Text(wtLang.tr("The Bundle/Application folder is locked by the system and cannot be accessed."))
-            }
-
-            Section {
-                TextField("/private/var/mobile/Media/...", text: $manualPath)
-                    .textInputAutocapitalization(.never)
-                    .disableAutocorrection(true)
-                    .font(.system(.footnote, design: .monospaced))
-
-                Button(wtLang.tr("Open Path")) {
-                    let path = manualPath.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if WFBlobSwap.isSupported(path: path) {
-                        manualPathError = nil
-                        manualDestination = path
-                        showManualDestination = true
-                    } else {
-                        manualPathError = wtLang.tr("WorkFile Method can only open paths inside /private/var/mobile/Media or /private/var/mobile/Containers/... — this path is outside both, so no grant was requested.")
-                    }
-                }
-                .disabled(manualPath.trimmingCharacters(in: .whitespaces).isEmpty)
-
-                if let manualPathError {
-                    Label(manualPathError, systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(.red)
+        ScrollView {
+            WTSectionCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label(wtLang.tr("WorkFile is for direct deploy only"),
+                          systemImage: "shippingbox")
+                        .font(.subheadline.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
+                    Text(wtLang.tr("This method does not browse files — there is no Quick Access, Media or App Groups browser here. Choose a Deploy Package and WorkFile scans the containers (BlobSwap grant + container metadata plist), finds the package's target, and deploys directly. To browse files, use Normal Method or Airlift Method above."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Label(wtLang.tr("Scan containers (BlobSwap + metadata plist)"),
+                          systemImage: "magnifyingglass")
+                        .font(.caption)
+                    Label(wtLang.tr("Deploy directly to the target container"),
+                          systemImage: "arrow.down.circle")
+                        .font(.caption)
+                    Label(wtLang.tr("No browsing, no manual path"),
+                          systemImage: "folder.badge.minus")
+                        .font(.caption)
+                    Divider()
+                    NavigationLink {
+                        DeployView(appDataManager: AppDataManager.shared,
+                                   forcedMethod: .workFile)
+                    } label: {
+                        Label(wtLang.tr("Open Deploy Package (WorkFile)"),
+                              systemImage: "shippingbox")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
                 }
-            } header: {
-                Text(wtLang.tr("Go to Path"))
-            } footer: {
-                Text(wtLang.tr("BlobSwap can only grant access to Media and Containers."))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
             }
+            .padding(16)
         }
-        .background(
-            NavigationLink(destination: WFFileBrowserView(path: manualDestination),
-                           isActive: $showManualDestination) {
-                EmptyView()
-            }
-        )
     }
 }

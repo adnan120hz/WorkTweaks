@@ -14,54 +14,14 @@ import SwiftUI
 // the same construction as the Tweaks tab — presentation only;
 // every control behaves exactly as before.
 
-// MARK: - Glowing card edge (Sandbox, 2026-12-12)
+// MARK: - Glowing card edge
 //
-// Every Sandbox card/box keeps its 3D glass line look and gains
-// a neat light-blue glowing edge: a light-blue gradient stroke
-// plus a soft blue shadow glow. One reusable modifier so every
-// Sandbox section card matches exactly. Tasteful in light and
-// dark mode — the stroke is a mid light blue at partial
-// opacity, never a saturated neon. WTSectionCard
-// (SharedUI.swift) applies it to its card surface when a call
-// site passes glowEdge: true.
-
-struct WTGlowEdge: ViewModifier {
-    var cornerRadius: CGFloat = 16
-    var enabled: Bool = true
-
-    func body(content: Content) -> some View {
-        if enabled {
-            content
-                .overlay {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .stroke(
-                            LinearGradient(
-                                colors: [
-                                    Color(red: 0.45, green: 0.78, blue: 1.0).opacity(0.85),
-                                    Color(red: 0.35, green: 0.65, blue: 1.0).opacity(0.35),
-                                    Color(red: 0.55, green: 0.85, blue: 1.0).opacity(0.65),
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 1.2
-                        )
-                        .allowsHitTesting(false)
-                }
-                .shadow(color: Color(red: 0.35, green: 0.72, blue: 1.0).opacity(0.35), radius: 8, x: 0, y: 0)
-                .shadow(color: Color(red: 0.35, green: 0.72, blue: 1.0).opacity(0.16), radius: 16, x: 0, y: 2)
-        } else {
-            content
-        }
-    }
-}
-
-extension View {
-    /// Light-blue glowing edge (see WTGlowEdge above).
-    func wtGlowEdge(cornerRadius: CGFloat = 16) -> some View {
-        modifier(WTGlowEdge(cornerRadius: cornerRadius))
-    }
-}
+// WTGlowEdge / wtGlowEdge() moved to SharedUI.swift
+// (2026-12-12) when the glow went app-wide and got its
+// cheap single-shadow version — one definition for every
+// feature, Sandbox included. Sandbox cards below pass
+// glowEdge: true explicitly (now also the WTSectionCard
+// default).
 
 struct SandboxView: View {
     @ObservedObject var console: Console

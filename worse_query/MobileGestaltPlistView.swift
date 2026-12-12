@@ -511,7 +511,7 @@ struct MobileGestaltPlistView: View {
                         }
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .wtGlassCard(cornerRadius: 14)
+                        .wtGlassCard(cornerRadius: 14).wtGlowEdge(cornerRadius: 14)
                     }
                     .buttonStyle(.plain)
                 }
@@ -999,7 +999,7 @@ struct SiriGuideCard: View {
         .animation(.wtMenu, value: expanded)
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .wtGlassCard(cornerRadius: 14)
+        .wtGlassCard(cornerRadius: 14).wtGlowEdge(cornerRadius: 14)
     }
 }
 
@@ -1078,7 +1078,7 @@ struct SilentIconGuideCard: View {
         .animation(.wtMenu, value: expanded)
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .wtGlassCard(cornerRadius: 14)
+        .wtGlassCard(cornerRadius: 14).wtGlowEdge(cornerRadius: 14)
     }
 }
 
@@ -1109,7 +1109,7 @@ struct MobileGestaltPlistMenuRow: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .wtGlassCard(cornerRadius: 14)
+            .wtGlassCard(cornerRadius: 14).wtGlowEdge(cornerRadius: 14)
         }
         .buttonStyle(.plain)
         .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })

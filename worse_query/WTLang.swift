@@ -237,7 +237,7 @@ func L(_ key: String) -> String {
 
 enum WTStrings {
     static let table: [String: [String: String]] = [
-        "id": id.merging(newStringsID) { _, new in new }.merging(newStrings2ID) { _, new in new }.merging(newStrings4ID) { _, new in new }.merging(newStrings5ID) { _, new in new }.merging(newStrings6ID) { _, new in new }.merging(newStrings7ID) { _, new in new }.merging(newStrings8ID) { _, new in new }.merging(newStringsBannerID) { _, new in new }.merging(newStringsAppDataID) { _, new in new }.merging(newStringsDeployID) { _, new in new },
+        "id": id.merging(newStringsID) { _, new in new }.merging(newStrings2ID) { _, new in new }.merging(newStrings4ID) { _, new in new }.merging(newStrings5ID) { _, new in new }.merging(newStrings6ID) { _, new in new }.merging(newStrings7ID) { _, new in new }.merging(newStrings8ID) { _, new in new }.merging(newStringsBannerID) { _, new in new }.merging(newStringsAppDataID) { _, new in new }.merging(newStringsDeployID) { _, new in new }.merging(newStringsWorkFileID) { _, new in new },
         "zh-Hans": zhHans.merging(newStringsZhHans) { _, new in new }.merging(newStrings2ZhHans) { _, new in new },
         "vi": vi.merging(newStringsVi) { _, new in new }.merging(newStrings2Vi) { _, new in new },
         "ru": ru.merging(newStringsRu) { _, new in new }.merging(newStrings2Ru) { _, new in new },

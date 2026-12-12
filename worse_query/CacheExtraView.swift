@@ -49,6 +49,11 @@ struct CacheExtraView: View {
 
     var body: some View {
         let _ = manager.dictVersion // re-render when the dict changes
+        // Sorted+filtered ONCE per render (lag fix 2026-12-12):
+        // filteredKeys sorts every CacheExtra key, and body
+        // used to evaluate it twice (header count + row list)
+        // on every keystroke and dict change.
+        let keys = filteredKeys
         NavigationStack {
             WTGlassPage {
                 // Header block (v8.0 fix): kicker + big title +
@@ -114,9 +119,9 @@ struct CacheExtraView: View {
                             .padding(.vertical, 10)
                     }
                 } else {
-                    WTSectionCard(header: "CacheExtra Keys (\(filteredKeys.count))", headerIcon: "key.fill") {
+                    WTSectionCard(header: "CacheExtra Keys (\(keys.count))", headerIcon: "key.fill") {
                         LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(filteredKeys.enumerated()), id: \.element) { index, key in
+                            ForEach(Array(keys.enumerated()), id: \.element) { index, key in
                                 if index > 0 {
                                     Divider()
                                         .padding(.leading, 14)

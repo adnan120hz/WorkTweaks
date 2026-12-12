@@ -38,6 +38,11 @@ struct LogView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(14)
                             .wtGlassCard(cornerRadius: 16)
+                            // Glow like every other card
+                            // (2026-12-12): custom card, so the
+                            // modifier goes on directly instead
+                            // of via WTSectionCard(glowEdge:).
+                            .wtGlowEdge(cornerRadius: 16)
                             .id("log-bottom")
                             // Item 19: the log card reveals with
                             // the intro spring like every section
