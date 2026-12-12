@@ -77,6 +77,13 @@ struct LicenseView: View {
                     Divider()
                         .padding(.leading, 14)
                     creditRow(
+                        title: "hotd0g — by Simon Münch (lostfnm)",
+                        detail: wtLang.tr("The sandbox escape behind the hotd0g status-bar apply (VoiceShortcuts bookmark scope grant), for iOS versions where worse_query is patched."),
+                        url: "https://github.com/adnan120hz/hotd0g"
+                    )
+                    Divider()
+                        .padding(.leading, 14)
+                    creditRow(
                         title: "mond — by rooootdev",
                         detail: wtLang.tr("The CacheExtra key knowledge — the tweak-key research the WorkTweaks tweak catalog is built on."),
                         url: "https://github.com/rooootdev/mond"
@@ -311,6 +318,11 @@ struct LicenseView: View {
                     Divider()
                         .padding(.leading, 14)
                     LabeledContent("worse_query — ForceQuit OS", value: "GPL-3.0")
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                    Divider()
+                        .padding(.leading, 14)
+                    LabeledContent("hotd0g — Simon Münch (lostfnm)", value: "GPL-3.0")
                         .padding(.horizontal, 14)
                         .padding(.vertical, 9)
                     Divider()
