@@ -1736,7 +1736,7 @@ final class DeployManager: ObservableObject {
             if ok && existed {
                 let backupPath = backupDir.appendingPathComponent(file.relativePath).path
                 do {
-                    try FileManager.default.createDirectory(at: (backupPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+                    try FileManager.default.createDirectory(atPath: (backupPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
                     try FileManager.default.copyItem(atPath: destPath, toPath: backupPath)
                     print("[Deploy][\(method.logName)] backed up \(file.relativePath)")
                 } catch {
