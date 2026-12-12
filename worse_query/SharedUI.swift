@@ -105,86 +105,6 @@ extension View {
     }
 }
 
-// MARK: - Glowing card edge (all features, 2026-12-12)
-//
-// Every card/box keeps its glass surface and gains a neat
-// light-blue glowing edge: layered light-blue gradient
-// strokes (halo + core, no shadow — see lag fix below).
-// Born on the Sandbox home; now the
-// default on WTSectionCard so Tweaks-adjacent feature menus,
-// Extra, Backup, Deploy, Community, App Data, Daemons /
-// Thermal and every other section card match exactly, and
-// custom cards opt in with `.wtGlowEdge(...)` directly
-// (LogView's console card). Tasteful in light and dark mode
-// — the stroke is a mid light blue at partial opacity, never
-// a saturated neon.
-//
-// LAG FIX (2026-12-12, device report on build 0a404f94:
-// "animasi after efek cahaya malah jadi lag"): NO shadow
-// at all anymore. History: Sandbox original stacked TWO
-// shadows (radius 8 + 16); the first cheapening kept ONE
-// (radius 6 @ 0.30) and it still lagged. Why: `.shadow`
-// here was applied to the whole card CONTENT (glass
-// surface + every row), so Core Animation must render the
-// card into an offscreen buffer, extract its alpha and
-// blur it — per card (Sandbox home alone mounts 10
-// WTSectionCards; ~390 call sites app-wide). That buffer
-// cannot be reused while the card is animating: the
-// scroll-reveal offset/opacity spring, the tab-switch
-// crossfade and (Sandbox) the scroll-scale transform all
-// invalidate it every frame, on top of each card's Liquid
-// Glass backdrop pass. The glow look does not need it:
-// two layered gradient STROKES — a wide faint halo stroke
-// under the original bright 1.2pt core stroke — read as
-// the same light-blue glowing edge, but a stroke is plain
-// vector drawing composited with the card's layer: no
-// offscreen buffer, no blur pass, nothing to re-rasterise
-// per frame. No `.drawingGroup()` either — that would
-// flatten the Liquid Glass backdrop and the text with it.
-
-struct WTGlowEdge: ViewModifier {
-    var cornerRadius: CGFloat = 16
-    var enabled: Bool = true
-
-    // SMOOTHNESS FIX (2026-12-12, user: "semenjak ada light
-    // animasi ga smooth"): ONE static solid-color stroke.
-    // The previous version stacked TWO LinearGradient strokes
-    // (halo + core) in a ZStack overlay on every card; each
-    // gradient stroke is its own layer that the compositor
-    // re-rasters while the card's reveal/drop-in/crossfade
-    // animates opacity+offset over the Liquid Glass backdrop.
-    // A single solid stroke is plain vector drawing cached
-    // with the card layer — the light-blue glowing edge stays
-    // visible on every card, it just no longer costs a
-    // gradient pass per card per animated frame. Trade-off:
-    // the halo/gradient falloff is gone; the edge is a clean
-    // uniform light-blue line (smoothness wins, per user).
-    private static let edgeColor = Color(red: 0.40, green: 0.72, blue: 1.0).opacity(0.55)
-
-    func body(content: Content) -> some View {
-        if enabled {
-            content.overlay {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(Self.edgeColor, lineWidth: 1.4)
-                    .allowsHitTesting(false)
-                    // The glow itself never animates: no
-                    // inherited animation may re-raster it.
-                    .transaction { $0.animation = nil }
-            }
-        } else {
-            content
-        }
-    }
-}
-
-extension View {
-    /// Light-blue glowing edge (see WTGlowEdge above), for
-    /// custom cards that don't go through WTSectionCard.
-    func wtGlowEdge(cornerRadius: CGFloat = 16) -> some View {
-        modifier(WTGlowEdge(cornerRadius: cornerRadius))
-    }
-}
-
 // MARK: - Glass page scaffolding
 //
 // Since v3.8 every page shares the Tweaks page's construction:
@@ -224,37 +144,15 @@ enum WTTabBarClearance {
 /// The flag theme lives in accent colors/gradients only —
 /// no flag graphics anywhere in the UI.
 
-/// Wraps page content in a GlassEffectContainer on iOS 26
-/// (shared backdrop pass for many glass cards = the render
-/// path Apple recommends for multiple glass effects);
-/// identity on older iOS.
-private struct WTGlassContainer<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-    var body: some View {
-        if #available(iOS 26.0, *) {
-            GlassEffectContainer(spacing: 8) { content() }
-        } else {
-            content()
-        }
-    }
-}
-
-private func wtGlassContainer<Content: View>(@ViewBuilder content: @escaping () -> Content) -> some View {
-    WTGlassContainer(content: content)
-}
-
 struct WTGlassPage<Content: View>: View {
     @EnvironmentObject private var lang: WTLangStore
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// Scroll-driven scale (v8.0 fix round 4, item 2): when
     /// true, the page content shrinks subtly as the user
     /// scrolls down and grows back as they scroll up
-    /// (WTScrollScaleEffect in WTMotion.swift). DISABLED
-    /// everywhere since the 2026-12-12 lag fix — Sandbox
-    /// was the only opt-in and now passes false too,
-    /// because a per-frame scale re-rasterises every glass
-    /// card under it (see WTMotion.swift). Declared BEFORE
-    /// `content` on
+    /// (WTScrollScaleEffect in WTMotion.swift). Sandbox
+    /// only — every other page keeps the default (false)
+    /// and is untouched. Declared BEFORE `content` on
     /// purpose: the memberwise init lists properties in
     /// declaration order, and `content` must stay last so
     /// trailing-closure calls (`WTGlassPage { ... }`)
@@ -271,12 +169,6 @@ struct WTGlassPage<Content: View>: View {
 
     var body: some View {
         ScrollView {
-          // SMOOTHNESS FIX: one GlassEffectContainer for the
-          // whole page stack (iOS 26) so the ~10-17 glass
-          // cards share one backdrop pass instead of each
-          // sampling independently. Spacing 8 < card gap 20,
-          // so cards never merge/blend. iOS <26: plain stack.
-          wtGlassContainer {
             VStack(alignment: .leading, spacing: 20) {
                 content()
 
@@ -295,7 +187,6 @@ struct WTGlassPage<Content: View>: View {
             // Render-only (`.visualEffect` + `.scaleEffect`),
             // so layout and scroll bounds never move.
             .wtScrollScaleEffect(enabled: scrollScaleEffect)
-          }
         }
         .background(Color(.systemGroupedBackground))
         // Named scroll space for the scale effect above;
@@ -315,15 +206,6 @@ struct WTSectionCard<Content: View>: View {
     /// section headers. Nil keeps the plain caption.
     var headerIcon: String? = nil
     var footer: String? = nil
-    /// Light-blue glowing edge around the card itself.
-    /// Default TRUE since 2026-12-12 (glow in all features):
-    /// every section card in the app glows unless a call site
-    /// explicitly passes glowEdge: false. Sandbox's explicit
-    /// glowEdge: true sites are now redundant but harmless.
-    /// The modifier (WTGlowEdge / wtGlowEdge()) lives above
-    /// in this file — shadow-free layered-stroke version,
-    /// see its MARK comment for the lag reasoning.
-    var glowEdge: Bool = true
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -355,9 +237,6 @@ struct WTSectionCard<Content: View>: View {
             // buttons that don't declare one.
             .buttonStyle(.plain)
             .wtGlassCard(cornerRadius: 16)
-            // Glow wraps the card surface only — never the
-            // header caption above it or the footer below.
-            .modifier(WTGlowEdge(cornerRadius: 16, enabled: glowEdge))
 
             if let footer {
                 Text(footer)
@@ -367,14 +246,13 @@ struct WTSectionCard<Content: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        // Item 19: every section card reveals (offset −18,
-        // opacity, short card spring) when it scrolls into
-        // view — down or back up — and replays on page
-        // entry. Default 0.08s behind the page hero, the
+        // Item 19: every section card reveals with the intro
+        // spring (offset −24, opacity) the first time it
+        // scrolls into view — down or back up — then stays
+        // put. Default 0.08s behind the page hero, the
         // intro's first stagger step, so a page reads
-        // hero-then-cards top to bottom. No blur, no
-        // per-card GeometryReader (scroll performance —
-        // see WTMotion.swift).
+        // hero-then-cards top to bottom. No blur on cards
+        // (scroll performance — see WTMotion.swift).
         .wtScrollReveal()
     }
 }
@@ -523,13 +401,14 @@ struct SupportedReleaseRow: View {
     // 24C65): worse_query is patched from beta 2 and there is NO
     // Airlift on these builds, but the WorkFile App Data method
     // can work here — so since 2026-12-12 these rows are labelled
-    // "Potential Supported" in faded green (partial restore runs,
-    // App Data may work) instead of the orange partial label.
+    // "Supported via hotd0g" in faded green (Status Bar via
+    // hotd0g, partial restore runs, Tweaks locked) instead of
+    // the orange partial label.
     // Every other partial row (iOS 17/18/26) really is "Only App
     // Data & Airlift" and keeps the old key and orange, untouched.
     private var partialSupportLabelKey: String {
         release.isPotentialSupported
-            ? "Potential Supported — Partial Restore, App Data May Work"
+            ? "Supported via hotd0g — Status Bar, Partial Restore; Tweaks Locked"
             : "Partially Supported — Only App Data & Airlift"
     }
 

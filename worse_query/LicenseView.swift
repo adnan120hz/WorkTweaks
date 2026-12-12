@@ -27,7 +27,7 @@ struct LicenseView: View {
             }
             .wtMenuTopDropIn()
 
-            WTSectionCard(header: wtLang.tr("Compatibility — Supported iOS Versions & Builds"), footer: wtLang.tr("WorkTweaks v3.0 only opens on the builds listed above: the app checks your device's build at launch, and any other build gets the \"not supported\" screen instead of the app. On iOS 17, iOS 18 and iOS 26, only App Data and Airlift are supported (partial support). Developed and tested on iOS 27.0.1 (24A446).")) {
+            WTSectionCard(header: wtLang.tr("Compatibility — Supported iOS Versions & Builds"), footer: wtLang.tr("WorkTweaks only opens on the builds listed above: the app checks your device's build at launch, and any other build gets the \"not supported\" screen instead of the app. On iOS 17, iOS 18 and iOS 26 support is partial (App Data, Airlift and Status Bar via hotd0g). On iOS 27.3 beta 2, beta 3 and RC, Status Bar is supported via hotd0g and partial restore runs, but the Tweaks menu stays locked because worse_query is patched there. Developed and tested on iOS 27.0.1 (24A446).")) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(SupportInfo.displayedReleases.enumerated()), id: \.element.id) { index, release in
                         if index > 0 {
@@ -78,7 +78,7 @@ struct LicenseView: View {
                         .padding(.leading, 14)
                     creditRow(
                         title: "hotd0g — by Simon Münch (lostfnm)",
-                        detail: wtLang.tr("The sandbox escape behind the hotd0g status-bar apply (VoiceShortcuts bookmark scope grant), for iOS versions where worse_query is patched."),
+                        detail: wtLang.tr("The sandbox escape behind Status Bar customization (VoiceShortcuts bookmark scope grant), supporting iOS 17 to 27.3 RC — including versions where worse_query is patched."),
                         url: "https://github.com/adnan120hz/hotd0g"
                     )
                     Divider()

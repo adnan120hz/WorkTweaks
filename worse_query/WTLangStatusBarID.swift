@@ -1,28 +1,45 @@
 import Foundation
 
-// MARK: - Status Bar silent icon via hotd0g strings (Indonesian)
+// MARK: - Status Bar customization via hotd0g strings (Indonesian)
 //
 // Separate Status Bar menu in Sandbox (WTStatusBarView.swift,
-// not in Tweaks — user correction 2026-12-13). Apply/Remove
-// show only when the wt.hotd0gEnabled flag is on. English needs no table — the
-// key is the string; this dict carries the Indonesian values,
-// merged into the "id" table in WTLang.swift (same pattern as
-// newStringsLiquidGlassID). Other languages fall back to
-// English until translated. The manual guide steps stay
-// English by the user's order (plist editor rule).
+// not in Tweaks). Status-bar customization — carrier name,
+// service badge, signal bars, network label, hide icons,
+// battery percentage — live via hotd0g on iOS 17–27.3 RC
+// (user order + correction 2026-12-13; this is NOT the silent
+// icon, whose manual guide stays in Tweaks only).
+//
+// Most option labels reuse the v6.1 Status Bar strings already
+// translated in WTLang.swift / WTLang20.swift (Custom Carrier
+// Name, Signal Bars, Network Type Label, Hide Status Bar
+// Icons, Battery Percentage, Apply Status Bar, …). This dict
+// carries only the new copy, merged into the "id" table in
+// WTLang.swift (same pattern as newStringsLiquidGlassID).
+// English needs no table — the key is the string. Other
+// languages fall back to English for the new strings until
+// translated.
 
 extension WTStrings {
     static let newStringsStatusBarID: [String: String] = [
-        "Apply via hotd0g": "Terapkan via hotd0g",
-        "Remove via hotd0g": "Hapus via hotd0g",
-        "hotd0g is on: apply the silent icon automatically instead of editing line 101 by hand. A backup is made first. Restart required.": "hotd0g aktif: terapkan ikon silent otomatis tanpa edit line 101 manual. Backup dibuat dulu. Perlu restart.",
+        "Customize the Status Bar: carrier name, service badge, signal bars, network label, hidden icons and battery percentage.": "Kustomisasi Status Bar: nama operator, badge layanan, bar sinyal, label jaringan, ikon tersembunyi, dan persentase baterai.",
+        "Supports iOS 17 to 27.3 RC via hotd0g. This is separate from the Tweaks menu. A backup of the originals is made first, and every write is verified. Respring or restart to see the change.": "Mendukung iOS 17 sampai 27.3 RC via hotd0g. Ini terpisah dari menu Tweaks. Backup file aslinya dibuat dulu, dan setiap penulisan diverifikasi. Respring atau restart untuk melihat perubahannya.",
+        "This iOS version is outside the hotd0g range (iOS 17 to 27.3 RC), so Status Bar customization is not available here.": "Versi iOS ini di luar rentang hotd0g (iOS 17 sampai 27.3 RC), jadi kustomisasi Status Bar tidak tersedia di sini.",
+        "Service badge (Primary)": "Badge layanan (Utama)",
+        "Service badge (Secondary)": "Badge layanan (Sekunder)",
+        "Service badge (max 8)": "Badge layanan (maks 8)",
+        "Secondary service badge (max 8)": "Badge layanan sekunder (maks 8)",
+        "Badge, signal bars and network label are stored on the same entry as the carrier name, so they need that line's carrier name turned on too.": "Badge, bar sinyal, dan label jaringan disimpan di entri yang sama dengan nama operator, jadi nama operator jalur itu harus diaktifkan juga.",
+        "Don't change": "Jangan diubah",
+        "Show": "Tampilkan",
+        "Hide": "Sembunyikan",
+        "Remove Status Bar": "Hapus Status Bar",
+        "Remove restores the backed-up originals. If the hotd0g token is not read-write, Apply refuses and says so in the Log instead of claiming success.": "Hapus akan memulihkan file asli dari backup. Kalau token hotd0g tidak read-write, Terapkan akan menolak dan mengatakannya di Log, bukan mengaku berhasil.",
         "Checking status…": "Mengecek status…",
-        "Silent icon: on": "Ikon silent: aktif",
-        "Silent icon: off": "Ikon silent: nonaktif",
-        "Silent icon: unknown": "Ikon silent: tidak diketahui",
+        "Status Bar: unknown": "Status Bar: tidak diketahui",
+        "Overrides: present": "Override: ada",
+        "Overrides: none": "Override: tidak ada",
+        "Battery percentage: on": "Persentase baterai: aktif",
+        "Battery percentage: off": "Persentase baterai: nonaktif",
         "Status Bar": "Status Bar",
-        "Add the silent icon to the Status Bar automatically via hotd0g.": "Tambahkan ikon silent ke Status Bar otomatis via hotd0g.",
-        "This is separate from the Tweaks menu. It makes the same one-character MobileGestalt change as the manual silent icon guide, but writes it through the hotd0g grant, which is prepared for iOS 27.3 where the old escape is patched.": "Ini terpisah dari menu Tweaks. Perubahannya sama seperti panduan ikon silent manual (satu karakter di MobileGestalt), tapi ditulis lewat grant hotd0g yang disiapkan untuk iOS 27.3, tempat escape lama sudah di-patch.",
-        "Not enabled yet. This feature is prepared for iOS 27.3 and stays off until the hotd0g write path is proven on a device. The manual silent icon guide in Tweaks still works.": "Belum diaktifkan. Fitur ini disiapkan untuk iOS 27.3 dan tetap mati sampai jalur tulis hotd0g terbukti di device. Panduan ikon silent manual di Tweaks tetap bisa dipakai.",
     ]
 }

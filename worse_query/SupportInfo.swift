@@ -26,23 +26,32 @@ struct SupportedRelease: Identifiable {
     /// e.g. "September 28, 2026"
     let releaseDate: String
     /// True when only a subset of features is supported on this
-    /// build (App Data + Airlift). iOS 17, iOS 18 and iOS 26 are partial,
-    /// and so are iOS 27.3 Beta 2, Beta 3 and RC (fix round 3,
-    /// item 26 — worse_query is patched in 27.3 beta 2, so beta 2 and
-    /// later cannot be fully supported; beta 1 is fully supported).
-    /// The 27.3 Beta 2 / Beta 3 / RC rows keep partial == true (every
-    /// gate below reads it exactly as before) but are LABELLED
-    /// "Potential Supported" — see isPotentialSupported.
+    /// build. iOS 17, iOS 18 and iOS 26 are partial (App Data +
+    /// Airlift, plus Status Bar customization via hotd0g since
+    /// 2026-12-13), and so are iOS 27.3 Beta 2, Beta 3 and RC
+    /// (fix round 3, item 26 — worse_query is patched in 27.3
+    /// beta 2, so beta 2 and later cannot be fully supported;
+    /// beta 1 is fully supported). The 27.3 Beta 2 / Beta 3 / RC
+    /// rows keep partial == true (every gate below reads it
+    /// exactly as before) but are LABELLED "Supported via
+    /// hotd0g" — see isPotentialSupported.
     let partial: Bool
 
-    /// iOS 27.3 Beta 2 / Beta 3 / RC only: shown as "Potential
-    /// Supported" in faded green (2026-12-12) because the WorkFile
-    /// App Data method can work on these builds even though
-    /// worse_query is patched there. Label only — this flag
-    /// changes no gate: tweaksMenuUnlocked, the Deploy gates and
-    /// isPartiallySupported all behave exactly as before, and UI
-    /// checks this BEFORE isPartiallySupported when picking a
-    /// status label.
+    /// iOS 27.3 Beta 2 / Beta 3 / RC only: shown as "Supported
+    /// via hotd0g" in faded green (label updated 2026-12-13,
+    /// replacing "Potential Supported" from 2026-12-12) because
+    /// the grant-based features work on these builds even though
+    /// worse_query is patched there: Status Bar customization
+    /// via hotd0g (iOS 17–27.3 RC), partial restore, and the
+    /// WorkFile App Data method may work. The Tweaks menu
+    /// (worse_query MobileGestalt/CacheExtra engine) does NOT
+    /// route through hotd0g and stays locked on these builds —
+    /// the label must never claim otherwise. Label only — this
+    /// flag changes no gate: tweaksMenuUnlocked, the Deploy
+    /// gates and isPartiallySupported all behave exactly as
+    /// before, and UI checks this BEFORE isPartiallySupported
+    /// when picking a status label. (Symbol name kept from the
+    /// old label so every call site keeps compiling.)
     var isPotentialSupported: Bool {
         SupportInfo.potentialSupportedBuilds.contains(build)
     }
@@ -62,12 +71,13 @@ enum SupportInfo {
     /// The allowlist — user-specified for v2.0, used verbatim.
     /// Public betas share builds with developer betas, so each
     /// unique build appears once with both names in its notes.
-    /// iOS 17, iOS 18 and iOS 26 are partially supported: App Data and
-    /// Airlift only. iOS 27 is fully supported up to 27.2.1 and
-    /// 27.3 Beta 1; iOS 27.3 Beta 2, Beta 3 and RC are partially
-    /// supported too (fix round 3, item 26 — worse_query is patched
-    /// in 27.3 beta 2), labelled "Potential Supported" since
-    /// 2026-12-12 (the WorkFile App Data method can work there).
+    /// iOS 17, iOS 18 and iOS 26 are partially supported: App Data,
+    /// Airlift and Status Bar customization via hotd0g. iOS 27 is
+    /// fully supported up to 27.2.1 and 27.3 Beta 1; iOS 27.3
+    /// Beta 2, Beta 3 and RC are partially supported too (fix
+    /// round 3, item 26 — worse_query is patched in 27.3 beta 2),
+    /// labelled "Supported via hotd0g" since 2026-12-13 (Status
+    /// Bar via hotd0g + partial restore; Tweaks stay locked).
     static let supportedReleases: [SupportedRelease] = [
         SupportedRelease(version: "iOS 18.0 Beta 1", build: "22A5282m", notes: "Developer Beta 1", releaseDate: "June 10, 2024", partial: true),
         SupportedRelease(version: "iOS 18.0 Beta 2", build: "22A5297f", notes: "Developer Beta 2 / Public Beta 1", releaseDate: "June 24, 2024", partial: true),
@@ -117,7 +127,7 @@ enum SupportInfo {
         SupportedRelease(version: "iOS 27.2.1", build: "24B156", notes: "Bug Fix Patch", releaseDate: ""),
         SupportedRelease(version: "iOS 27.3 Beta 1", build: "24C5037i", notes: "Developer + Public Beta", releaseDate: "November 3, 2026"),
         // iOS 27.3 Beta 2, Beta 3 and RC — partially supported,
-        // labelled "Potential Supported" (2026-12-12; partial stays
+        // labelled "Supported via hotd0g" (2026-12-13; partial stays
         // true so no gate changes). Builds are the user's list, in
         // order: 24C5049d is Beta 2 (worse_query patched here),
         // 24C5049f is Beta 3, 24C5058a and 24C65 are the RC group.
@@ -131,14 +141,17 @@ enum SupportInfo {
         SupportedRelease(version: "iOS 27.3 RC", build: "24C65", notes: "Release Candidate", releaseDate: "", partial: true),
     ]
 
-    /// The builds labelled "Potential Supported": iOS 27.3
+    /// The builds labelled "Supported via hotd0g": iOS 27.3
     /// Beta 2 (24C5049d), Beta 3 (24C5049f) and RC (24C5058a,
     /// 24C65). worse_query is patched from beta 2, so these can
-    /// never be fully supported, but the WorkFile App Data
-    /// method can work there — hence "potential", in faded
-    /// green, instead of the orange partial label. Exact build
-    /// set on purpose: an unlisted build in this train keeps
-    /// the plain partial label until it is listed here.
+    /// never be fully supported and the Tweaks menu stays
+    /// locked, but Status Bar customization runs there through
+    /// the hotd0g grant (iOS 17–27.3 RC), partial restore runs,
+    /// and the WorkFile App Data method may work — hence the
+    /// faded-green label instead of the orange partial label.
+    /// Exact build set on purpose: an unlisted build in this
+    /// train keeps the plain partial label until it is listed
+    /// here.
     static let potentialSupportedBuilds: Set<String> = [
         "24C5049d", "24C5049f", "24C5058a", "24C65",
     ]
@@ -215,19 +228,23 @@ enum SupportInfo {
     }
 
     /// True when the device's build is on the allowlist but only
-    /// partially supported (App Data + Airlift). iOS 17, iOS 18 and iOS 26.
-    /// Also true on iOS 27.3 Beta 2 / Beta 3 / RC — those rows stay
-    /// partial for every gate; only their label changed to
-    /// "Potential Supported" (isPotentialSupported below, which
-    /// status UI must check first).
+    /// partially supported. iOS 17, iOS 18 and iOS 26 (App Data,
+    /// Airlift, Status Bar via hotd0g). Also true on iOS 27.3
+    /// Beta 2 / Beta 3 / RC — those rows stay partial for every
+    /// gate; only their label is "Supported via hotd0g"
+    /// (isPotentialSupported below, which status UI must check
+    /// first).
     static var isPartiallySupported: Bool {
         matchedRelease?.partial == true
     }
 
     /// True only on iOS 27.3 Beta 2 / Beta 3 / RC: the device is
-    /// labelled "Potential Supported" (faded green) because the
-    /// WorkFile App Data method can work there. Display only —
-    /// no lock or gate reads this.
+    /// labelled "Supported via hotd0g" (faded green) because
+    /// Status Bar customization runs there through the hotd0g
+    /// grant and partial restore / WorkFile App Data may work,
+    /// while the Tweaks menu stays locked (worse_query patched,
+    /// not routed through hotd0g). Display only — no lock or
+    /// gate reads this.
     static var isPotentialSupported: Bool {
         matchedRelease?.isPotentialSupported == true
     }
@@ -245,6 +262,23 @@ enum SupportInfo {
         guard !build.isEmpty else { return false }
         if compareBuilds(build, "24A5355q") == .orderedAscending { return false }
         if compareBuilds(build, "24C5037i") == .orderedDescending { return false }
+        return true
+    }
+
+    /// Status Bar customization via hotd0g: supported iOS 17
+    /// through 27.3 RC (user order 2026-12-13; hotd0g claims
+    /// 15.0–27.3 RC, WorkTweaks supports it from iOS 17). Build
+    /// range 21A5248v (17.0 beta 1, the first listed build) to
+    /// 24C65 (27.3 RC, the last listed build) — the same span
+    /// the launch gate opens for, so the menu is live on every
+    /// build the app launches on, including 17/18/26 and
+    /// 27.3 beta 2 / beta 3 / RC where Tweaks stay locked.
+    /// This gate is Status-Bar-only; it unlocks nothing else.
+    static var hotd0gStatusBarSupported: Bool {
+        let build = deviceBuild
+        guard !build.isEmpty else { return false }
+        if compareBuilds(build, "21A5248v") == .orderedAscending { return false }
+        if compareBuilds(build, "24C65") == .orderedDescending { return false }
         return true
     }
 

@@ -861,7 +861,6 @@ struct TweaksView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .wtGlassCard(cornerRadius: 16)
-        .wtGlowEdge(cornerRadius: 16)
     }
 
     /// The Sections picker card: one row per section, the
@@ -907,7 +906,6 @@ struct TweaksView: View {
         }
         .padding(10)
         .wtGlassCard(cornerRadius: 16)
-        .wtGlowEdge(cornerRadius: 16)
     }
 
     // Menus quick-access card at the bottom of the right column:
@@ -928,7 +926,6 @@ struct TweaksView: View {
         }
         .padding(10)
         .wtGlassCard(cornerRadius: 16)
-        .wtGlowEdge(cornerRadius: 16)
     }
 
     private func menuRow(title: String, systemImage: String, action: @escaping () -> Void) -> some View {
@@ -1145,9 +1142,7 @@ struct TweaksView: View {
             // treatment on push (one motion for the whole
             // list — per-row reveal is deliberately not used
             // inside this LazyVStack, see WTMotion.swift).
-            // SMOOTHNESS FIX: no hero drop-in on the whole
-            // list (animated the entire glass-card column on
-            // every push).
+            .wtHeroDropIn(delay: 0.08)
         }
         .scrollIndicators(.hidden)
         .background(Color(.systemGroupedBackground))
@@ -1308,7 +1303,6 @@ struct TweaksView: View {
         .padding(sharedCardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .wtGlassCard(cornerRadius: sharedCardRadius)
-        .modifier(WTGlowEdge(cornerRadius: sharedCardRadius, enabled: isAestheticUI))
     }
 
     private var statusIcon: String {
@@ -1352,7 +1346,6 @@ struct TweaksView: View {
         .padding(sharedCardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .wtGlassCard(cornerRadius: sharedCardRadius)
-        .modifier(WTGlowEdge(cornerRadius: sharedCardRadius, enabled: isAestheticUI))
     }
 
     // MARK: Section cards (left column)
@@ -1437,7 +1430,6 @@ struct TweaksView: View {
             .padding(sharedCardPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .wtGlassCard(cornerRadius: sharedCardRadius)
-            .modifier(WTGlowEdge(cornerRadius: sharedCardRadius, enabled: isAestheticUI))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1496,7 +1488,6 @@ struct TweaksView: View {
         .padding(sharedCardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .wtGlassCard(cornerRadius: sharedCardRadius)
-        .modifier(WTGlowEdge(cornerRadius: sharedCardRadius, enabled: isAestheticUI))
     }
 
     /// Device Artwork: Custom Device Name toggle + field.
@@ -1522,7 +1513,6 @@ struct TweaksView: View {
         .padding(sharedCardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .wtGlassCard(cornerRadius: sharedCardRadius)
-        .modifier(WTGlowEdge(cornerRadius: sharedCardRadius, enabled: isAestheticUI))
     }
 
     /// Device Artwork: Custom Region Model toggle + field.
@@ -1554,7 +1544,6 @@ struct TweaksView: View {
         .padding(sharedCardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .wtGlassCard(cornerRadius: sharedCardRadius)
-        .modifier(WTGlowEdge(cornerRadius: sharedCardRadius, enabled: isAestheticUI))
     }
 
     /// Device Artwork: Custom Model toggle + field.
@@ -1585,7 +1574,6 @@ struct TweaksView: View {
         .padding(sharedCardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .wtGlassCard(cornerRadius: sharedCardRadius)
-        .modifier(WTGlowEdge(cornerRadius: sharedCardRadius, enabled: isAestheticUI))
     }
 
     /// Eligibility: the device-model spoofing picker.
@@ -1639,7 +1627,6 @@ struct TweaksView: View {
         .padding(sharedCardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .wtGlassCard(cornerRadius: sharedCardRadius)
-        .modifier(WTGlowEdge(cornerRadius: sharedCardRadius, enabled: isAestheticUI))
     }
 
     /// Write Method: "Persist after reboot" (atomic_write).
@@ -1660,7 +1647,6 @@ struct TweaksView: View {
         .padding(sharedCardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .wtGlassCard(cornerRadius: sharedCardRadius)
-        .modifier(WTGlowEdge(cornerRadius: sharedCardRadius, enabled: isAestheticUI))
     }
 
     // MARK: Actions (Apply / Respring / Revert)
@@ -1700,7 +1686,6 @@ struct TweaksView: View {
             .padding(sharedCardPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .wtGlassCard(cornerRadius: sharedCardRadius)
-            .modifier(WTGlowEdge(cornerRadius: sharedCardRadius, enabled: isAestheticUI))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1757,7 +1742,6 @@ struct TweaksView: View {
         .padding(sharedCardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .wtGlassCard(cornerRadius: sharedCardRadius)
-        .modifier(WTGlowEdge(cornerRadius: sharedCardRadius, enabled: isAestheticUI))
         .contentShape(Rectangle())
     }
 
@@ -1781,8 +1765,8 @@ struct TweakCard: View {
     @EnvironmentObject private var wtLang: WTLangStore
     /// Same Tweaks UI choice TweaksView reads: in the
     /// Aesthetic UI this card keeps its v8.0-era metrics
-    /// (inner spacing 10, padding 14, radius 14, plus the
-    /// glowing edge); the New UI keeps the v9.0 values.
+    /// (inner spacing 10, padding 14, radius 14); the
+    /// New UI keeps the v9.0 values.
     @AppStorage("wt.tweaksUIVersion") private var uiVersionRaw = "new"
     private var isAestheticUI: Bool { uiVersionRaw == "aesthetic" }
     let tweak: GestaltTweak
@@ -1844,7 +1828,6 @@ struct TweakCard: View {
         .padding(isAestheticUI ? 14 : 16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .wtGlassCard(cornerRadius: isAestheticUI ? 14 : 16)
-        .modifier(WTGlowEdge(cornerRadius: isAestheticUI ? 14 : 16, enabled: isAestheticUI))
         .alert(wtLang.tr("Fix Status Bar"), isPresented: $showFixStatusBarGuide) {
             Button(wtLang.tr("OK")) { }
         } message: {

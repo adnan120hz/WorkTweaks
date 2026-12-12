@@ -14,15 +14,6 @@ import SwiftUI
 // the same construction as the Tweaks tab — presentation only;
 // every control behaves exactly as before.
 
-// MARK: - Glowing card edge
-//
-// WTGlowEdge / wtGlowEdge() moved to SharedUI.swift
-// (2026-12-12) when the glow went app-wide and got its
-// cheap single-shadow version — one definition for every
-// feature, Sandbox included. Sandbox cards below pass
-// glowEdge: true explicitly (now also the WTSectionCard
-// default).
-
 struct SandboxView: View {
     // Plain let, NOT @ObservedObject: log flushes (<=10x/s)
     // must not re-render the whole Sandbox page. Only the
@@ -77,12 +68,13 @@ struct SandboxView: View {
     }
 
     /// Translated support value for the device card's Support
-    /// row. Potential is checked FIRST: iOS 27.3 beta 2 /
-    /// beta 3 / RC are also isPartiallySupported (their rows
-    /// stay partial for every gate), but their label is
-    /// "Potential Supported".
+    /// row. Supported-via-hotd0g is checked FIRST: iOS 27.3
+    /// beta 2 / beta 3 / RC are also isPartiallySupported
+    /// (their rows stay partial for every gate and Tweaks stay
+    /// locked), but Status Bar runs there via hotd0g, so their
+    /// label is "Supported via hotd0g" (2026-12-13).
     private var supportValue: String {
-        if SupportInfo.isPotentialSupported { return lang.tr("Potential Supported") }
+        if SupportInfo.isPotentialSupported { return lang.tr("Supported via hotd0g") }
         if SupportInfo.isPartiallySupported { return lang.tr("Partially Supported") }
         if SupportInfo.isSupported { return lang.tr("Supported") }
         return lang.tr("Unsupported")
@@ -149,15 +141,12 @@ struct SandboxView: View {
 
     var body: some View {
         NavigationStack {
-            // Scroll-driven scale (fix round 4, item 2)
-            // DISABLED in the 2026-12-12 lag fix: scaling the
-            // whole stack on every scroll frame forced all
-            // ~10 glass cards (backdrop pass + glow) to
-            // re-rasterise per frame. The modifier stays
-            // dormant in WTMotion.swift — flip this back to
-            // true only if device scrolling proves smooth
-            // and the shrink is wanted again.
-            WTGlassPage(scrollScaleEffect: false) {
+            // Fix round 4, item 2: the Sandbox menu's content
+            // shrinks subtly while scrolling down and grows
+            // back while scrolling up (scroll-driven scale,
+            // WTScrollScaleEffect). Motion only — no layout,
+            // content, or wording change.
+            WTGlassPage(scrollScaleEffect: true) {
                 // Header block (v8.0 top, restored 2026-12-12
                 // after the banner was deleted): kicker + big
                 // "Sandbox" title + subscription pill beside
@@ -169,14 +158,14 @@ struct SandboxView: View {
                 // page, never the scroll).
                 sandboxHeader.wtMenuTopDropIn()
 
-                // Identity + device card (v8.0 front door,
-                // with the light-blue glowing edge): app icon,
+                // Identity + device card (v8.0 front door):
+                // app icon,
                 // name, version, language version label and
                 // the update notice on top; the device detail
                 // rows live here and only here — plus the
                 // language picker row and the mascot row,
                 // unchanged.
-                WTSectionCard(glowEdge: true) {
+                WTSectionCard() {
                     VStack(alignment: .leading, spacing: 0) {
                         // Front door identity (v8.0): app icon,
                         // name and version, "{Language} Version"
@@ -262,7 +251,7 @@ struct SandboxView: View {
                             deviceInfoRow(
                                 lang.tr("Support"),
                                 supportValue,
-                                // Potential Supported reads in
+                                // Supported via hotd0g reads in
                                 // faded green; every other status
                                 // keeps the plain value color.
                                 valueColor: SupportInfo.isPotentialSupported ? Color.wtPotentialSupported : nil
@@ -324,7 +313,7 @@ struct SandboxView: View {
                 // lock icon outside iOS 27.0 dev beta 1 –
                 // 27.3 beta 1 — the Tweaks tab shows its locked
                 // page there instead of the menus.
-                WTSectionCard(header: lang.tr("Tweaks"), headerIcon: SupportInfo.tweaksMenuUnlocked ? "slider.horizontal.3" : "lock.fill", glowEdge: true) {
+                WTSectionCard(header: lang.tr("Tweaks"), headerIcon: SupportInfo.tweaksMenuUnlocked ? "slider.horizontal.3" : "lock.fill") {
                     VStack(alignment: .leading, spacing: 6) {
                         Toggle(lang.tr("Start Tweaks Feature"), isOn: $tweaksEnabled)
                             .font(.subheadline.weight(.semibold))
@@ -417,13 +406,13 @@ struct SandboxView: View {
                     .animation(.wtMenu, value: mascotsEnabled)
                     // No animation on liquidGlassEnabled: toggling
                     // swaps every card surface app-wide; animating
-                    // that swap re-rasters all glass+glow at once.
+                    // that swap re-rasters all glass at once.
                 }
 
                 // Utility menus — each opens its own page.
                 // v7.0: grouped into labeled sections instead
                 // of one long list; every row is still here.
-                WTSectionCard(header: lang.tr("System"), headerIcon: "gearshape", glowEdge: true) {
+                WTSectionCard(header: lang.tr("System"), headerIcon: "gearshape") {
                     VStack(alignment: .leading, spacing: 0) {
                         utilityRow("Sandbox Escape", systemImage: "lock.open") {
                             SandboxEscapePage(path: $path, sandboxHandle: $sandboxHandle)
@@ -439,7 +428,7 @@ struct SandboxView: View {
                     }
                 }
 
-                WTSectionCard(header: lang.tr("Media"), headerIcon: "photo", glowEdge: true) {
+                WTSectionCard(header: lang.tr("Media"), headerIcon: "photo") {
                     VStack(alignment: .leading, spacing: 0) {
                         HStack(spacing: 10) {
                             RowIcon(systemImage: "externaldrive.fill")
@@ -471,7 +460,7 @@ struct SandboxView: View {
                     }
                 }
 
-                WTSectionCard(header: lang.tr("v8.0 Feature"), headerIcon: "arrow.triangle.2.circlepath", glowEdge: true) {
+                WTSectionCard(header: lang.tr("v8.0 Feature"), headerIcon: "arrow.triangle.2.circlepath") {
                     VStack(alignment: .leading, spacing: 0) {
                         highRiskUtilityRow(lang.tr("Disable Thermal"), systemImage: "thermometer") {
                             DisableThermalView()
@@ -529,7 +518,7 @@ struct SandboxView: View {
                     }
                 }
 
-                WTSectionCard(header: lang.tr("v9.0 Feature"), headerIcon: "arrow.triangle.2.circlepath", glowEdge: true) {
+                WTSectionCard(header: lang.tr("v9.0 Feature"), headerIcon: "arrow.triangle.2.circlepath") {
                     VStack(alignment: .leading, spacing: 0) {
                         // No HIGH RISK badge on this row (same
                         // treatment as the Disable OTA menu
@@ -539,16 +528,19 @@ struct SandboxView: View {
                             DaemonsView()
                         }
                         Divider().padding(.leading, 14)
-                        // Status Bar is its own menu here in
-                        // Sandbox, separate from Tweaks (user
-                        // correction 2026-12-13).
-                        utilityRow(lang.tr("Status Bar"), systemImage: "bell.slash") {
+                        // Status Bar customization is its own
+                        // menu here in Sandbox, separate from
+                        // Tweaks (user correction 2026-12-13:
+                        // not the silent icon). Live via hotd0g
+                        // on iOS 17–27.3 RC, no version gate on
+                        // the row.
+                        utilityRow(lang.tr("Status Bar"), systemImage: "antenna.radiowaves.left.and.right") {
                             WTStatusBarView()
                         }
                     }
                 }
 
-                WTSectionCard(header: lang.tr("Diagnostics"), headerIcon: "stethoscope", glowEdge: true) {
+                WTSectionCard(header: lang.tr("Diagnostics"), headerIcon: "stethoscope") {
                     VStack(alignment: .leading, spacing: 0) {
                         utilityRow("Battery & Thermal", systemImage: "battery.100") {
                             BatteryDiagnosticsView()
@@ -564,7 +556,7 @@ struct SandboxView: View {
                     }
                 }
 
-                WTSectionCard(header: lang.tr("Files & Sharing"), headerIcon: "folder", glowEdge: true) {
+                WTSectionCard(header: lang.tr("Files & Sharing"), headerIcon: "folder") {
                     VStack(alignment: .leading, spacing: 0) {
                         utilityRow(lang.tr("App Data"), systemImage: "folder") {
                             AppDataView()
@@ -601,7 +593,7 @@ struct SandboxView: View {
                 }
 
 
-                WTSectionCard(header: lang.tr("Pairing & Airlift"), headerIcon: "airplane", glowEdge: true) {
+                WTSectionCard(header: lang.tr("Pairing & Airlift"), headerIcon: "airplane") {
                     VStack(alignment: .leading, spacing: 0) {
                         // Fix round 10, item 1: the built-in VPN
                         // menu is deleted — it needed a paid
@@ -622,7 +614,7 @@ struct SandboxView: View {
                     }
                 }
 
-                WTSectionCard(header: "Log", headerIcon: "terminal", glowEdge: true) {
+                WTSectionCard(header: "Log", headerIcon: "terminal") {
                     VStack(alignment: .leading, spacing: 0) {
                         SandboxLogCard(console: console)
                         Divider()
@@ -756,7 +748,7 @@ struct SandboxEscapePage: View {
 
     var body: some View {
         WTGlassPage {
-            WTSectionCard(header: lang.tr("Target Path"), glowEdge: true) {
+            WTSectionCard(header: lang.tr("Target Path")) {
                 TextField(lang.tr("Target"), text: $path)
                     .disabled(isConsumed)
                     .disableAutocorrection(true)
@@ -766,7 +758,7 @@ struct SandboxEscapePage: View {
             }
             .wtMenuTopDropIn()
 
-            WTSectionCard(header: lang.tr("Escape"), glowEdge: true) {
+            WTSectionCard(header: lang.tr("Escape")) {
                 VStack(alignment: .leading, spacing: 0) {
                     Button {
                         sandboxHandle = consumeExtension(path)
@@ -801,7 +793,7 @@ struct SandboxEscapePage: View {
                 .animation(.wtMenu, value: isConsumed)
             }
 
-            WTSectionCard(header: lang.tr("Utilities"), glowEdge: true) {
+            WTSectionCard(header: lang.tr("Utilities")) {
                 ShareLink(item: URL(fileURLWithPath: path)) {
                     Label(lang.tr("Share Contents"), systemImage: "square.and.arrow.up")
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -827,7 +819,7 @@ struct PathEnumerationPage: View {
 
     var body: some View {
         WTGlassPage {
-            WTSectionCard(header: lang.tr("Enumeration"), glowEdge: true) {
+            WTSectionCard(header: lang.tr("Enumeration")) {
                 VStack(alignment: .leading, spacing: 0) {
                     // Reliable, but insanely slow
                     Button {
@@ -875,7 +867,7 @@ struct AppGroupPage: View {
 
     var body: some View {
         WTGlassPage {
-            WTSectionCard(header: "App Group", footer: lang.tr("Error -1 means the signed app cannot access its App Group container. Diagnostics reads the groups from your signed provisioning profile and probes them all. If it reports no signed groups, the IPA was signed without an App Group and must be re-signed with one — no name typed here can fix that."), glowEdge: true) {
+            WTSectionCard(header: "App Group", footer: lang.tr("Error -1 means the signed app cannot access its App Group container. Diagnostics reads the groups from your signed provisioning profile and probes them all. If it reports no signed groups, the IPA was signed without an App Group and must be re-signed with one — no name typed here can fix that.")) {
                 VStack(alignment: .leading, spacing: 0) {
                     TextField("App Group ID", text: $groupText)
                         .disableAutocorrection(true)
@@ -1006,7 +998,7 @@ struct LanguagePickerSheet: View {
 
 /// The ONLY Sandbox subview observing Console, so log
 /// flushes re-render this card alone — not the whole page
-/// of glass+glow cards (smoothness fix 2026-12-12). Shows
+/// of glass cards. Shows
 /// a tail of the transcript; full log lives in the Log tab.
 /// Follow-scroll is unanimated (animated scrollTo per flush
 /// stole frames during operations).
