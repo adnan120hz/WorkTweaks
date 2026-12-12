@@ -407,6 +407,13 @@ struct DeployPreviewSection: View {
     /// method, so the picker shows only that row. Nil keeps
     /// the picker as before.
     var forcedMethod: DeployMethod? = nil
+    /// Community repository installs: Apply is gated by the
+    /// Community quota (7 installs, or unlimited with the
+    /// code) instead of the subscription quotas, and a
+    /// successful deploy burns one Community install rather
+    /// than a Normal/Airlift subscription use. False keeps
+    /// every existing flow exactly as before.
+    var communityInstall: Bool = false
 
     @State private var wantsResolve = false
 
@@ -423,6 +430,11 @@ struct DeployPreviewSection: View {
     @AppStorage("wt.subscriptionTier") private var subscriptionTierRaw = ""
     @AppStorage("wt.airliftDeployCount") private var airliftDeployCount = 0
     @AppStorage("wt.normalDeployCount") private var normalDeployCount = 0
+    /// Community quota counters, observed so the quota line
+    /// and the Apply gate update live (same pattern as the
+    /// subscription counters above).
+    @AppStorage("wt.communityInstallsUsed") private var communityInstallsUsed = 0
+    @AppStorage("wt.communityUnlimited") private var communityUnlimited = false
     @State private var showSubscriptions = false
     /// The method the last Apply tap used — the quota
     /// recorder below needs it, because lastResult alone
@@ -588,14 +600,24 @@ struct DeployPreviewSection: View {
                                 // Quota gate (Plus/Pro): spent free
                                 // uses / tier quota opens the
                                 // paywall, not the deploy.
-                                let canUse = method == .airlift
-                                    ? SubscriptionStore.canUseAirliftDeploy
-                                    : SubscriptionStore.canUseNormalDeploy
+                                // Community installs gate on the
+                                // Community quota instead — spent
+                                // quota just stays put (the quota
+                                // line below says why; the code
+                                // entry lives in the Community
+                                // menu).
+                                let canUse = communityInstall
+                                    ? (communityUnlimited || communityInstallsUsed < CommunityQuota.freeInstalls)
+                                    : (method == .airlift
+                                        ? SubscriptionStore.canUseAirliftDeploy
+                                        : SubscriptionStore.canUseNormalDeploy)
                                 if !canUse {
-                                    showSubscriptions = true
+                                    if !communityInstall {
+                                        showSubscriptions = true
+                                    }
                                 } else if method == .airlift {
                                     deployMethodUsed = .airlift
-                                    deployManager.deployViaAirlift(package: package)
+                                    deployManager.deployViaAirlift(package: package, recordQuota: !communityInstall)
                                 } else {
                                     deployMethodUsed = .normal
                                     deployManager.deploy(package: package)
@@ -703,10 +725,24 @@ struct DeployPreviewSection: View {
             // (or zero successes), so failures never consume
             // a use. Airlift results are skipped here — they
             // are already counted by DeployManager.
+            //
+            // Community installs record here for BOTH
+            // methods (DeployManager is told not to count
+            // the Airlift use): one successful deploy burns
+            // exactly one of the 7 Community installs, and
+            // only on success — download/deploy failures
+            // never reach this branch.
             guard let folder, folder != recordedNormalDeployReceipt,
-                  deployMethodUsed == .normal,
                   let result = deployManager.lastResult, result.succeeded > 0
             else { return }
+            if communityInstall {
+                recordedNormalDeployReceipt = folder
+                if !communityUnlimited {
+                    communityInstallsUsed += 1
+                }
+                return
+            }
+            guard deployMethodUsed == .normal else { return }
             recordedNormalDeployReceipt = folder
             SubscriptionStore.recordNormalDeploySuccess()
         }
@@ -728,6 +764,16 @@ struct DeployPreviewSection: View {
     /// @AppStorage values directly (not the store statics)
     /// so the line refreshes live when a count changes.
     private var deployQuotaLine: String? {
+        if communityInstall {
+            if communityUnlimited {
+                return wtLang.tr("Unlimited Community installs unlocked")
+            }
+            let left = max(0, CommunityQuota.freeInstalls - communityInstallsUsed)
+            if left == 0 {
+                return wtLang.tr("Community install quota used up — enter the unlimited code in the Community menu.")
+            }
+            return wtLang.tr("Community installs left: %d of 7", left)
+        }
         let tier = SubscriptionTier(rawValue: subscriptionTierRaw) ?? .none
         switch method {
         case .airlift:

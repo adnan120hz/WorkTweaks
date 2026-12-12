@@ -276,6 +276,30 @@ extension WTStrings {
         "The server could not provide this package. Try again later.": "Server tidak bisa memberikan paket ini. Coba lagi nanti.",
     ]
 
+    // Community repository strings (2026-12-12, hand-edit,
+    // same situation as the download-on-install keys above).
+    // Live list from the package-builder web; 7 free
+    // installs, temporary code for unlimited. Indonesian
+    // only; the other 18 non-English languages fall back
+    // to English.
+    static let newStrings6ID: [String: String] = [
+        "Community": "Komunitas",
+        "Packages made by the community on the WorkTweaks package builder — tap one to install it into its app. Packages download when you install them.": "Paket buatan komunitas di package builder WorkTweaks — ketuk untuk menginstalnya ke app-nya. Paket diunduh saat kamu menginstalnya.",
+        "Community installs left: %d of 7": "Sisa instalasi Komunitas: %d dari 7",
+        "Unlimited Community installs unlocked": "Instalasi Komunitas tanpa batas terbuka",
+        "Unlimited code": "Kode unlimited",
+        "Unlock": "Buka",
+        "That code is not correct.": "Kode itu tidak benar.",
+        "Loading community packages…": "Memuat paket komunitas…",
+        "No community packages yet": "Belum ada paket komunitas",
+        "by %@": "oleh %@",
+        "Uploaded by": "Diunggah oleh",
+        "Uploaded": "Diunggah",
+        "Community install quota used up": "Kuota instalasi Komunitas habis",
+        "You have used all 7 free Community installs. Enter the unlimited code in the Community menu to keep installing.": "Kamu sudah memakai semua 7 instalasi Komunitas gratis. Masukkan kode unlimited di menu Komunitas untuk lanjut menginstal.",
+        "Community install quota used up — enter the unlimited code in the Community menu.": "Kuota instalasi Komunitas habis — masukkan kode unlimited di menu Komunitas.",
+    ]
+
     // Round-2 strings for Vietnamese — 57 keys
     static let newStrings2Vi: [String: String] = [
 

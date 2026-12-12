@@ -738,7 +738,10 @@ final class DeployManager: ObservableObject {
     //      the device what happened. The deploy fails
     //      honestly instead of guessing.
 
-    func deployViaAirlift(package: LoadedDeployPackage) {
+    /// recordQuota is false only for Community installs:
+    /// those burn the Community quota (recorded by the
+    /// Deploy preview) instead of a subscription Airlift use.
+    func deployViaAirlift(package: LoadedDeployPackage, recordQuota: Bool = true) {
         guard let containerPath = resolvedContainerPath, !isDeploying else { return }
         guard TransportGate.check().isReady else {
             lastResult = DeployRunResult(
@@ -759,8 +762,12 @@ final class DeployManager: ObservableObject {
                     // A successful Airlift deploy consumes one
                     // of the 2 free uses (Premium: no counting).
                     // Failures never reach this branch, so a
-                    // failed attempt costs nothing.
-                    PremiumStore.recordAirliftDeploySuccess()
+                    // failed attempt costs nothing. Community
+                    // installs pass recordQuota: false — they
+                    // burn the Community quota instead.
+                    if recordQuota {
+                        PremiumStore.recordAirliftDeploySuccess()
+                    }
                 }
             }
         }

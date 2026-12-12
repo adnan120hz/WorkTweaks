@@ -568,6 +568,10 @@ struct SandboxView: View {
                             DeployPackageProSubscriptionsView()
                         }
                         Divider().padding(.leading, 14)
+                        utilityRow(lang.tr("Community"), systemImage: "person.2.fill") {
+                            CommunityRepositoryView()
+                        }
+                        Divider().padding(.leading, 14)
                         utilityRow("Save Vault", systemImage: "archivebox") {
                             SaveVaultView()
                         }

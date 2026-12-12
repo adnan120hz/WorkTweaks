@@ -223,8 +223,9 @@ enum PackageDownloader {
 /// One signed-URL file transfer with progress, bridged to
 /// async/await. A download task (not AsyncBytes) so big
 /// packages stream to disk with real progress instead of
-/// iterating byte by byte.
-private final class PackageFileTransfer: NSObject, URLSessionDownloadDelegate {
+/// iterating byte by byte. Internal (not private) so the
+/// Community repository's downloader reuses it.
+final class PackageFileTransfer: NSObject, URLSessionDownloadDelegate {
     private let url: URL
     private let destination: URL
     private let expectedSize: Int64
