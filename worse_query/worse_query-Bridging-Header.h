@@ -8,3 +8,4 @@
 #include <CommonCrypto/CommonCrypto.h>
 #include "blob_swap.h"
 #include "bookmark.h"
+#include "Hotd0gShim.h"
