@@ -255,6 +255,27 @@ extension WTStrings {
         "The bigger-saving daemons are for Plus and Pro. Plus gives 2 applies; Pro is unlimited.": "Daemon hemat besar khusus Plus dan Pro. Plus memberi 2 kali apply; Pro tanpa batas.",
     ]
 
+    // Download-on-install package strings (2026-12-12,
+    // hand-edit, same situation as the Daemons keys above).
+    // The deploy-package zips left the app bundle; they
+    // download on install through the package endpoint.
+    // Indonesian only; the other 18 non-English languages
+    // fall back to English (tr() returns the key when
+    // missing).
+    static let newStrings5ID: [String: String] = [
+        "Packages by Adnan.120hz — tap one to install it into its app. Packages download when you install them.": "Paket oleh Adnan.120hz — ketuk untuk menginstalnya ke app-nya. Paket diunduh saat kamu menginstalnya.",
+        "No packages could be loaded.": "Tidak ada paket yang bisa dimuat.",
+        "Pro-only Deploy packages — game and camera tweaks. Pro subscribers can install them.": "Deploy Paket khusus Pro — tweak game dan kamera. Pelanggan Pro dapat menginstalnya.",
+        "This package downloads when you install or deploy it — it is not stored in the app.": "Paket ini diunduh saat kamu menginstal atau men-deploy-nya — tidak disimpan di dalam app.",
+        "Download Package": "Unduh Paket",
+        "Downloading… %d%%": "Mengunduh… %d%%",
+        "No internet connection. Connect to the internet and try again.": "Tidak ada koneksi internet. Sambungkan ke internet lalu coba lagi.",
+        "Your subscription code was rejected. Check your subscription and try again.": "Kode langgananmu ditolak. Periksa langgananmu lalu coba lagi.",
+        "This package needs a higher subscription tier. Check your subscription and try again.": "Paket ini butuh tingkat langganan yang lebih tinggi. Periksa langgananmu lalu coba lagi.",
+        "This package could not be found on the server.": "Paket ini tidak ditemukan di server.",
+        "The server could not provide this package. Try again later.": "Server tidak bisa memberikan paket ini. Coba lagi nanti.",
+    ]
+
     // Round-2 strings for Vietnamese — 57 keys
     static let newStrings2Vi: [String: String] = [
 

@@ -3,98 +3,38 @@ import SwiftUI
 // MARK: - Adnan.120hz Repository
 //
 // A built-in catalog of Deploy packages, installable in-app
-// through the existing Deploy engine or saved to Files.
+// through the existing Deploy engine.
 //
-// The 25 zips live in the app bundle as resources. Display
-// data is read from each zip's own manifest.json at runtime
-// (via DeployManager.loadPackage) — the manifest is the
-// source of truth; nothing about the packages is hardcoded
-// here except the bundled file names. Package names and
-// descriptions come from the manifests (English) and stay
-// untranslated, like CacheExtra stays English.
+// The package zips no longer ship in the app bundle: they
+// live in a private repo and download on install through
+// the package endpoint (PackageCatalog.swift). What ships
+// is package-catalog.json — the previews below render from
+// it (name, bundle ID, file count, size), in catalog order,
+// exactly as the bundled-zip rows did. Package names come
+// from the manifests (English) and stay untranslated, like
+// CacheExtra stays English.
 //
-// Install registers the package into the Deploy store
-// ("My Packages") and takes the user to App Data, where
-// App Data's ••• menu → Deploy Package lists it for
-// applying through the normal Deploy Method picker
-// (Normal or Airlift). Install itself applies nothing.
-// The preview below still offers the direct in-place
-// Deploy flow whole: manifest, files, target resolution,
-// Apply and result — same as importing this zip in Deploy.
-// Save to Files shares the bundled zip through UIKit
-// directly (DeploySharePresenter) — a SwiftUI `.sheet`
-// wrapping a UIActivityViewController never appears on
-// device (LogView, fix round 5).
+// Install downloads the one zip the user chose, registers
+// it into the Deploy store ("My Packages") and takes the
+// user to App Data, where App Data's ••• menu → Deploy
+// Package lists it for applying through the normal Deploy
+// Method picker (Normal or Airlift). Install itself applies
+// nothing — and burns no deploy quota; quota still counts
+// only successful Applies. The detail page also offers the
+// direct in-place Deploy flow whole (manifest, files,
+// target resolution, Apply and result) once the package
+// is downloaded — same as importing this zip in Deploy.
+// There is no Save to Files for repo packages anymore:
+// the zip is fetched for install/deploy, not handed out.
 
-// MARK: - Store
+// MARK: - Store helpers
 
 enum RepositoryStore {
-    /// Bundled zip file names (without extension), in the
-    /// order they are listed. The zips sit next to the
-    /// sources in worse_query/ and ship in the app bundle.
-    static let zipFileNames = [
-        // Converted 3105 patches (bundleID + paths proven from
-        // the decoded .3105 packages; see 3105-PATCH_GUIDE.md).
-        "3105-capcut-pro",
-        "3105-dazz-cam-pro",
-        "3105-fimo",
-        "3105-hangrong",
-        "3105-iscreen",
-        "3105-iscreen-appgroup",
-        "3105-locket",
-        "3105-pvz",
-        "3105-subway-surf",
-        "3105-wbf",
-        "3105-widgy",
-                                                                "3105-pubg-46-owen-basic-global",
-        "3105-pubg-46-owen-basic-kr",
-        "3105-pubg-46-owen-basic-vng",
-        "3105-pubg-46-owen-basic-imobile",
-        "3105-pubg-46-owen-basic-rekoo",
-        "3105-pubg-free-v1-46-global",
-        "3105-pubg-free-v1-46-kr",
-        "3105-pubg-free-v1-46-vng",
-        "3105-pubg-free-v2-global",
-        "3105-pubg-free-v2-kr",
-        "3105-pubg-free-v2-vng",
-        "3105-mod-skin-lq-6-9",
-        "3105-mod-skin-lq-14-9",
-    ]
-
-    struct Entry: Identifiable {
-        let fileName: String
-        let zipURL: URL
-        let zipSize: Int64
-        let package: LoadedDeployPackage
-        var id: String { fileName }
-    }
-
-    /// Load every bundled package. A zip that fails to load
-    /// is skipped (and logged) — the list never blocks on
-    /// one bad entry.
-    static func loadAll() -> [Entry] {
-        var entries: [Entry] = []
-        for name in zipFileNames {
-            guard let url = Bundle.main.url(forResource: name, withExtension: "zip") else {
-                print("[Repository] missing bundled zip: \(name).zip")
-                continue
-            }
-            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
-            switch DeployManager.loadPackage(from: url) {
-            case .success(let package):
-                entries.append(Entry(fileName: name, zipURL: url, zipSize: size, package: package))
-            case .failure(let error):
-                print("[Repository] bundled zip failed to load: \(name).zip — \(error.message)")
-            }
-        }
-        return entries
-    }
-
     /// The Deploy History receipt for this package's target
     /// app, when it was installed before. Matching is by
     /// bundle ID — the one app a package may touch.
-    static func installedReceipt(for entry: Entry) -> DeployReceipt? {
-        DeployManager.loadHistory().first { $0.receipt.bundleID == entry.package.bundleID }?.receipt
+    static func installedReceipt(for entry: PackageCatalogEntry) -> DeployReceipt? {
+        DeployManager.loadHistory().first { $0.receipt.bundleID == entry.bundleID }?.receipt
     }
 
     /// Human date for a receipt timestamp (ISO8601 in the
@@ -111,13 +51,13 @@ enum RepositoryStore {
 
 struct RepositoryView: View {
     @EnvironmentObject private var wtLang: WTLangStore
-    @State private var entries: [RepositoryStore.Entry] = []
+    @State private var entries: [PackageCatalogEntry] = []
     @State private var installedBundleIDs: Set<String> = []
 
     var body: some View {
         WTGlassPage {
             WTSectionCard {
-                Text(wtLang.tr("Packages by Adnan.120hz — tap one to install it into its app, or save its zip in Files."))
+                Text(wtLang.tr("Packages by Adnan.120hz — tap one to install it into its app. Packages download when you install them."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -141,7 +81,7 @@ struct RepositoryView: View {
 
             if entries.isEmpty {
                 WTSectionCard {
-                    Text(wtLang.tr("No packages could be loaded from the app bundle."))
+                    Text(wtLang.tr("No packages could be loaded."))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -162,10 +102,10 @@ struct RepositoryView: View {
                                 HStack(alignment: .top, spacing: 10) {
                                     VStack(alignment: .leading, spacing: 2) {
                                         HStack(spacing: 6) {
-                                            Text(entry.package.name ?? entry.fileName)
+                                            Text(entry.displayName)
                                                 .font(.subheadline.weight(.semibold))
                                                 .fixedSize(horizontal: false, vertical: true)
-                                            if installedBundleIDs.contains(entry.package.bundleID) {
+                                            if installedBundleIDs.contains(entry.bundleID) {
                                                 Text(wtLang.tr("Installed"))
                                                     .font(.caption.weight(.semibold))
                                                     .foregroundStyle(.green)
@@ -174,11 +114,11 @@ struct RepositoryView: View {
                                                     .background(Color.green.opacity(0.15), in: Capsule())
                                             }
                                         }
-                                        Text(entry.package.bundleID)
+                                        Text(entry.bundleID)
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                             .fixedSize(horizontal: false, vertical: true)
-                                        Text(wtLang.tr("Files (%d)", entry.package.files.count) + " • " + wtFormatSize(entry.zipSize))
+                                        Text(wtLang.tr("Files (%d)", entry.files.count) + " • " + wtFormatSize(entry.zipSize))
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                     }
@@ -204,21 +144,31 @@ struct RepositoryView: View {
         .navigationTitle("Adnan.120hz Repository")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
-            entries = RepositoryStore.loadAll()
+            entries = PackageCatalog.entries(repo: .free)
             installedBundleIDs = Set(DeployManager.loadHistory().map { $0.receipt.bundleID })
         }
     }
 }
 
-// MARK: - Detail (install via Deploy + save to Files)
+// MARK: - Detail (download on install + direct deploy)
 
 struct RepositoryDetailView: View {
     @EnvironmentObject private var wtLang: WTLangStore
-    let entry: RepositoryStore.Entry
+    let entry: PackageCatalogEntry
 
     @StateObject private var deployManager = DeployManager()
     @State private var package: LoadedDeployPackage?
     @State private var resolveRequest = UUID()
+    /// Download state: nil = not downloading, otherwise the
+    /// 0...1 fraction. One download serves both Install and
+    /// the direct Deploy preview below.
+    @State private var downloadProgress: Double?
+    @State private var downloadError: String?
+    /// The downloaded zip in the temp directory, kept while
+    /// this page is open so Install can import it without
+    /// downloading twice. Deleted on disappear.
+    @State private var downloadedZipURL: URL?
+    @State private var downloadTask: Task<Void, Never>?
     /// Install state: the store import runs off the main
     /// thread (payload copies for a big zip take a visible
     /// moment), so the button shows a loading state until
@@ -229,6 +179,9 @@ struct RepositoryDetailView: View {
     /// Drives the automatic push to App Data once the
     /// package is registered in the store.
     @State private var navigateToAppData = false
+
+    private var isDownloading: Bool { downloadProgress != nil }
+    private var isBusy: Bool { isDownloading || isInstalling }
 
     var body: some View {
         WTGlassPage {
@@ -255,7 +208,15 @@ struct RepositoryDetailView: View {
                 Button {
                     install()
                 } label: {
-                    if isInstalling {
+                    if let downloadProgress, isInstalling {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text(wtLang.tr("Downloading… %d%%", Int(downloadProgress * 100)))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                    } else if isInstalling {
                         HStack(spacing: 8) {
                             ProgressView()
                             Text(wtLang.tr("Installing…"))
@@ -272,22 +233,7 @@ struct RepositoryDetailView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .disabled(isInstalling)
-
-                Divider()
-                    .padding(.leading, 14)
-
-                Button {
-                    SoundEffects.playTap()
-                    DeploySharePresenter.present(items: [entry.zipURL])
-                } label: {
-                    Label(wtLang.tr("Save to Files"), systemImage: "square.and.arrow.down")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 11)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                .disabled(isBusy)
             }
 
             if let installError {
@@ -340,20 +286,67 @@ struct RepositoryDetailView: View {
                 }
             }
 
-            // Direct deploy in place (unchanged): the Deploy
-            // flow whole — manifest, files, target resolution,
-            // Apply and result — same as importing this zip
-            // in Deploy. The Install button above does not
-            // use this; it registers the package in the store
-            // and takes the user to App Data instead.
-            DeployPreviewSection(
-                appDataManager: AppDataManager.shared,
-                package: $package,
-                deployManager: deployManager,
-                resolveRequest: $resolveRequest
-            )
+            if package != nil {
+                // Direct deploy in place: the Deploy flow
+                // whole — manifest, files, target resolution,
+                // Apply and result — same as importing this
+                // zip in Deploy. The Install button above
+                // does not use this; it registers the package
+                // in the store and takes the user to App Data
+                // instead. Quota counts successful Applies
+                // only, exactly as before the download step
+                // existed.
+                DeployPreviewSection(
+                    appDataManager: AppDataManager.shared,
+                    package: $package,
+                    deployManager: deployManager,
+                    resolveRequest: $resolveRequest
+                )
+            } else {
+                // Pre-download preview from the catalog: the
+                // same manifest and files the Deploy preview
+                // shows after the download, so the user sees
+                // exactly what the package is before fetching
+                // it.
+                catalogPreviewCards
+
+                WTSectionCard {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(wtLang.tr("This package downloads when you install or deploy it — it is not stored in the app."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        if let downloadProgress, !isInstalling {
+                            ProgressView(value: downloadProgress)
+                            Text(wtLang.tr("Downloading… %d%%", Int(downloadProgress * 100)))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Button {
+                                downloadForPreview()
+                            } label: {
+                                Label(wtLang.tr("Download Package"), systemImage: "arrow.down.circle")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isBusy)
+                        }
+
+                        if let downloadError {
+                            Label(downloadError, systemImage: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+            }
         }
-        .navigationTitle(entry.package.name ?? entry.fileName)
+        .navigationTitle(entry.displayName)
         .navigationBarTitleDisplayMode(.inline)
         // Install pushes App Data on top of this detail page
         // (same hidden-NavigationLink pattern AppDataView uses
@@ -365,47 +358,184 @@ struct RepositoryDetailView: View {
                 EmptyView()
             }
         )
-        .onAppear {
-            // Present the bundled package into the Deploy
-            // preview exactly the way a fresh import lands
-            // there — resolving starts by itself.
-            if package == nil {
-                package = entry.package
-                resolveRequest = UUID()
+        .onDisappear {
+            // Leaving the page cancels any download and
+            // removes the temp zip. The loaded package (if
+            // any) stays in memory for a return visit; a
+            // later Install re-downloads only if the store
+            // does not already hold the package.
+            downloadTask?.cancel()
+            downloadTask = nil
+            if let downloadedZipURL {
+                try? FileManager.default.removeItem(at: downloadedZipURL)
+                self.downloadedZipURL = nil
             }
         }
     }
 
-    /// Install = load the package into the Deploy store and
-    /// take the user to App Data. It applies nothing: the
-    /// package lands in "My Packages" (DeployStoreSection
+    /// Manifest + Files cards rendered from the catalog,
+    /// mirroring DeployPreviewSection's cards.
+    @ViewBuilder
+    private var catalogPreviewCards: some View {
+        WTSectionCard(header: wtLang.tr("Manifest")) {
+            VStack(alignment: .leading, spacing: 0) {
+                if let name = entry.name {
+                    LabeledContent(wtLang.tr("Name"), value: name)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                    Divider()
+                        .padding(.leading, 14)
+                }
+                LabeledContent(wtLang.tr("Bundle ID"), value: entry.bundleID)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                Divider()
+                    .padding(.leading, 14)
+                LabeledContent(wtLang.tr("Scope"), value: entry.scope)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+            }
+        }
+
+        WTSectionCard(header: wtLang.tr("Files (%d)", entry.files.count)) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(entry.files.enumerated()), id: \.offset) { index, file in
+                    if index > 0 {
+                        Divider()
+                            .padding(.leading, 14)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(file.path)
+                            .font(.subheadline)
+                        Text(wtLang.tr("%@ — from %@", wtFormatSize(file.size), file.source))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                }
+            }
+        }
+    }
+
+    // MARK: Download + install
+
+    /// Make sure the zip is on disk and loaded into the
+    /// Deploy preview, downloading it first when needed.
+    /// Returns the temp zip URL for the store import.
+    /// Throws a user-facing message on any failure — a
+    /// failed download or a rejected code loads nothing,
+    /// so no quota can be burned downstream.
+    @MainActor
+    private func ensureDownloaded() async throws -> URL {
+        if let downloadedZipURL,
+           FileManager.default.fileExists(atPath: downloadedZipURL.path) {
+            return downloadedZipURL
+        }
+        downloadError = nil
+        downloadProgress = 0
+        defer { downloadProgress = nil }
+        let zipURL: URL
+        do {
+            zipURL = try await PackageDownloader.download(entry) { fraction in
+                // Late progress callbacks can land after the
+                // defer below cleared the state — ignore them
+                // so the buttons never stick disabled.
+                if downloadProgress != nil {
+                    downloadProgress = fraction
+                }
+            }
+        } catch let error as PackageDownloadError {
+            if error == .cancelled { throw CancellationError() }
+            throw DeployError(message: wtLang.tr(error.messageKey))
+        }
+        // Cancelled while the transfer was finishing (page
+        // left): drop the file instead of orphaning it.
+        if Task.isCancelled {
+            try? FileManager.default.removeItem(at: zipURL)
+            throw CancellationError()
+        }
+        // Validate through the regular loader before
+        // anything else touches the file — a corrupt or
+        // swapped download is rejected whole, and the
+        // preview below only ever shows a real package.
+        switch DeployManager.loadPackage(from: zipURL) {
+        case .success(let loaded):
+            downloadedZipURL = zipURL
+            package = loaded
+            resolveRequest = UUID()
+            return zipURL
+        case .failure(let error):
+            try? FileManager.default.removeItem(at: zipURL)
+            throw error
+        }
+    }
+
+    /// Download only, to open the direct Deploy preview.
+    private func downloadForPreview() {
+        guard !isBusy else { return }
+        SoundEffects.playTap()
+        downloadTask = Task { @MainActor in
+            do {
+                _ = try await ensureDownloaded()
+            } catch is CancellationError {
+                // Left the page mid-download — nothing to show.
+            } catch let error as DeployError {
+                downloadError = error.message
+            } catch {
+                downloadError = wtLang.tr(PackageDownloadError.server.messageKey)
+            }
+        }
+    }
+
+    /// Install = download the package (unless the store
+    /// already holds it), register it in the Deploy store
+    /// and take the user to App Data. It applies nothing:
+    /// the package lands in "My Packages" (DeployStoreSection
     /// reads the same store on appear), and applying happens
     /// from there through the normal Deploy Method picker.
     /// A package already in the store (same bundle ID) is
-    /// not copied twice — Install just navigates.
+    /// not downloaded or copied twice — Install just
+    /// navigates.
     private func install() {
-        guard !isInstalling else { return }
+        guard !isBusy else { return }
         SoundEffects.playTap()
         isInstalling = true
         installError = nil
-        let zipURL = entry.zipURL
-        let bundleID = entry.package.bundleID
-        Task {
-            let result = await Task.detached(priority: .userInitiated) { () -> Result<StoredDeployPackage, DeployError> in
-                if let existing = DeployManager.loadStoredPackages().first(where: { $0.bundleID == bundleID }) {
-                    return .success(existing)
-                }
-                return DeployManager.importIntoStore(from: zipURL)
-            }.value
-            await MainActor.run {
+        let bundleID = entry.bundleID
+        downloadTask = Task { @MainActor in
+            // Already in the store: no download, just go.
+            if DeployManager.loadStoredPackages().contains(where: { $0.bundleID == bundleID }) {
                 isInstalling = false
-                switch result {
-                case .success:
-                    installDone = true
-                    navigateToAppData = true
-                case .failure(let error):
-                    installError = error.message
-                }
+                installDone = true
+                navigateToAppData = true
+                return
+            }
+            let zipURL: URL
+            do {
+                zipURL = try await ensureDownloaded()
+            } catch is CancellationError {
+                isInstalling = false
+                return
+            } catch let error as DeployError {
+                isInstalling = false
+                installError = error.message
+                return
+            } catch {
+                isInstalling = false
+                installError = wtLang.tr(PackageDownloadError.server.messageKey)
+                return
+            }
+            let result = await Task.detached(priority: .userInitiated) {
+                DeployManager.importIntoStore(from: zipURL)
+            }.value
+            isInstalling = false
+            switch result {
+            case .success:
+                installDone = true
+                navigateToAppData = true
+            case .failure(let error):
+                installError = error.message
             }
         }
     }

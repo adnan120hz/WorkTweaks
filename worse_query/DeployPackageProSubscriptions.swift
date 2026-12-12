@@ -2,25 +2,28 @@ import SwiftUI
 
 // MARK: - Deploy Package Pro Subscriptions (Pro tier only)
 //
-// The Pro repo lives INSIDE the app: 50 Deploy packages
-// bundled as zips in worse_query/ (same arrangement as the
-// Repository zips and the Plus subscription zips), so Pro
-// subscribers install them with no download and no repo
-// URL. The lock is VIEW-LEVEL, not row-level: only tier Pro
-// ever sees the package list. Plus subscribers and
-// non-subscribers see a lock screen instead (lock icon +
-// text + a Get Subscriptions button that opens the
-// paywall sheet) — they never see the 50 package names at
-// all. Same paywall-card + sheet pattern as
+// The Pro repo previews live INSIDE the app
+// (package-catalog.json): 50 Deploy packages listed from
+// the catalog, while the zips themselves sit in a private
+// repo and download on install through the package
+// endpoint, which verifies the Pro code server-side
+// before signing a URL (PackageCatalog.swift). The user
+// never sees a repo; the app fetches the one file the
+// user chose. The lock is VIEW-LEVEL, not row-level: only
+// tier Pro ever sees the package list. Plus subscribers
+// and non-subscribers see a lock screen instead (lock
+// icon + text + a Get Subscriptions button that opens
+// the paywall sheet) — they never see the 50 package
+// names at all. Same paywall-card + sheet pattern as
 // DeployPackageFileSubscriptionsView.
 //
-// The 50 zips were validated 2026-12-11 with a Python
+// The 50 packages were validated 2026-12-11 with a Python
 // mirror of DeployManager.loadPackage (stored/deflate only,
 // no password, no ZIP64, no entry over 256 MB, manifest.json
 // at the top level with a single bundleID + Application /
 // AppGroup / InternalDaemon scope, every payload present):
-// 50/50 pass, 0 name collisions with the zips already in
-// worse_query/. Sources + author credit live in each
+// 50/50 pass, 0 name collisions with the other repos'
+// packages. Sources + author credit live in each
 // package's own manifest.json — PACKAGES.md was NOT copied
 // into the app.
 //
@@ -32,91 +35,6 @@ import SwiftUI
 // the Airlift method exactly as for Repository packages
 // (free uses first, then the tier quota).
 
-// MARK: - Registry
-
-enum ProPackageStore {
-    /// Bundled zip file names (without extension), in the
-    /// order they are listed in the Pro repo's repo.json.
-    /// The zips sit next to the sources in worse_query/ and
-    /// ship in the app bundle — the same arrangement as
-    /// RepositoryStore.zipFileNames. 50 verified packages
-    /// (see the header note above for sources and rules).
-    static let proOnlyZipFileNames: [String] = [
-        "localdevvpn-tunnel",
-        "shinn-hzmodv8-rov",
-        "shinn-mod-skin-nv-nam-ob55-ffth",
-        "shinn-mod-skin-nv-nam-ob55-ffm",
-        "shinn-ffmax-avatar",
-        "pmn-espaim-ffth",
-        "tinhbatluc-nhe-tam-ffvn",
-        "shinn-aim-body-ffth",
-        "shinn-aim-chest-ffth",
-        "shinn-aim-drag-ffth",
-        "shinn-aim-magic-ffth",
-        "shinn-aim-neck-ffth",
-        "shinn-aim-body-ffm",
-        "shinn-aim-rob-ffm",
-        "shinn-espaim-ffth",
-        "shinn-espaim-ffm",
-        "shinn-espaim-v2-ffth",
-        "shinn-espaim-ffm-v2",
-        "shinn-menu-ffth",
-        "shinn-menu-ffm",
-        "shinn-menu-fix-crash-ffth",
-        "shinn-menu-fix-crash-ffm",
-        "shinn-menu-fix-crash-delta-ffth",
-        "shinn-menu-fix-crash-delta-ffm",
-        "shinn-mod-alok-fft",
-        "shinn-mod-fft-alok",
-        "shinn-mod-fft-dam",
-        "shinn-mod-fft-tvc1-2",
-        "shinn-mod-ffth-prolayer",
-        "shinn-mod-gojo-ffm",
-        "shinn-mod-vip-fft",
-        "shinn-spider-ffm",
-        "shinn-spider-fft",
-        "shinn-mod-ffm-tvc1-2",
-        "shinn-lien-quan-mobile",
-        "shinncheat-mod-ignis-fft",
-        "shinncheat-rob-fft",
-        "shinncheat-mod-tho-ffm",
-        "scmhieuu-dinh-vi-sung-ffth",
-        "scmhieuu-dinh-vi-sung-ffm",
-        "scmhieuu-patch-bat-buoc-ffth",
-        "scmhieuu-patch-goc-fft",
-        "repov3-aim-body-ffm",
-        "repov3-aim-cheat-ffth",
-        "repov3-antiband-ffm",
-        "repov3-bypass-ffth",
-        "repov3-chams-sung-ffth",
-        "repov3-holo-sung-ffth",
-        "sccheat-ashok-ffth",
-        "sccheat-liqi-rov",
-    ]
-
-    /// Load every registered Pro-only package. A zip that
-    /// fails to load is skipped (and logged) — the list
-    /// never blocks on one bad entry. Same shape as
-    /// SubscriptionPackageStore.loadAll().
-    static func loadAll() -> [RepositoryStore.Entry] {
-        var entries: [RepositoryStore.Entry] = []
-        for name in proOnlyZipFileNames {
-            guard let url = Bundle.main.url(forResource: name, withExtension: "zip") else {
-                print("[ProPackages] missing bundled zip: \(name).zip")
-                continue
-            }
-            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
-            switch DeployManager.loadPackage(from: url) {
-            case .success(let package):
-                entries.append(RepositoryStore.Entry(fileName: name, zipURL: url, zipSize: size, package: package))
-            case .failure(let error):
-                print("[ProPackages] bundled zip failed to load: \(name).zip — \(error.message)")
-            }
-        }
-        return entries
-    }
-}
-
 // MARK: - List (Pro-gated)
 
 struct DeployPackageProSubscriptionsView: View {
@@ -124,7 +42,7 @@ struct DeployPackageProSubscriptionsView: View {
     /// Active tier, observed so the list unlocks the moment
     /// a code redeems in the sheet.
     @AppStorage("wt.subscriptionTier") private var subscriptionTierRaw = ""
-    @State private var entries: [RepositoryStore.Entry] = []
+    @State private var entries: [PackageCatalogEntry] = []
     @State private var installedBundleIDs: Set<String> = []
     @State private var showSubscriptions = false
 
@@ -142,7 +60,7 @@ struct DeployPackageProSubscriptionsView: View {
     var body: some View {
         WTGlassPage {
             WTSectionCard {
-                Text(wtLang.tr("Pro-only Deploy packages — game and camera tweaks bundled inside the app. Pro subscribers can install them."))
+                Text(wtLang.tr("Pro-only Deploy packages — game and camera tweaks. Pro subscribers can install them."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -223,7 +141,7 @@ struct DeployPackageProSubscriptionsView: View {
                 .environmentObject(wtLang)
         }
         .onAppear {
-            entries = ProPackageStore.loadAll()
+            entries = PackageCatalog.entries(repo: .pro)
             installedBundleIDs = Set(DeployManager.loadHistory().map { $0.receipt.bundleID })
         }
     }
@@ -233,14 +151,14 @@ struct DeployPackageProSubscriptionsView: View {
     /// Same row shape as RepositoryView. No lock badge here:
     /// only tier Pro ever reaches this row (view-level lock).
     @ViewBuilder
-    private func proRow(entry: RepositoryStore.Entry) -> some View {
+    private func proRow(entry: PackageCatalogEntry) -> some View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(entry.package.name ?? entry.fileName)
+                    Text(entry.displayName)
                         .font(.subheadline.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
-                    if installedBundleIDs.contains(entry.package.bundleID) {
+                    if installedBundleIDs.contains(entry.bundleID) {
                         Text(wtLang.tr("Installed"))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.green)
@@ -249,11 +167,11 @@ struct DeployPackageProSubscriptionsView: View {
                             .background(Color.green.opacity(0.15), in: Capsule())
                     }
                 }
-                Text(entry.package.bundleID)
+                Text(entry.bundleID)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(wtLang.tr("Files (%d)", entry.package.files.count) + " • " + wtFormatSize(entry.zipSize))
+                Text(wtLang.tr("Files (%d)", entry.files.count) + " • " + wtFormatSize(entry.zipSize))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
