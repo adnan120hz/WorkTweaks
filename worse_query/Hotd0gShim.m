@@ -1051,6 +1051,27 @@ static NSDictionary<NSString *, NSNumber *> *BuildInoMap(void) {
     return gInoOf;
 }
 
+/// Every path the inode sweep named under `prefix`, canonical
+/// /private spelling, sorted. This is the enumeration half of
+/// the BlobSwap+hotd0g container scan: fsgetpath names paths
+/// the sandbox hides (device Log 2026-12-13: 31402 paths,
+/// 2459 under other apps' data containers), so container
+/// folders can be listed without any grant on the containers
+/// root — the grant the BlobSwap route was refused. Builds
+/// the inode map (one sweep) on first use.
+NSArray<NSString *> *hd_container_paths(NSString *prefix) {
+    NSDictionary<NSString *, NSNumber *> *map = BuildInoMap();
+    NSString *p = prefix;
+    if (![p hasPrefix:@"/private"]) p = [@"/private" stringByAppendingString:p];
+    if (![p hasSuffix:@"/"]) p = [p stringByAppendingString:@"/"];
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    for (NSString *path in map.allKeys)
+        if ([path hasPrefix:p]) [out addObject:path];
+    [out sortUsingSelector:@selector(compare:)];
+    L(@"container paths under %@: %lu", prefix, (unsigned long)out.count);
+    return [out copy];
+}
+
 /// Grant a path through the LocalStorage provider's `fid=<inode>` item namespace rather
 /// than through a path bookmark. Works on paths that cannot be stat'd, which is the whole
 /// point: those cannot be bookmarked by path at all.

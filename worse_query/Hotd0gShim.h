@@ -41,5 +41,6 @@ NSDictionary *hd_identity(void);
 
 NSDictionary *hd_fid_grant(NSString *path);     // LocalStorage route, fid=<inode>
 NSDictionary *hd_photos_grant(NSString *path);  // PhotosFileProvider route, relative traversal
+NSArray<NSString *> *hd_container_paths(NSString *prefix); // sweep paths under prefix (canonical /private spelling)
 
 #endif /* Hotd0gShim_h */

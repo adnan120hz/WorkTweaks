@@ -287,7 +287,7 @@ struct AppDataWorkFileView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     // New string, no language-file entry
                     // yet: EN + ID inline, shown as-is.
-                    Label("Identify the target by bundle ID (wq container scan) / Identifikasi target lewat bundle ID (scan container wq)",
+                    Label("Identify the target by bundle ID (BlobSwap + hotd0g scan) / Identifikasi target lewat bundle ID (scan BlobSwap + hotd0g)",
                           systemImage: "magnifyingglass")
                         .fixedSize(horizontal: false, vertical: true)
                         .font(.caption)

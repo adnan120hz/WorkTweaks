@@ -921,7 +921,7 @@ final class DeployManager: ObservableObject {
         // same scan App Data Normal runs — pathleak
         // enumeration of each root plus per-container
         // identifier read (xattr first, metadata plist
-        // fallback), via wtWqScanContainers. This replaces
+        // fallback), via wtHotd0gScanContainers. This replaces
         // the BlobSwap root grant + metadata scan, which
         // the 2026-12-13 device Log showed refused at the
         // root (bootstrap resolve NSPOSIXErrorDomain 1)
@@ -929,30 +929,30 @@ final class DeployManager: ObservableObject {
         // same device. Exact match wins across all roots;
         // the ONE team-suffixed identifier also resolves;
         // several refuse to guess.
-        print("[Deploy][WorkFile] app-list lookup missed for \(identifier) — falling back to the wq container scan (pathleak + identifier)")
+        print("[Deploy][WorkFile] app-list lookup missed for \(identifier) — falling back to the BlobSwap+hotd0g container scan (inode sweep + per-container grant)")
         let roots = containerRoots(forScope: scope)
         var totalListed = 0
         var totalIdentified = 0
         var prefixed: [String] = []
         for root in roots {
-            let scanned = wtWqScanContainers(root: root, logTag: "[Deploy][WorkFile]")
+            let scanned = wtHotd0gScanContainers(root: root, logTag: "[Deploy][WorkFile]")
             totalListed += scanned.count
             for container in scanned {
                 guard let found = container.identifier else { continue }
                 totalIdentified += 1
                 if found == identifier {
-                    print("[Deploy][WorkFile] wq scan exact match \(identifier) -> \(container.path)")
+                    print("[Deploy][WorkFile] hotd0g scan exact match \(identifier) -> \(container.path)")
                     return WorkFileScanResult(path: container.path, failure: nil)
                 }
                 if found.hasPrefix(identifier + ".") {
                     prefixed.append(container.path)
                 }
             }
-            print("[Deploy][WorkFile] wq scan root \(root): \(scanned.count) container(s), no exact match for \(identifier)")
+            print("[Deploy][WorkFile] hotd0g scan root \(root): \(scanned.count) container(s), no exact match for \(identifier)")
         }
 
         if prefixed.count == 1 {
-            print("[Deploy][WorkFile] \(identifier) resolved via wq scan (team-suffixed identifier) -> \(prefixed[0])")
+            print("[Deploy][WorkFile] \(identifier) resolved via hotd0g scan (team-suffixed identifier) -> \(prefixed[0])")
             return WorkFileScanResult(path: prefixed[0], failure: nil)
         }
 
@@ -969,7 +969,7 @@ final class DeployManager: ObservableObject {
         } else {
             failure = .listedNoMatch(listed: totalListed, metadataReadable: totalIdentified)
         }
-        print("[Deploy][WorkFile] wq scan failed for \(identifier) (scope \(scope)): \(failure) (listed \(totalListed), identified \(totalIdentified))")
+        print("[Deploy][WorkFile] hotd0g scan failed for \(identifier) (scope \(scope)): \(failure) (listed \(totalListed), identified \(totalIdentified))")
         return WorkFileScanResult(path: nil, failure: failure)
     }
 
@@ -996,40 +996,32 @@ final class DeployManager: ObservableObject {
             return (true, { releaseExtension(handle) }, handle)
         case .workFile:
             // Write-grant ladder on the resolved target
-            // container itself, proven routes first:
-            // 1. worse_query consumeExtension — the grant
-            //    Normal deploy writes under, and the same
-            //    grant the wq scan just used to identify
-            //    this container.
-            // 2. hotd0g fid grant — proven read-write on
-            //    device 2026-12-13 (Library/SpringBoard,
+            // container itself (BlobSwap+hotd0g system, user
+            // order 2026-12-13 — no worse_query rung here;
+            // Normal keeps its own grant untouched):
+            // 1. hotd0g fid grant — proven read-write on
+            //    device (Library/SpringBoard,
             //    .GlobalPreferences.plist written+verified).
+            // 2. BlobSwap grant on this one container
+            //    (never the containers root, which was
+            //    refused on device).
             // 3. hotd0g path-bookmark grant.
-            // 4. BlobSwap, last — its root grant was
-            //    refused on device 2026-12-13, kept only
-            //    for builds where the routes above cannot
-            //    run (e.g. worse_query patched).
             // Every rung logs; a refused ladder is an
             // honest failure, never a silent method switch.
-            let handle = consumeExtension(path)
-            print("[Deploy][WorkFile] grant rung 1 consumeExtension for \(path) -> \(handle)")
-            if handle > 0 {
-                return (true, { releaseExtension(handle) }, handle)
-            }
             _ = WTHotd0g.connect()
             let fid = WTHotd0g.grantViaFid(path: path)
-            print("[Deploy][WorkFile] grant rung 2 hotd0g fid for \(path) -> ok=\(fid.ok) class=\(fid.tokenClass) writable=\(fid.writable) stage=\(fid.stage)")
+            print("[Deploy][WorkFile] grant rung 1 hotd0g fid for \(path) -> ok=\(fid.ok) class=\(fid.tokenClass) writable=\(fid.writable) stage=\(fid.stage)")
             if fid.ok && fid.writable {
+                return (true, {}, 0)
+            }
+            let granted = WFBlobSwap.grantBlocking(path: path)
+            print("[Deploy][WorkFile] grant rung 2 BlobSwap for \(path) -> \(granted)")
+            if granted {
                 return (true, {}, 0)
             }
             let pathGrant = WTHotd0g.grant(path: path)
             print("[Deploy][WorkFile] grant rung 3 hotd0g path for \(path) -> ok=\(pathGrant.ok) class=\(pathGrant.tokenClass) writable=\(pathGrant.writable) stage=\(pathGrant.stage)")
-            if pathGrant.ok && pathGrant.writable {
-                return (true, {}, 0)
-            }
-            let granted = WFBlobSwap.grantBlocking(path: path)
-            print("[Deploy][WorkFile] grant rung 4 BlobSwap for \(path) -> \(granted)")
-            return (granted, {}, 0)
+            return (pathGrant.ok && pathGrant.writable, {}, 0)
         case .airlift:
             return (false, {}, 0)
         }

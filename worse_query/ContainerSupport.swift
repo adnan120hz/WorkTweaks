@@ -505,6 +505,97 @@ func wtWqScanContainers(root: String, logTag: String) -> [WTScannedContainer] {
     return scanned
 }
 
+/// Identifier read under an already-consumed grant (no grant
+/// of its own): containermanager xattr, then metadata plist
+/// MCMMetadataIdentifier (both names), then the sole
+/// <bundleID>.plist in Library/Preferences. Same evidence
+/// order as wtContainerIdentifier, minus the worse_query
+/// grant — the BlobSwap+hotd0g scan grants per container
+/// itself and must not depend on the wq escape.
+private func wtIdentifierUnderGrant(atPath path: String) -> String? {
+    var buf = [CChar](repeating: 0, count: 512)
+    if getxattr(path, "com.apple.containermanager.identifier", &buf, 511, 0, 0) > 0 {
+        return String(cString: buf)
+    }
+    for name in [".com.apple.mobile_container_manager.metadata.plist",
+                 "com.apple.mobile_container_manager.metadata.plist"] {
+        let filePath = (path as NSString).appendingPathComponent(name)
+        if let data = try? Data(contentsOf: URL(fileURLWithPath: filePath)),
+           let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
+           let dict = plist as? [String: Any],
+           let identifier = dict["MCMMetadataIdentifier"] as? String,
+           !identifier.isEmpty {
+            return identifier
+        }
+    }
+    let preferencesPath = (path as NSString).appendingPathComponent("Library/Preferences")
+    if let names = try? FileManager.default.contentsOfDirectory(atPath: preferencesPath) {
+        let candidates = names.compactMap { name -> String? in
+            guard name.hasSuffix(".plist"), !name.hasPrefix(".") else { return nil }
+            let base = String(name.dropLast(".plist".count))
+            guard base.contains("."),
+                  !base.hasPrefix("com.apple."),
+                  !base.hasPrefix("group.") else { return nil }
+            return base
+        }
+        if candidates.count == 1 { return candidates.first }
+    }
+    return nil
+}
+
+/// The BlobSwap+hotd0g container scan (user order
+/// 2026-12-13, replacing the wq/Normal scan for WorkFile).
+///
+/// Enumeration: the hotd0g inode sweep already names hidden
+/// paths (device Log: 31402 paths, 2459 under other apps'
+/// data containers); direct children of `root` are derived
+/// from those paths, so no grant on the containers root is
+/// needed — that root grant is exactly what BlobSwap was
+/// refused (bootstrap NSPOSIXErrorDomain 1).
+///
+/// Identification, per container, for ALL apps: hotd0g fid
+/// grant on the container itself (proven read-write on
+/// device for Library/SpringBoard), then identifier read
+/// under that grant; if fid is refused or names nothing,
+/// BlobSwap grant on that one container (never the root)
+/// and read again. A container neither route identifies
+/// stays identifier=nil — listed honestly, never guessed
+/// from its UUID folder name.
+///
+/// Blocks (sweep once + one grant attempt per container);
+/// background queue only.
+func wtHotd0gScanContainers(root: String, logTag: String) -> [WTScannedContainer] {
+    let canonicalRoot = canonicalScanPath(root)
+    _ = WTHotd0g.connect()
+    let paths = WTHotd0g.sweepPaths(under: canonicalRoot)
+    var children = Set<String>()
+    for path in paths {
+        let rest = String(path.dropFirst(canonicalRoot.count + 1))
+        guard let first = rest.split(separator: "/").first, !first.isEmpty else { continue }
+        children.insert(canonicalRoot + "/" + String(first))
+    }
+    let sorted = children.sorted()
+    print("\(logTag) hotd0g scan of \(canonicalRoot): \(paths.count) sweep path(s) -> \(sorted.count) container(s)")
+    var scanned: [WTScannedContainer] = []
+    var viaFid = 0, viaBlobSwap = 0, unidentified = 0
+    for child in sorted {
+        var identifier: String?
+        let fid = WTHotd0g.grantViaFid(path: child)
+        if fid.ok {
+            identifier = wtIdentifierUnderGrant(atPath: child)
+            if identifier != nil { viaFid += 1 }
+        }
+        if identifier == nil, WFBlobSwap.grantBlocking(path: child) {
+            identifier = wtIdentifierUnderGrant(atPath: child)
+            if identifier != nil { viaBlobSwap += 1 }
+        }
+        if identifier == nil { unidentified += 1 }
+        scanned.append(WTScannedContainer(path: child, identifier: identifier))
+    }
+    print("\(logTag) hotd0g scan \(canonicalRoot): \(sorted.count) container(s), identified fid=\(viaFid) blobswap=\(viaBlobSwap) unidentified=\(unidentified)")
+    return scanned
+}
+
 /// Human-friendly byte size for container/file rows.
 func wtFormatSize(_ bytes: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
@@ -538,8 +629,8 @@ func wtInstalledApps() -> [WTInstalledApp] {
         // list still shows bundle IDs, never UUID folders.
         // Display name is the bundle ID here; the scan has
         // no localized name to offer and none is invented.
-        print("[containers] installed-app list: official list empty — falling back to the wq container scan")
-        let scanned = wtWqScanContainers(
+        print("[containers] installed-app list: official list empty — falling back to the BlobSwap+hotd0g container scan")
+        let scanned = wtHotd0gScanContainers(
             root: "/private/var/mobile/Containers/Data/Application",
             logTag: "[AppData][WorkFile]")
         var seen = Set<String>()
@@ -550,7 +641,7 @@ func wtInstalledApps() -> [WTInstalledApp] {
             apps.append(WTInstalledApp(bundleID: bundleID, name: bundleID, containerPath: container.path))
         }
         apps.sort { $0.bundleID.localizedCaseInsensitiveCompare($1.bundleID) == .orderedAscending }
-        print("[containers] installed apps via wq scan: \(apps.count) listed by bundle ID")
+        print("[containers] installed apps via hotd0g scan: \(apps.count) listed by bundle ID")
         return apps
     }
     var apps: [WTInstalledApp] = []

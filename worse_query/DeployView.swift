@@ -990,7 +990,7 @@ struct DeployPreviewSection: View {
             detail = wtLang.tr("Uses the sandbox escape (worse_query) to write files directly. No pairing file or VPN needed.")
         case .workFile:
             title = wtLang.tr("WorkFile Deploy")
-            range = "Bundle ID (wq container scan)"
+            range = "Bundle ID (BlobSwap + hotd0g scan)"
             detail = wtLang.tr("Direct deploy only — no browsing. Scans containers with the worse_query system (pathleak + bundle ID identifier), then deploys straight to the target. No pairing file or VPN needed. If it fails, try Normal or Airlift.")
         case .airlift:
             title = wtLang.tr("Deploy via Airlift")

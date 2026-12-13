@@ -140,6 +140,12 @@ enum WTHotd0g {
         }
     }
 
+    /// All sweep-named paths under a root (canonical /private
+    /// spelling). First call runs the inode sweep via the shim.
+    static func sweepPaths(under root: String) -> [String] {
+        (hd_container_paths(root) as? [String]) ?? []
+    }
+
     static func identity() -> [AnyHashable: Any] {
         dict(hd_identity())
     }
