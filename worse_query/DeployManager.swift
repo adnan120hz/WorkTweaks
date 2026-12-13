@@ -917,19 +917,16 @@ final class DeployManager: ObservableObject {
             return WorkFileScanResult(path: path, failure: nil)
         }
 
-        // Stage 2: the worse_query (wq files) system, the
-        // same scan App Data Normal runs — pathleak
-        // enumeration of each root plus per-container
-        // identifier read (xattr first, metadata plist
-        // fallback), via wtHotd0gScanContainers. This replaces
-        // the BlobSwap root grant + metadata scan, which
-        // the 2026-12-13 device Log showed refused at the
-        // root (bootstrap resolve NSPOSIXErrorDomain 1)
-        // while the wq scan identified containers on the
-        // same device. Exact match wins across all roots;
-        // the ONE team-suffixed identifier also resolves;
+        // Stage 2: BlobSwap+hotd0g scan via
+        // wtHotd0gScanContainers — sweep enumeration,
+        // bundle ID identified from sweep path names inside
+        // each container (no grant; device build 6b0aaa95:
+        // fid=0/214 Application, BlobSwap bootstrap always
+        // denied), fid/BlobSwap grant fallback with circuit
+        // breaker. Exact match wins across all roots; the
+        // ONE team-suffixed identifier also resolves;
         // several refuse to guess.
-        print("[Deploy][WorkFile] app-list lookup missed for \(identifier) — falling back to the BlobSwap+hotd0g container scan (inode sweep + per-container grant)")
+        print("[Deploy][WorkFile] app-list lookup missed for \(identifier) — falling back to the BlobSwap+hotd0g container scan (sweep-path identification, fid/BlobSwap fallback)")
         let roots = containerRoots(forScope: scope)
         var totalListed = 0
         var totalIdentified = 0

@@ -543,6 +543,128 @@ private func wtIdentifierUnderGrant(atPath path: String) -> String? {
     return nil
 }
 
+/// Strict bundle-ID shape for sweep-path candidates:
+/// dot-separated labels of letters/digits/hyphens, at
+/// least two labels, first label alphabetic, no label
+/// starting or ending with a hyphen. File extensions and
+/// system domains never qualify.
+private func wtIsBundleIDShaped(_ value: String) -> Bool {
+    let labels = value.split(separator: ".", omittingEmptySubsequences: false)
+    guard labels.count >= 2 else { return false }
+    let rejectedLast: Set<String> = ["plist", "db", "sqlite", "sqlite3", "json",
+                                     "xml", "log", "txt", "dat", "bin", "cookies",
+                                     "binarycookies", "storedata", "app", "appex"]
+    if let last = labels.last, rejectedLast.contains(last.lowercased()) {
+        return false
+    }
+    for (index, label) in labels.enumerated() {
+        guard !label.isEmpty, !label.hasPrefix("-"), !label.hasSuffix("-") else { return false }
+        for character in label {
+            guard character.isLetter || character.isNumber || character == "-" else { return false }
+            if index == 0, character.isNumber { return false }
+        }
+    }
+    return true
+}
+
+/// Identifier from the sweep path NAMES inside one
+/// container — no grant at all. The hotd0g inode sweep
+/// already names paths inside every container (device Log
+/// 2026-12-13 build 6b0aaa95: 214 Application containers
+/// enumerated), and an app's own bundle ID is written into
+/// its container layout by the system:
+///
+///   Library/Preferences/<bundleID>.plist        (weight 5)
+///   Library/Caches/<bundleID>/…                 (weight 4)
+///   Library/HTTPStorages/<bundleID>/…           (weight 4)
+///   Library/Application Support/<bundleID>/…    (weight 3)
+///   Library/WebKit/<bundleID>/…                 (weight 3)
+///   Library/SplashBoard/Snapshots/<bundleID>…   (weight 3)
+///   Library/Preferences/ByHost/<bundleID>.…     (weight 2)
+///   any other bundle-ID-shaped component        (weight 1)
+///
+/// com.apple.* is system noise and never a candidate.
+/// group.* counts only in AppGroup containers (there it IS
+/// the identifier). Candidates are scored; extension IDs
+/// (<bundleID>.widget) fold into their parent candidate.
+/// One dominant candidate wins; a tie or a weak-only
+/// signal stays nil — ambiguous is reported, never guessed.
+private func wtIdentifierFromSweepPaths(_ relativePaths: [String],
+                                        allowGroupID: Bool) -> String? {
+    var scores: [String: Int] = [:]
+    func add(_ raw: String, weight: Int) {
+        var candidate = raw
+        if candidate.hasSuffix(".plist") {
+            candidate = String(candidate.dropLast(".plist".count))
+        }
+        // SplashBoard snapshot dirs: "<bundleID> - {DEFAULT GROUP}"
+        if let range = candidate.range(of: " - {") {
+            candidate = String(candidate[..<range.lowerBound])
+        }
+        guard wtIsBundleIDShaped(candidate),
+              !candidate.hasPrefix("com.apple.") else { return }
+        if candidate.hasPrefix("group."), !allowGroupID { return }
+        scores[candidate, default: 0] += weight
+    }
+    for relativePath in relativePaths {
+        let parts = relativePath.split(separator: "/").map(String.init)
+        guard parts.count >= 2 else { continue }
+        if parts.count >= 3, parts[0] == "Library" {
+            switch parts[1] {
+            case "Preferences":
+                if parts[2] == "ByHost", parts.count >= 4 {
+                    // <bundleID>.<hostUUID>.plist
+                    let name = parts[3].hasSuffix(".plist")
+                        ? String(parts[3].dropLast(".plist".count)) : parts[3]
+                    let labels = name.split(separator: ".")
+                    if labels.count >= 3 {
+                        add(labels.dropLast().joined(separator: "."), weight: 2)
+                    }
+                } else {
+                    add(parts[2], weight: 5)
+                }
+                continue
+            case "Caches", "HTTPStorages":
+                add(parts[2], weight: 4)
+                continue
+            case "Application Support", "WebKit":
+                add(parts[2], weight: 3)
+                continue
+            case "SplashBoard":
+                if parts.count >= 4, parts[2] == "Snapshots" {
+                    add(parts[3], weight: 3)
+                    continue
+                }
+            default:
+                break
+            }
+        }
+        // Weak generic signal: any bundle-ID-shaped
+        // component below the container root.
+        for part in parts.dropFirst() {
+            add(part, weight: 1)
+        }
+    }
+    guard !scores.isEmpty else { return nil }
+    // Fold extension IDs into a parent candidate that is
+    // also present (<bundleID>.widget -> <bundleID>).
+    for candidate in Array(scores.keys) {
+        let parents = scores.keys.filter {
+            $0 != candidate && candidate.hasPrefix($0 + ".")
+        }
+        if let parent = parents.max(by: { $0.count < $1.count }) {
+            scores[parent, default: 0] += scores[candidate] ?? 0
+            scores[candidate] = nil
+        }
+    }
+    let ranked = scores.sorted { $0.value > $1.value }
+    guard let top = ranked.first, top.value >= 3 else { return nil }
+    if ranked.count > 1, ranked[1].value >= top.value {
+        return nil // ambiguous — honest nil
+    }
+    return top.key
+}
+
 /// The BlobSwap+hotd0g container scan (user order
 /// 2026-12-13, replacing the wq/Normal scan for WorkFile).
 ///
@@ -553,46 +675,74 @@ private func wtIdentifierUnderGrant(atPath path: String) -> String? {
 /// needed — that root grant is exactly what BlobSwap was
 /// refused (bootstrap NSPOSIXErrorDomain 1).
 ///
-/// Identification, per container, for ALL apps: hotd0g fid
-/// grant on the container itself (proven read-write on
-/// device for Library/SpringBoard), then identifier read
-/// under that grant; if fid is refused or names nothing,
-/// BlobSwap grant on that one container (never the root)
-/// and read again. A container neither route identifies
-/// stays identifier=nil — listed honestly, never guessed
-/// from its UUID folder name.
+/// Identification, per container, for ALL apps, in order:
+/// 1. sweep-path names (wtIdentifierFromSweepPaths) — no
+///    grant; device Log build 6b0aaa95 showed fid grants on
+///    Application containers refused (fid=0 of 214) and
+///    BlobSwap bootstrap failing on every container, while
+///    the sweep itself already names the paths inside.
+/// 2. hotd0g fid grant on the container + identifier read
+///    under it (proven on AppGroup: fid=99 of 99).
+/// 3. BlobSwap grant on that one container + read again,
+///    with a circuit breaker: the first denied bootstrap
+///    stops BlobSwap attempts for the rest of the scan
+///    instead of spamming the Log 214 times.
+/// A container no route identifies stays identifier=nil —
+/// listed honestly, never guessed from its UUID folder.
 ///
-/// Blocks (sweep once + one grant attempt per container);
-/// background queue only.
+/// Blocks (sweep once + grant attempts only for containers
+/// the sweep names could not identify); background only.
 func wtHotd0gScanContainers(root: String, logTag: String) -> [WTScannedContainer] {
     let canonicalRoot = canonicalScanPath(root)
     _ = WTHotd0g.connect()
     let paths = WTHotd0g.sweepPaths(under: canonicalRoot)
-    var children = Set<String>()
+    var relativeByChild: [String: [String]] = [:]
     for path in paths {
         let rest = String(path.dropFirst(canonicalRoot.count + 1))
-        guard let first = rest.split(separator: "/").first, !first.isEmpty else { continue }
-        children.insert(canonicalRoot + "/" + String(first))
+        let parts = rest.split(separator: "/", maxSplits: 1)
+        guard let first = parts.first, !first.isEmpty else { continue }
+        let child = canonicalRoot + "/" + String(first)
+        if parts.count > 1 {
+            relativeByChild[child, default: []].append(String(parts[1]))
+        } else if relativeByChild[child] == nil {
+            relativeByChild[child] = []
+        }
     }
-    let sorted = children.sorted()
+    let sorted = relativeByChild.keys.sorted()
+    let allowGroupID = canonicalRoot.contains("/Shared/AppGroup")
     print("\(logTag) hotd0g scan of \(canonicalRoot): \(paths.count) sweep path(s) -> \(sorted.count) container(s)")
     var scanned: [WTScannedContainer] = []
-    var viaFid = 0, viaBlobSwap = 0, unidentified = 0
+    var viaSweepPath = 0, viaFid = 0, viaBlobSwap = 0, unidentified = 0
+    var blobSwapBroken = false
     for child in sorted {
-        var identifier: String?
-        let fid = WTHotd0g.grantViaFid(path: child)
-        if fid.ok {
-            identifier = wtIdentifierUnderGrant(atPath: child)
-            if identifier != nil { viaFid += 1 }
+        var identifier = wtIdentifierFromSweepPaths(relativeByChild[child] ?? [],
+                                                    allowGroupID: allowGroupID)
+        if identifier != nil {
+            viaSweepPath += 1
+        } else {
+            let fid = WTHotd0g.grantViaFid(path: child)
+            if fid.ok {
+                identifier = wtIdentifierUnderGrant(atPath: child)
+                if identifier != nil { viaFid += 1 }
+            }
         }
-        if identifier == nil, WFBlobSwap.grantBlocking(path: child) {
-            identifier = wtIdentifierUnderGrant(atPath: child)
-            if identifier != nil { viaBlobSwap += 1 }
+        if identifier == nil, !blobSwapBroken {
+            switch WFBlobSwap.grantBlockingDetailed(path: child) {
+            case .granted:
+                identifier = wtIdentifierUnderGrant(atPath: child)
+                if identifier != nil { viaBlobSwap += 1 }
+            case .denied, .unsupportedPath:
+                // Bootstrap refused (device: every time).
+                // One failure is the answer for this scan —
+                // do not retry it per container.
+                blobSwapBroken = true
+                print("\(logTag) BlobSwap bootstrap denied — circuit breaker on, skipping BlobSwap for the rest of this scan")
+            }
         }
         if identifier == nil { unidentified += 1 }
         scanned.append(WTScannedContainer(path: child, identifier: identifier))
     }
-    print("\(logTag) hotd0g scan \(canonicalRoot): \(sorted.count) container(s), identified fid=\(viaFid) blobswap=\(viaBlobSwap) unidentified=\(unidentified)")
+    print("\(logTag) hotd0g scan \(canonicalRoot): \(sorted.count) container(s), identified sweep-path=\(viaSweepPath) fid=\(viaFid) blobswap=\(viaBlobSwap) unidentified=\(unidentified)")
     return scanned
 }
 
