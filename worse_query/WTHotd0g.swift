@@ -152,21 +152,33 @@ enum WTHotd0g {
     /// Deep sweep: every inode up to a fresh-file baseline
     /// (32.7M on the 2026-12-13 device), keeping only paths
     /// under `root`, so Library/Preferences/<bundleID>.plist
-    /// inside each container is named too. The user allowed
-    /// ~3 minutes for a complete scan; `maxSeconds` is that
-    /// budget and completeness wins over speed. Progress
-    /// fires about every 2s (fraction, tried, cap, matched,
-    /// elapsed) for UI + Log. A complete result is cached
-    /// in the shim per prefix for the process, so App Data
-    /// and Deploy share one sweep. Blocks; background only.
+    /// inside each container is named too. NO time limit
+    /// (user order 2026-12-13: the 175s budget cut his scan
+    /// at 193 of ~300 containers; duration depends on how
+    /// many apps the iPhone has, ~6-7 minutes on his, and
+    /// that is fine — it just needs scanning time).
+    /// `maxSeconds` <= 0 = unlimited. Progress fires about
+    /// every 2s (fraction, tried, cap, matched, elapsed)
+    /// for UI + Log so it never looks hung. `shouldStop`,
+    /// when given, is asked about every 2s with the paths
+    /// collected so far; returning true stops the sweep
+    /// immediately (target bundle ID already identified).
+    /// A complete result is cached in the shim per prefix
+    /// for the process, so App Data and Deploy share one
+    /// sweep; an early-stopped partial is not cached.
+    /// Blocks; background only.
     static func deepSweepPaths(
-        under root: String, maxSeconds: Double = 175,
-        progress: ((Double, UInt64, UInt64, UInt64, Double) -> Void)? = nil
+        under root: String, maxSeconds: Double = 0,
+        progress: ((Double, UInt64, UInt64, UInt64, Double) -> Void)? = nil,
+        shouldStop: (([String]) -> Bool)? = nil
     ) -> [String] {
-        let paths = hd_deep_container_paths(root, maxSeconds) {
+        let paths = hd_deep_container_paths(root, maxSeconds, {
             fraction, tried, cap, matched, elapsed in
             progress?(fraction, tried, cap, matched, elapsed)
-        }
+        }, { snapshot in
+            guard let shouldStop else { return false }
+            return shouldStop((snapshot as? [String]) ?? [])
+        })
         return (paths as? [String]) ?? []
     }
 

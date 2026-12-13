@@ -700,15 +700,29 @@ private func wtIdentifierFromSweepPaths(_ relativePaths: [String],
 /// 1.2M and named only ~11 paths per Application
 /// container on device (sweep-path identification = 1 of
 /// 214). The deep sweep covers the full inode range up
-/// to a fresh-file baseline (32.7M there) within the
-/// ~3-minute budget the user allowed, so the
+/// to a fresh-file baseline (32.7M there), so the
 /// Library/Preferences/<bundleID>.plist inside each
 /// container is named and identification can complete.
+/// NO time limit (user order 2026-12-13: the 175s budget
+/// cut his scan at 193 of ~300 containers; how long it
+/// takes depends on how many apps the iPhone has, ~6-7
+/// minutes on his, and that is fine — it just needs
+/// scanning time, with progress so it never looks hung).
 /// One sweep of the Containers parent serves both the
-/// Application and AppGroup roots from the shim cache —
-/// never two 3-minute sweeps back to back.
+/// Application and AppGroup roots from the shim cache.
+///
+/// `targetBundleID` (Deploy): checked against the paths
+/// collected so far about every 2 seconds; the moment a
+/// container under `root` is identified as the target,
+/// the sweep stops and identification finishes from what
+/// was collected — no waiting for the full scan. If the
+/// target never appears, the scan runs to completion.
+/// Without a target (App Data list) it always scans to
+/// completion. An early-stopped partial is never cached
+/// as a complete sweep (shim guarantee).
 func wtHotd0gScanContainers(
     root: String, logTag: String,
+    targetBundleID: String? = nil,
     progress: ((Double, UInt64, UInt64, UInt64, Double) -> Void)? = nil
 ) -> [WTScannedContainer] {
     let canonicalRoot = canonicalScanPath(root)
@@ -716,9 +730,42 @@ func wtHotd0gScanContainers(
     let deepRoot = canonicalRoot.contains("/Containers/")
         ? "/private/var/mobile/Containers"
         : canonicalRoot
-    let deepPaths = WTHotd0g.deepSweepPaths(under: deepRoot,
-                                            maxSeconds: 175,
-                                            progress: progress)
+    let allowGroupID = canonicalRoot.contains("/Shared/AppGroup")
+    // Early-stop check, run by the shim about every 2s on
+    // the paths collected so far: only containers whose
+    // paths mention the target at all are grouped and
+    // identified (cheap), and the same weighted voting as
+    // the final identification decides — an exact target
+    // identification stops the sweep immediately.
+    var targetFoundEarly = false
+    let deepPaths = WTHotd0g.deepSweepPaths(
+        under: deepRoot, progress: progress,
+        shouldStop: targetBundleID.map { target in
+            { (snapshot: [String]) -> Bool in
+                var relativeByChild: [String: [String]] = [:]
+                for path in snapshot where path.contains(target) {
+                    guard path.hasPrefix(canonicalRoot + "/") else { continue }
+                    let rest = String(path.dropFirst(canonicalRoot.count + 1))
+                    let parts = rest.split(separator: "/", maxSplits: 1)
+                    guard let first = parts.first, !first.isEmpty,
+                          parts.count > 1 else { continue }
+                    relativeByChild[String(first), default: []]
+                        .append(String(parts[1]))
+                }
+                for (_, relative) in relativeByChild {
+                    if wtIdentifierFromSweepPaths(relative,
+                                                  allowGroupID: allowGroupID) == target {
+                        targetFoundEarly = true
+                        print("\(logTag) target \(target) identified mid-scan — stopping the sweep early")
+                        return true
+                    }
+                }
+                return false
+            }
+        })
+    if targetFoundEarly {
+        print("\(logTag) sweep stopped early with target \(targetBundleID ?? "") found; identifying from \(deepPaths.count) collected path(s)")
+    }
     let paths = deepPaths.filter { $0.hasPrefix(canonicalRoot + "/") }
     // Diagnostics: what shape the named paths actually
     // have — depth histogram + first samples, so a device
@@ -749,16 +796,30 @@ func wtHotd0gScanContainers(
         }
     }
     let sorted = relativeByChild.keys.sorted()
-    let allowGroupID = canonicalRoot.contains("/Shared/AppGroup")
     print("\(logTag) hotd0g scan of \(canonicalRoot): \(paths.count) sweep path(s) -> \(sorted.count) container(s)")
     var scanned: [WTScannedContainer] = []
     var viaSweepPath = 0, viaFid = 0, viaBlobSwap = 0, unidentified = 0
     var blobSwapBroken = false
+    // Deploy only needs its target: if the sweep names
+    // already identified it, skip the per-container grant
+    // fallback for everyone else instead of spending
+    // minutes granting containers nobody asked about.
+    let targetSweepIdentified = targetBundleID.map { target in
+        sorted.contains {
+            wtIdentifierFromSweepPaths(relativeByChild[$0] ?? [],
+                                       allowGroupID: allowGroupID) == target
+        }
+    } ?? false
+    if targetSweepIdentified {
+        print("\(logTag) target \(targetBundleID ?? "") already identified from sweep paths — skipping grant fallback for other containers")
+    }
     for child in sorted {
         var identifier = wtIdentifierFromSweepPaths(relativeByChild[child] ?? [],
                                                     allowGroupID: allowGroupID)
         if identifier != nil {
             viaSweepPath += 1
+        } else if targetSweepIdentified {
+            // Left unidentified on purpose (see above).
         } else {
             let fid = WTHotd0g.grantViaFid(path: child)
             if fid.ok {

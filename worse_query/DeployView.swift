@@ -716,7 +716,7 @@ struct DeployPreviewSection: View {
                                     Text(wtLang.tr("Resolving the target container…"))
                                         .font(.subheadline)
                                     Text(method == .workFile
-                                        ? "Scanning all containers (BlobSwap + hotd0g) — a complete scan can take up to ~3 minutes. / Memindai semua container (BlobSwap + hotd0g) — scan lengkap bisa sampai ~3 menit."
+                                        ? "Scanning all containers (BlobSwap + hotd0g). This scan takes a long time and depends on how many apps are on your iPhone — it only needs scanning time, and it stops as soon as the target app is found. / Memindai semua container (BlobSwap + hotd0g). Scan ini memang lama dan menyesuaikan dengan jumlah aplikasi di iPhone kamu — ini hanya butuh waktu untuk scanning, dan berhenti begitu aplikasi target ketemu."
                                         : (package.scope == "Application" ? appDataManager.scanPhase : wtLang.tr("Enumerating containers with pathleak — this can take a while.")))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)

@@ -48,15 +48,24 @@ NSArray<NSString *> *hd_container_paths(NSString *prefix); // sweep paths under 
 /// `prefix`. The shallow sweep above stops at inode 1.2M;
 /// on the 2026-12-13 device a fresh file's inode was
 /// 32.7M, so container contents (Preferences plists etc.)
-/// were never tried. Budget is the caller's (user allowed
-/// ~3 minutes); progress fires about every 2s with
-/// fraction/tried/cap/matched/elapsed. A complete result
-/// is cached per prefix for the process; a deadline-cut
-/// partial result is returned but not cached.
+/// were never tried. NO time limit (user order 2026-12-13:
+/// the 175s budget cut the scan at 193 of ~300 containers;
+/// duration depends on how many apps the iPhone has, ~6-7
+/// minutes on his). `maxSeconds` <= 0 means unlimited; a
+/// positive value is only a caller safety bound. Progress
+/// fires about every 2s with fraction/tried/cap/matched/
+/// elapsed so the UI never looks hung. `shouldStop`, when
+/// given, is called about every 2s with a snapshot of the
+/// paths collected so far; returning YES stops the sweep
+/// early (target bundle ID already identified — no need to
+/// scan the rest). A complete result is cached per prefix
+/// for the process; an early-stopped or deadline-cut
+/// partial result is returned but NOT cached as complete.
 NSArray<NSString *> *hd_deep_container_paths(
     NSString *prefix, double maxSeconds,
     void (^progress)(double fraction, unsigned long long tried,
                      unsigned long long cap, unsigned long long matched,
-                     double elapsed));
+                     double elapsed),
+    BOOL (^shouldStop)(NSArray<NSString *> *pathsSoFar));
 
 #endif /* Hotd0gShim_h */

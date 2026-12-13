@@ -330,7 +330,7 @@ struct AppDataWorkFileView: View {
                     if !loaded {
                         VStack(alignment: .leading, spacing: 6) {
                             ProgressView()
-                            Text("Scanning all containers (BlobSwap + hotd0g) — a complete scan can take up to ~3 minutes. / Memindai semua container (BlobSwap + hotd0g) — scan lengkap bisa sampai ~3 menit.")
+                            Text("Scanning all containers (BlobSwap + hotd0g). This scan takes a long time and depends on how many apps are on your iPhone — it only needs scanning time, please wait until it finishes. / Memindai semua container (BlobSwap + hotd0g). Scan ini memang lama dan menyesuaikan dengan jumlah aplikasi di iPhone kamu — ini hanya butuh waktu untuk scanning, tunggu sampai selesai ya.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)

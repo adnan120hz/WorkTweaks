@@ -945,7 +945,13 @@ final class DeployManager: ObservableObject {
         var totalIdentified = 0
         var prefixed: [String] = []
         for root in roots {
+            // Target passed in: the sweep stops the moment
+            // this bundle ID's container is identified
+            // mid-scan (user order 2026-12-13 — no time
+            // limit, but also no waiting for the full scan
+            // once the target is found).
             let scanned = wtHotd0gScanContainers(root: root, logTag: "[Deploy][WorkFile]",
+                                                 targetBundleID: identifier,
                                                  progress: progress)
             totalListed += scanned.count
             for container in scanned {

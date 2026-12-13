@@ -36,6 +36,7 @@
 #import <string.h>
 #import <stdatomic.h>
 #import <time.h>
+#import <float.h>
 
 extern int64_t sandbox_extension_consume(const char *token);
 extern int sandbox_extension_release(int64_t handle);
@@ -1096,13 +1097,21 @@ NSArray<NSString *> *hd_container_paths(NSString *prefix) {
 /// fsgetpath syscall + a C strncmp on the returned buffer;
 /// an NSString is allocated only for a prefix match, and
 /// there is no lstat. Workers pull 256K-inode chunks from
-/// an atomic counter. The user allowed ~3 minutes for a
-/// complete scan, so the caller passes that budget;
-/// progress + a Log line fire about every 2 seconds so
-/// neither the UI nor the Log looks hung. A complete
-/// result is cached per prefix (App Data and Deploy share
-/// one sweep per process); a deadline-cut partial result
-/// is returned honestly and NOT cached.
+/// an atomic counter. NO time limit (user order
+/// 2026-12-13: the 175s budget cut his scan at 193 of
+/// ~300 containers; how long it takes depends on how
+/// many apps the iPhone has, ~6-7 minutes on his, and
+/// that is fine — it just needs scanning time). Progress
+/// + a Log line fire about every 2 seconds so neither
+/// the UI nor the Log looks hung. When the caller passes
+/// shouldStop (Deploy looking for one bundle ID), it is
+/// asked about every 2 seconds with the paths collected
+/// so far and the sweep stops the moment the target
+/// container is identified — no waiting for the rest.
+/// A complete result is cached per prefix (App Data and
+/// Deploy share one sweep per process); an early-stopped
+/// or deadline-cut partial result is returned honestly
+/// and NOT cached as complete.
 static NSMutableDictionary<NSString *, NSArray<NSString *> *> *gDeepCache = nil;
 static NSMutableDictionary<NSString *, NSNumber *> *gDeepInoOf = nil;
 // Sweep state is global (blocks cannot capture _Atomic by
@@ -1113,6 +1122,7 @@ static _Atomic unsigned long long gDeepNextChunk;
 static _Atomic unsigned long long gDeepTried;
 static _Atomic unsigned long long gDeepMatched;
 static _Atomic int gDeepStop;
+static _Atomic int gDeepStopReason; // 0 none, 1 deadline, 2 early (target found)
 
 static NSLock *DeepRunLock(void) {
     static NSLock *lock;
@@ -1131,7 +1141,8 @@ static NSLock *DeepLock(void) {
 NSArray<NSString *> *hd_deep_container_paths(
     NSString *prefix, double maxSeconds,
     void (^progress)(double, unsigned long long, unsigned long long,
-                     unsigned long long, double)) {
+                     unsigned long long, double),
+    BOOL (^shouldStop)(NSArray<NSString *> *)) {
     NSString *p = prefix;
     if (![p hasPrefix:@"/private"]) p = [@"/private" stringByAppendingString:p];
     if (![p hasSuffix:@"/"]) p = [p stringByAppendingString:@"/"];
@@ -1178,38 +1189,45 @@ NSArray<NSString *> *hd_deep_container_paths(
         unlink(tmp.fileSystemRepresentation);
     }
     if (!cap) {
-        // No baseline: fall back to a generous fixed cap;
-        // the deadline still bounds the scan.
+        // No baseline: fall back to a generous fixed cap.
         cap = 40000000ULL;
         L(@"deep sweep: no baseline inode, using fixed cap %llu", cap);
     }
-    if (maxSeconds <= 0) maxSeconds = 175;
+    // maxSeconds <= 0 = no time limit at all (the normal
+    // path). A positive value is only a caller safety
+    // bound; nothing passes one today.
 
     char *prefixC = strdup(p.UTF8String);
     size_t prefixLen = strlen(prefixC);
     struct timespec t0;
     clock_gettime(CLOCK_MONOTONIC, &t0);
-    double deadline = maxSeconds;
+    double deadline = maxSeconds > 0 ? maxSeconds : DBL_MAX;
 
     atomic_store(&gDeepNextChunk, 1);
     atomic_store(&gDeepTried, 0);
     atomic_store(&gDeepMatched, 0);
     atomic_store(&gDeepStop, 0);
+    atomic_store(&gDeepStopReason, 0);
     const unsigned long long chunkSize = 262144;
 
     NSUInteger workers = NSProcessInfo.processInfo.activeProcessorCount;
     if (workers < 2) workers = 2;
     if (workers > 6) workers = 6;
-    L(@"deep sweep %@: inodes 1...%llu, %lu workers, budget %.0fs",
-      p, cap, (unsigned long)workers, maxSeconds);
+    L(@"deep sweep %@: inodes 1...%llu, %lu workers, %@",
+      p, cap, (unsigned long)workers,
+      maxSeconds > 0
+          ? [NSString stringWithFormat:@"safety bound %.0fs", maxSeconds]
+          : @"no time limit (runs until done or target found)");
 
     NSMutableArray<NSMutableArray<NSString *> *> *perWorker =
         [NSMutableArray array];
     NSMutableArray<NSMutableDictionary<NSString *, NSNumber *> *> *perWorkerIno =
         [NSMutableArray array];
+    NSMutableArray<NSLock *> *perWorkerLock = [NSMutableArray array];
     for (NSUInteger i = 0; i < workers; i++) {
         [perWorker addObject:[NSMutableArray array]];
         [perWorkerIno addObject:[NSMutableDictionary dictionary]];
+        [perWorkerLock addObject:[NSLock new]];
     }
 
     dispatch_group_t group = dispatch_group_create();
@@ -1218,6 +1236,7 @@ NSArray<NSString *> *hd_deep_container_paths(
     for (NSUInteger w = 0; w < workers; w++) {
         NSMutableArray<NSString *> *mine = perWorker[w];
         NSMutableDictionary<NSString *, NSNumber *> *myIno = perWorkerIno[w];
+        NSLock *myLock = perWorkerLock[w];
         dispatch_group_async(group, queue, ^{
             char buf[PATH_MAX];
             for (;;) {
@@ -1228,6 +1247,11 @@ NSArray<NSString *> *hd_deep_container_paths(
                 unsigned long long end = start + chunkSize - 1;
                 if (end > cap) end = cap;
                 unsigned long long localTried = 0, localMatched = 0;
+                // Chunk-local matches, merged under the
+                // worker lock once per chunk, so the
+                // shouldStop snapshot never races a worker.
+                NSMutableArray<NSString *> *chunkPaths = nil;
+                NSMutableDictionary<NSString *, NSNumber *> *chunkIno = nil;
                 for (unsigned long long ino = start; ino <= end; ino++) {
                     localTried++;
                     long len = FsGetPath(buf, sizeof(buf), fsid, ino);
@@ -1237,9 +1261,19 @@ NSArray<NSString *> *hd_deep_container_paths(
                     if (strncmp(buf, prefixC, prefixLen) != 0) continue;
                     NSString *path = @(buf);
                     if (!path) continue;
-                    [mine addObject:path];
-                    myIno[path] = @(ino);
+                    if (!chunkPaths) {
+                        chunkPaths = [NSMutableArray array];
+                        chunkIno = [NSMutableDictionary dictionary];
+                    }
+                    [chunkPaths addObject:path];
+                    chunkIno[path] = @(ino);
                     localMatched++;
+                }
+                if (chunkPaths) {
+                    [myLock lock];
+                    [mine addObjectsFromArray:chunkPaths];
+                    [myIno addEntriesFromDictionary:chunkIno];
+                    [myLock unlock];
                 }
                 atomic_fetch_add(&gDeepTried, localTried);
                 atomic_fetch_add(&gDeepMatched, localMatched);
@@ -1247,7 +1281,10 @@ NSArray<NSString *> *hd_deep_container_paths(
                 clock_gettime(CLOCK_MONOTONIC, &now);
                 double el = (now.tv_sec - t0.tv_sec) +
                             (now.tv_nsec - t0.tv_nsec) / 1e9;
-                if (el > deadline) atomic_store(&gDeepStop, 1);
+                if (el > deadline) {
+                    atomic_store(&gDeepStopReason, 1);
+                    atomic_store(&gDeepStop, 1);
+                }
             }
         });
     }
@@ -1270,7 +1307,28 @@ NSArray<NSString *> *hd_deep_container_paths(
             L(@"deep sweep %@: %llu/%llu inodes (%.1f%%), %llu matched, %.0fs elapsed",
               p, tried, cap, fraction * 100, matched, el);
         }
-        if (el > deadline + 5) atomic_store(&gDeepStop, 1);
+        if (shouldStop && !atomic_load(&gDeepStop)) {
+            // Snapshot under each worker's lock; the
+            // caller identifies containers from the path
+            // names collected so far and answers YES the
+            // moment its target bundle ID is among them.
+            NSMutableArray<NSString *> *snapshot = [NSMutableArray array];
+            for (NSUInteger w = 0; w < workers; w++) {
+                [perWorkerLock[w] lock];
+                [snapshot addObjectsFromArray:perWorker[w]];
+                [perWorkerLock[w] unlock];
+            }
+            if (shouldStop(snapshot)) {
+                atomic_store(&gDeepStopReason, 2);
+                atomic_store(&gDeepStop, 1);
+                L(@"deep sweep %@: early stop — target identified at %.1f%%, %.0fs elapsed, not scanning the rest",
+                  p, fraction * 100, el);
+            }
+        }
+        if (el > deadline + 5) {
+            atomic_store(&gDeepStopReason, 1);
+            atomic_store(&gDeepStop, 1);
+        }
     }
 
     struct timespec t1;
@@ -1297,8 +1355,11 @@ NSArray<NSString *> *hd_deep_container_paths(
     if (fraction > 1) fraction = 1;
     if (progress) progress(complete ? 1.0 : fraction, tried, cap,
                            result.count, elapsed);
+    int stopReason = atomic_load(&gDeepStopReason);
     L(@"deep sweep %@ %@: %llu/%llu inodes (%.1f%%), %lu paths, %.1fs%@",
-      p, complete ? @"complete" : @"PARTIAL (deadline)",
+      p, complete ? @"complete"
+          : (stopReason == 2 ? @"PARTIAL (early stop, target found)"
+                             : @"PARTIAL (deadline)"),
       tried, cap, fraction * 100,
       (unsigned long)result.count, elapsed,
       complete ? @", cached" : @", not cached");
