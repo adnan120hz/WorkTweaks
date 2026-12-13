@@ -402,7 +402,7 @@ final class WSRestoreEngine {
             || lower.contains("connection refused")
             || lower.contains("tunnelfailure") {
             return "the loopback VPN is off — the phone's RSD service refused the connection. " +
-                "Connect your VPN app (e.g. Local Dev VPN) so the tunnel is up, then try again."
+                "Connect Local Dev VPN, or turn on the WireGuard loopback tunnel from applejr.net, so the tunnel is up, then try again."
         }
         if lower.contains("failed to read pairing file") {
             return "no pairing file — go to Sandbox → Utilities → Get Pairing File and import one first"
@@ -458,7 +458,7 @@ enum WSRestoreRunner {
                 advice = "No pairing file saved. Go to Sandbox → Utilities → Get Pairing File and pair this iPhone first."
             case (true, false):
                 missing = "the VPN tunnel is down (the loopback VPN is off)"
-                advice = "The loopback VPN is off. Connect your VPN app (e.g. Local Dev VPN) so the tunnel is up, then try again."
+                advice = "The loopback VPN is off. Connect Local Dev VPN, or turn on the WireGuard loopback tunnel from applejr.net, so the tunnel is up, then try again."
             case (true, true):
                 missing = ""
                 advice = ""

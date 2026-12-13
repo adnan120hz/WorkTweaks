@@ -26,7 +26,17 @@ import UniformTypeIdentifiers
 /// The content types every Deploy package picker accepts:
 /// a folder, or a .zip / .deploy archive.
 private func deployPackageContentTypes() -> [UTType] {
-    var types: [UTType] = [.folder, .zip]
+    // .data is deliberate: WorkTweaks declares no
+    // CFBundleDocumentTypes / UTExportedTypeDeclarations
+    // (GENERATE_INFOPLIST_FILE), so a .deploy file has no
+    // declared UTI and Files types it as generic data —
+    // a narrow [.zip, .deploy] list greys it out in the
+    // picker, especially after a third-party signer
+    // (KSign/ESign) rewrites the bundle. PosterBoard's
+    // importer already appends .data for the same
+    // reason. Wrong files are still rejected whole by
+    // loadPackage's manifest validation.
+    var types: [UTType] = [.folder, .zip, .archive, .data]
     if let deployType = UTType(filenameExtension: "deploy", conformingTo: .data) {
         types.append(deployType)
     }

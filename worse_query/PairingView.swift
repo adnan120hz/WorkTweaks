@@ -154,6 +154,7 @@ struct PairingView: View {
                 // whole page, never the scroll.
                 .wtMenuTopDropIn()
             pairingCard
+            vpnGuideCard
             if let statusMessage {
                 Text(statusMessage)
                     .font(.caption)
@@ -172,7 +173,13 @@ struct PairingView: View {
         .onAppear { refresh() }
         .fileImporter(
             isPresented: $showPairingImporter,
-            allowedContentTypes: [.propertyList],
+            // .data too: a pairing file picked from Files
+            // is often typed as generic data (no declared
+            // document types in this app; re-signing with
+            // KSign/ESign makes it worse), which greys it
+            // out under [.propertyList] alone. The plist
+            // parse below still validates it.
+            allowedContentTypes: [.propertyList, .data],
             allowsMultipleSelection: false
         ) { result in
             importPairingFile(result: result)
@@ -213,11 +220,8 @@ struct PairingView: View {
             }
             return
         }
-        guard url.startAccessingSecurityScopedResource() else {
-            statusMessage = wtLang.tr("Could not access that file.")
-            return
-        }
-        defer { url.stopAccessingSecurityScopedResource() }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         guard let data = try? Data(contentsOf: url) else {
             statusMessage = wtLang.tr("Could not read that file.")
             return
@@ -243,7 +247,7 @@ struct PairingView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(wtLang.tr("Get Pairing File"))
                     .font(.headline)
-                Text(wtLang.tr("The pairing file is the transport Airlift uses to reach the device. Green = ready, gray = not ready. The VPN tunnel comes from your VPN app (e.g. Local Dev VPN)."))
+                Text(wtLang.tr("The pairing file is the transport Airlift uses to reach the device. Green = ready, gray = not ready. The VPN tunnel can come from Local Dev VPN, or from the WireGuard loopback config at applejr.net."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -317,6 +321,32 @@ struct PairingView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+        }
+    }
+
+    // MARK: VPN tunnel guide
+
+    /// The tunnel can come from Local Dev VPN or from the
+    /// WireGuard loopback config at applejr.net. Detection
+    /// (VPNTunnelStatus) is unchanged — either app brings
+    /// up the same utun 10.7.x.x tunnel.
+    private var vpnGuideCard: some View {
+        WTSectionCard(header: wtLang.tr("VPN Tunnel")) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(wtLang.tr("The tunnel can come from either app — use whichever works on your iPhone:"))
+                Text(wtLang.tr("Option 1 — Local Dev VPN: open the Local Dev VPN app and tap Connect."))
+                Text(wtLang.tr("Option 2 — WireGuard loopback (applejr.net): install the WireGuard app, open applejr.net and download the loopback config, import it into WireGuard, then turn that tunnel ON."))
+                Link(destination: URL(string: "https://applejr.net")!) {
+                    Text(wtLang.tr("Open applejr.net"))
+                        .font(.subheadline.weight(.semibold))
+                }
+                Text(wtLang.tr("Make sure the VPN icon shows in the status bar, then Apply right away — an idle loopback tunnel drops on its own."))
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
         }

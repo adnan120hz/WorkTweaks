@@ -57,10 +57,17 @@ struct AirliftPasscodeView: View {
         .navigationBarTitleDisplayMode(.inline)
         .fileImporter(
             isPresented: $showThemeImporter,
+            // .data included on purpose: .passthm has no
+            // declared UTI in this app (no document types
+            // in the generated Info.plist), so Files greys
+            // the theme out with a narrow type list —
+            // worse after KSign/ESign re-signing. Any file
+            // can be picked; loadPassthm validates it.
             allowedContentTypes: [
-                UTType(filenameExtension: "passthm") ?? .archive,
+                UTType(filenameExtension: "passthm", conformingTo: .data) ?? .data,
                 UTType.zip,
-                UTType.archive
+                UTType.archive,
+                UTType.data
             ],
             allowsMultipleSelection: false
         ) { result in
@@ -91,7 +98,7 @@ struct AirliftPasscodeView: View {
         }
         .fileImporter(
             isPresented: $showKeyFileImporter,
-            allowedContentTypes: [.image, .png, .jpeg, .heic],
+            allowedContentTypes: [.image, .png, .jpeg, .heic, .data],
             allowsMultipleSelection: false
         ) { result in
             guard let digit = keyPickerDigit else { return }
@@ -133,19 +140,29 @@ struct AirliftPasscodeView: View {
     // MARK: - Import
 
     private func importPassthm(result: Result<[URL], Error>) {
-        guard case .success(let urls) = result, let url = urls.first else { return }
-        // Copy into tmp while holding the security scope: the reader runs
-        // async on a background queue and the Rust extractor needs a plain path.
-        guard url.startAccessingSecurityScopedResource() else { return }
-        defer { url.stopAccessingSecurityScopedResource() }
-        let tmpURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("import_\(UUID().uuidString).passthm")
-        do {
-            try FileManager.default.copyItem(at: url, to: tmpURL)
-        } catch {
+        switch result {
+        case .failure(let error):
+            engine.errorMessage = error.localizedDescription
             return
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            // Copy into tmp while holding the security scope: the reader runs
+            // async on a background queue and the Rust extractor needs a plain
+            // path. If the scope cannot be started (some providers /
+            // re-signed installs), still try reading — never fail silently.
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let tmpURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("import_\(UUID().uuidString).passthm")
+            do {
+                let data = try Data(contentsOf: url)
+                try data.write(to: tmpURL)
+            } catch {
+                engine.errorMessage = error.localizedDescription
+                return
+            }
+            engine.loadPassthm(url: tmpURL)
         }
-        engine.loadPassthm(url: tmpURL)
     }
 
     // MARK: - Cards

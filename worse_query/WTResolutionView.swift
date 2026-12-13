@@ -27,6 +27,17 @@ import UIKit
 struct WTResolutionView: View {
     @EnvironmentObject private var lang: WTLangStore
 
+    // Custom Resolution is a Pro feature (user order
+    // 2026-12-13): locked for Free and Plus, unlimited
+    // for Pro. Restore Default stays available to
+    // everyone — removing canvas keys is the safety
+    // exit and must never be paywalled.
+    @AppStorage("wt.subscriptionTier") private var tierRaw = ""
+    @State private var showSubscriptions = false
+    private var isPro: Bool {
+        (SubscriptionTier(rawValue: tierRaw) ?? .none) == .pro
+    }
+
     @State private var loaded = false
     @State private var activePath: String?
     @State private var currentWidth: Int?
@@ -69,6 +80,8 @@ struct WTResolutionView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
+                firstAppLabel
+                if !isPro { proLockCard }
                 requirementsCard
                 warningCard
                 currentCard
@@ -79,6 +92,11 @@ struct WTResolutionView: View {
         }
         .navigationTitle(lang.tr("Change Screen Resolution"))
         .onAppear { load() }
+        .sheet(isPresented: $showSubscriptions) {
+            GetSubscriptionsView(
+                paywall: true,
+                paywallMessageKey: "Custom Resolution is a Pro feature — get Pro to unlock it.")
+        }
         .alert(lang.tr("Change Screen Resolution"),
                isPresented: Binding(get: { alert != nil },
                                     set: { if !$0 { alert = nil } })) {
@@ -94,6 +112,45 @@ struct WTResolutionView: View {
     }
 
     // MARK: - Cards
+
+    /// The first-app label, shown clearly at the top of
+    /// the resolution screen in the app language (all
+    /// 20 languages, WTLangResolutionLabel.swift).
+    private var firstAppLabel: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "crown.fill")
+                .foregroundStyle(.yellow)
+            Text(lang.tr("THE FIRST APP THAT CAN CUSTOM RESOLUTION"))
+                .font(.headline.weight(.heavy))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.yellow.opacity(0.15),
+                    in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var proLockCard: some View {
+        WTSectionCard(header: "Pro", headerIcon: "lock.fill") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(lang.tr("Custom Resolution is a Pro feature — get Pro to unlock it."))
+                    .font(.caption.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    showSubscriptions = true
+                } label: {
+                    Label(lang.tr("Get Pro"), systemImage: "crown.fill")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
 
     private var requirementsCard: some View {
         WTSectionCard(header: lang.tr("Requirements"), headerIcon: "checklist") {
@@ -166,7 +223,7 @@ struct WTResolutionView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(busy)
+                    .disabled(busy || !isPro)
                     Divider().padding(.leading, 14)
                 }
             }
@@ -202,7 +259,7 @@ struct WTResolutionView: View {
                         .padding(.vertical, 12)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(busy || parsedSize == nil)
+                .disabled(busy || !isPro || parsedSize == nil)
                 Button(role: .destructive) {
                     restoreDefault()
                 } label: {
@@ -372,7 +429,7 @@ struct WTResolutionView: View {
     }
 
     private func apply() {
-        guard let (w, h) = parsedSize else { return }
+        guard isPro, let (w, h) = parsedSize else { return }
         edit("apply canvas \(w)x\(h)") { dict in
             dict["canvas_width"] = w
             dict["canvas_height"] = h

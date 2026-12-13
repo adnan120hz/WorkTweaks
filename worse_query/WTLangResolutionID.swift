@@ -23,6 +23,8 @@ extension WTStrings {
         "Cancel": "Batal",
         "Apply": "Terapkan",
         "A wrong resolution can make the UI broken or the screen black. The original file is backed up, and Restore Default removes the canvas keys. Reboot after applying.": "Resolusi yang salah bisa bikin UI kacau atau layar hitam. File asli di-backup, dan Pulihkan Default menghapus key canvas. Reboot setelah menerapkan.",
+        "Custom Resolution is a Pro feature — get Pro to unlock it.": "Custom Resolution adalah fitur Pro — ambil Pro untuk membukanya.",
+        "Get Pro": "Ambil Pro",
         "Resolution written. Reboot your device immediately without respringing so the system loads it.": "Resolusi ditulis. Reboot perangkatmu segera tanpa respring supaya sistem memuatnya.",
     ]
 }

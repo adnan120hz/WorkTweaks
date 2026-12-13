@@ -96,7 +96,7 @@ struct GetSubscriptionsView: View {
     var body: some View {
         NavigationStack {
             WTGlassPage {
-                if paywall && tier == .none {
+                if paywall && (tier == .none || paywallMessageKey != nil) {
                     WTSectionCard {
                         Text(wtLang.tr(paywallMessageKey ?? "You've used your 2 free Deploy via Airlift uses — get a subscription to keep deploying."))
                             .font(.subheadline.weight(.semibold))

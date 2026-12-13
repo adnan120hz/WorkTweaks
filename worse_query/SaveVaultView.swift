@@ -270,7 +270,11 @@ struct SaveVaultView: View {
         .animation(.wtMenu, value: appData.isScanning)
         .navigationTitle(wtLang.tr("Save Vault"))
         .navigationBarTitleDisplayMode(.inline)
-        .fileImporter(isPresented: $showZipImporter, allowedContentTypes: [.zip]) { result in
+        // .data too: a backup zip from Files can be typed
+        // as generic data (no declared document types in
+        // this app), which greys it out under [.zip]
+        // alone, especially after KSign/ESign re-signing.
+        .fileImporter(isPresented: $showZipImporter, allowedContentTypes: [.zip, .archive, .data]) { result in
             switch result {
             case .success(let url):
                 // Copy into our temp dir while the security

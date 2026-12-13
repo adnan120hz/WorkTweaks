@@ -432,6 +432,8 @@ private struct FeaturesPage: View {
                 ("photo.fill", "PosterBoard", "Make lock-screen wallpapers from your photos and videos."),
                 ("shield.fill", "Splash Ad Cache Lock", "Lock ad splash-screen caches so apps open without the splash ad."),
                 ("menubar.rectangle", "Status Bar", "Custom carrier, clock, bars and hidden icons — requires iCloud Drive Sync ON and a paid developer certificate."),
+                ("display", "Custom Resolution (Pro)", "THE FIRST APP THAT CAN CUSTOM RESOLUTION — change the virtual screen resolution, Pro feature."),
+                ("person.badge.key", "Buy A Certificate", "Buy a paid developer certificate for Status Bar, iOS 18 Icon and Custom Resolution — Rp60.000 via PayPal."),
             ]),
             ("Setup & More", [
                 ("airplane", "Airlift", "Flash passcode themes and wallet card skins over the pairing tunnel."),
@@ -470,6 +472,15 @@ private struct FeaturesPage: View {
                         }
                         .padding(.vertical, 4)
                     }
+                }
+
+                WTSectionCard(header: wtLang.tr("What's New")) {
+                    Text(wtLang.tr("New: Custom Resolution (Pro) — the first app that can do it. New: Buy A Certificate menu. New: SpringBoard Appearance (Passcode Theme via passthm without VPN or pairing file, Hide Icon). Fixed: Hide Icon selection (one tap = one icon, one Apply, webclips filtered). Fixed: file import when installed via KSign / ESign. Improved: container scan has no time limit, shows progress, and stops as soon as your app is found. Silent icon guide now jumps straight to line 101 and highlights it."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
                 }
 
                 WTSectionCard(header: wtLang.tr("Status Bar & iOS 18 Icon — Requirements")) {

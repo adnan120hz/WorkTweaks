@@ -527,10 +527,19 @@ struct SandboxView: View {
                         }
                         Divider().padding(.leading, 14)
                         // Change Screen Resolution
-                        // (canvas_width/height), free,
+                        // (canvas_width/height), Pro only
+                        // (user order 2026-12-13),
                         // hotd0g + BlobSwap.
-                        utilityRow(lang.tr("Change Screen Resolution"), systemImage: "display") {
+                        proUtilityRow(lang.tr("Change Screen Resolution"), systemImage: "display") {
                             WTResolutionView()
+                        }
+                        Divider().padding(.leading, 14)
+                        // Buy A Certificate: paid developer
+                        // certificate needed by the hotd0g
+                        // features above; order via web +
+                        // Telegram / WhatsApp.
+                        utilityRow(lang.tr("Buy A Certificate"), systemImage: "person.badge.key") {
+                            WTBuyCertificateView()
                         }
                     }
                 }
@@ -696,6 +705,42 @@ struct SandboxView: View {
                     .padding(.vertical, 3)
                     .background(Color.red, in: Capsule())
                 Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+    }
+
+    /// Same as utilityRow, but with a gold PRO badge
+    /// after the label and a lock icon while the user is
+    /// not Pro. Used for Change Screen Resolution.
+    private func proUtilityRow<Destination: View>(_ title: String, systemImage: String, @ViewBuilder destination: () -> Destination) -> some View {
+        NavigationLink {
+            destination()
+        } label: {
+            HStack(spacing: 10) {
+                RowIcon(systemImage: systemImage)
+                Text(title)
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("PRO")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Color.yellow, in: Capsule())
+                Spacer(minLength: 0)
+                if (SubscriptionTier(rawValue: subscriptionTierRaw) ?? .none) != .pro {
+                    Image(systemName: "lock.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.tertiary)
