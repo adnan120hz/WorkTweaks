@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The five main tabs, Sandbox first: it is the app's front door
 /// (it holds the "Start Tweaks Feature" master switch). RootView
@@ -28,6 +29,10 @@ struct RootView: View {
     /// a reinstall, which wipes the app's defaults). A new key for
     /// v2.0, so everyone sees the new Welcome once after updating.
     @AppStorage("wt.welcomeV2Seen") private var welcomeSeen = false
+    /// Liquid Glass on/off (same key as the Sandbox toggle and
+    /// WTGlassCard). ON = the tab bar keeps its default glass
+    /// appearance exactly as-is; OFF = solid opaque tab bar.
+    @AppStorage("wt.liquidGlassEnabled") private var liquidGlassEnabled = true
     @State private var selectedTab: AppTab = .sandbox
     /// Armed only after the tab view has finished its first
     /// appearance pass. TabView writes its initial selection back
@@ -145,6 +150,11 @@ struct RootView: View {
             guard tabSoundArmed else { return }
             SoundEffects.playSwipe()
         }
+        // Liquid Glass OFF also solids the tab bar (live, no
+        // restart); ON restores the default glass appearance.
+        .onChange(of: liquidGlassEnabled) { _, enabled in
+            Self.applyTabBarAppearance(liquidGlassEnabled: enabled)
+        }
         // Tab switches animate with the intro's spring
         // (item 19): the same `.introLiquid` glide as the
         // intro entrance, replacing the short 0.25s menu
@@ -153,6 +163,7 @@ struct RootView: View {
         // arrival (WTPageHeader's `.wtHeroDropIn()`).
         .animation(.introLiquid, value: selectedTab)
         .onAppear {
+            Self.applyTabBarAppearance(liquidGlassEnabled: liquidGlassEnabled)
             console.start()
             // Fix round 8: install the Rust library's global log
             // subscriber so al_device_udid / restore steps reach the
@@ -168,6 +179,55 @@ struct RootView: View {
             // any selection "change" before now is TabView's own
             // initial sync, not a tap.
             DispatchQueue.main.async { tabSoundArmed = true }
+        }
+    }
+
+    /// Tab bar follows the Liquid Glass toggle. ON: clear any
+    /// custom appearance so the system glass tab bar renders
+    /// exactly as before. OFF: opaque solid appearance (no
+    /// blur/transparency) for both the standard and the
+    /// scroll-edge states. Applied to the appearance proxy
+    /// (future tab bars) and every live tab bar in the app's
+    /// windows, so flipping the toggle switches live.
+    private static func applyTabBarAppearance(liquidGlassEnabled: Bool) {
+        let standard: UITabBarAppearance
+        let scrollEdge: UITabBarAppearance?
+        if liquidGlassEnabled {
+            // System default appearance: the glass tab bar
+            // exactly as it renders untouched.
+            let glass = UITabBarAppearance()
+            glass.configureWithDefaultBackground()
+            standard = glass
+            scrollEdge = nil
+        } else {
+            let solid = UITabBarAppearance()
+            solid.configureWithOpaqueBackground()
+            solid.backgroundColor = .systemBackground
+            solid.backgroundEffect = nil
+            standard = solid
+            scrollEdge = solid
+        }
+        UITabBar.appearance().standardAppearance = standard
+        UITabBar.appearance().scrollEdgeAppearance = scrollEdge
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                applyTabBarAppearance(in: window, standard: standard, scrollEdge: scrollEdge)
+            }
+        }
+    }
+
+    private static func applyTabBarAppearance(
+        in view: UIView,
+        standard: UITabBarAppearance,
+        scrollEdge: UITabBarAppearance?
+    ) {
+        if let tabBar = view as? UITabBar {
+            tabBar.standardAppearance = standard
+            tabBar.scrollEdgeAppearance = scrollEdge
+        }
+        for subview in view.subviews {
+            applyTabBarAppearance(in: subview, standard: standard, scrollEdge: scrollEdge)
         }
     }
 }
