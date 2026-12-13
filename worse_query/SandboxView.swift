@@ -525,6 +525,13 @@ struct SandboxView: View {
                         utilityRow(lang.tr("SpringBoard Appearance"), systemImage: "circle.lefthalf.filled") {
                             WTAppearanceTweaksView()
                         }
+                        Divider().padding(.leading, 14)
+                        // Change Screen Resolution
+                        // (canvas_width/height), free,
+                        // hotd0g + BlobSwap.
+                        utilityRow(lang.tr("Change Screen Resolution"), systemImage: "display") {
+                            WTResolutionView()
+                        }
                     }
                 }
 
