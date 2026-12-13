@@ -319,6 +319,13 @@ private struct FindableTextEditor: UIViewRepresentable {
     /// its 30th base64 character — the single character the Siri
     /// flip changes ('A' -> 'g'). The user just types over it.
     @Binding var jumpToSiriCharLine: Int?
+    /// When set, jumps to that line and highlights the WHOLE
+    /// line (background colour) without selecting it — used
+    /// by the silent-icon guide (line 101), where the user
+    /// changes one character (E -> A) but must not risk
+    /// typing over a whole-line selection. Cursor sits at
+    /// the line start; the highlight marks which line.
+    @Binding var highlightLine: Int?
     @Binding var findRequest: FindRequest?
     @Binding var matchInfo: String
     /// Set to true to bring the keyboard up for the text view
@@ -361,6 +368,13 @@ private struct FindableTextEditor: UIViewRepresentable {
             DispatchQueue.main.async {
                 uiView.becomeFirstResponder()
                 self.jumpToSiriCharLine = nil
+            }
+        }
+        if let line = highlightLine {
+            context.coordinator.highlightWholeLine(line, in: uiView)
+            DispatchQueue.main.async {
+                uiView.becomeFirstResponder()
+                self.highlightLine = nil
             }
         }
         if let request = findRequest, context.coordinator.lastFindNonce != request.nonce {
@@ -414,6 +428,39 @@ private struct FindableTextEditor: UIViewRepresentable {
             textView.scrollRangeToVisible(range)
         }
 
+        /// Highlights the whole line with a background colour
+        /// and scrolls it into view, cursor at the line start
+        /// (NOT a selection, so typing cannot replace the
+        /// whole line). The attributed text keeps the same
+        /// font; edits afterwards keep the highlight on the
+        /// untouched ranges.
+        func highlightWholeLine(_ line: Int, in textView: UITextView) {
+            let lines = textView.text.components(separatedBy: "\n")
+            guard line >= 1, line <= lines.count else { return }
+            var offset = 0
+            for i in 0..<(line - 1) { offset += lines[i].count + 1 }
+            let length = lines[line - 1].count
+            guard offset + length <= textView.text.count else { return }
+            let attributed = NSMutableAttributedString(
+                string: textView.text,
+                attributes: [
+                    .font: UIFont.monospacedSystemFont(ofSize: 13, weight: .regular),
+                    .foregroundColor: UIColor.label,
+                ])
+            if length > 0 {
+                attributed.addAttribute(
+                    .backgroundColor,
+                    value: UIColor.systemYellow.withAlphaComponent(0.45),
+                    range: NSRange(location: offset, length: length))
+            }
+            textView.attributedText = attributed
+            let cursor = NSRange(location: offset, length: 0)
+            textView.selectedRange = cursor
+            DispatchQueue.main.async {
+                textView.scrollRangeToVisible(NSRange(location: offset, length: max(length, 1)))
+            }
+        }
+
         func find(_ request: FindRequest, in textView: UITextView) {
             guard !request.query.isEmpty else { return }
             let haystack = textView.text as NSString
@@ -460,6 +507,21 @@ struct MobileGestaltPlistView: View {
     @StateObject private var store = MobileGestaltPlistStore()
     @State private var showRestoreConfirm = false
     @State private var restoreMessage: String?
+    @State private var linesExpanded: Bool
+
+    /// When set (the silent-icon guide passes 101), the page
+    /// opens already marking that line: a highlighted preview
+    /// of the line sits at the top, the file-lines list opens
+    /// expanded scrolled to it, and the editor button jumps
+    /// straight to it highlighted. Nil (normal open from the
+    /// menu row / Siri card) forces no jump at all.
+    let focusLine: Int?
+
+    init(manager: GestaltManager, focusLine: Int? = nil) {
+        self.manager = manager
+        self.focusLine = focusLine
+        _linesExpanded = State(initialValue: focusLine != nil)
+    }
 
     var body: some View {
         WTGlassPage {
@@ -491,6 +553,11 @@ struct MobileGestaltPlistView: View {
                     .padding(.horizontal, 14).padding(.vertical, 10)
                 }
             } else {
+                // From the silent-icon guide, the marked line
+                // itself is the first thing on the page.
+                if let focusLine {
+                    focusLineCard(focusLine)
+                }
                 // Edit-first: the actions are the first thing on
                 // the page; the read-only lines sit below them,
                 // collapsed, so nothing buries the way to type.
@@ -551,6 +618,45 @@ struct MobileGestaltPlistView: View {
         }
     }
 
+    /// The focus line (silent icon: line 101), shown marked
+    /// at the top of the page so the user sees exactly which
+    /// line to change before opening the editor. English
+    /// only, like the silent-icon guide itself.
+    private func focusLineCard(_ line: Int) -> some View {
+        WTSectionCard {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    RowIcon(systemImage: "bell.slash")
+                    Text("Silent icon — line \(line)")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer(minLength: 0)
+                }
+                if line >= 1, line <= store.lines.count {
+                    HStack(alignment: .top, spacing: 8) {
+                        Text("\(line)")
+                            .font(.system(size: 11, design: .monospaced).weight(.bold))
+                            .frame(width: 40, alignment: .trailing)
+                        Text(store.lines[line - 1].isEmpty ? " " : store.lines[line - 1])
+                            .font(.system(size: 11, design: .monospaced))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 6).padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.yellow.opacity(0.35))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    Text("This highlighted line \(line) is the one to change: E becomes A. Open the editor below — it jumps straight to this line, highlighted.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("Line \(line) is not in this file (\(store.lines.count) lines) — check the file lines below before editing.")
+                        .font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+        }
+    }
+
     /// The edit actions, first on the page. Two full-width
     /// rows, one under the other: side by side they do not fit —
     /// both labels together are ~410pt wide against ~315pt of
@@ -563,6 +669,16 @@ struct MobileGestaltPlistView: View {
                 Text(wtLang.tr("Change one character on the Siri line to flip the patch — you don't need to read the whole file."))
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if let focusLine {
+                    NavigationLink {
+                        MobileGestaltPlistEditorView(store: store, manager: manager, highlightLineOnOpen: focusLine)
+                    } label: {
+                        Label("Jump to line \(focusLine)", systemImage: "arrow.down.to.line")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
                 NavigationLink {
                     MobileGestaltPlistEditorView(store: store, manager: manager)
                 } label: {
@@ -625,7 +741,7 @@ struct MobileGestaltPlistView: View {
     /// highlighted Siri line, as before.
     private var linesDisclosure: some View {
         WTSectionCard {
-            DisclosureGroup {
+            DisclosureGroup(isExpanded: $linesExpanded) {
                 Text(wtLang.tr("This is the same text Filza shows for this file. CacheData is the long base64 block; its lines are 51 bytes each. The Siri line is highlighted."))
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -636,8 +752,9 @@ struct MobileGestaltPlistView: View {
                             ForEach(Array(store.lines.enumerated()), id: \.offset) { index, line in
                                 HStack(alignment: .top, spacing: 8) {
                                     Text("\(index + 1)")
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(.secondary)
+                                        .font(.system(size: 11, design: .monospaced)
+                                            .weight(focusLine == index + 1 ? .bold : .regular))
+                                        .foregroundStyle(focusLine == index + 1 ? Color.primary : Color.secondary)
                                         .frame(width: 40, alignment: .trailing)
                                     Text(line.isEmpty ? " " : line)
                                         .font(.system(size: 11, design: .monospaced))
@@ -645,16 +762,21 @@ struct MobileGestaltPlistView: View {
                                 }
                                 .id(index + 1)
                                 .padding(.horizontal, 6)
-                                .background(store.siriLine == index + 1 ? Color.accentColor.opacity(0.18) : Color.clear)
+                                .background(focusLine == index + 1
+                                    ? Color.yellow.opacity(0.4)
+                                    : store.siriLine == index + 1 ? Color.accentColor.opacity(0.18) : Color.clear)
                             }
                         }
                         .padding(.vertical, 8)
                     }
                     .frame(maxHeight: 420)
                     .onAppear {
-                        if let line = store.siriLine {
+                        // Focus line wins (silent icon: 101);
+                        // a normal open still lands on the
+                        // Siri line, as before.
+                        if let line = focusLine ?? store.siriLine {
                             DispatchQueue.main.async {
-                                proxy.scrollTo(line, anchor: .top)
+                                proxy.scrollTo(line, anchor: .center)
                             }
                         }
                     }
@@ -689,11 +811,18 @@ struct MobileGestaltPlistEditorView: View {
     /// is the only place it is set.
     let jumpToSiriLineOnOpen: Int?
 
+    /// When set (silent-icon guide: 101), the editor opens
+    /// already scrolled to that line with the whole line
+    /// highlighted, so the user sees exactly which line to
+    /// change. Nil opens the plain editor.
+    let highlightLineOnOpen: Int?
+
     @State private var editedText: String = ""
     @State private var findText = ""
     @State private var lineField = ""
     @State private var jumpToLine: Int?
     @State private var jumpToSiriCharLine: Int?
+    @State private var highlightLine: Int?
     @State private var findRequest: FindRequest?
     @State private var matchInfo = ""
     @State private var flipNote: String?
@@ -705,17 +834,18 @@ struct MobileGestaltPlistEditorView: View {
     /// Explicit init: the synthesized memberwise init only takes
     /// the two properties without defaults (store, manager), so
     /// the jump-on-open parameter needs its own init.
-    init(store: MobileGestaltPlistStore, manager: GestaltManager, jumpToSiriLineOnOpen: Int? = nil) {
+    init(store: MobileGestaltPlistStore, manager: GestaltManager, jumpToSiriLineOnOpen: Int? = nil, highlightLineOnOpen: Int? = nil) {
         self.store = store
         self.manager = manager
         self.jumpToSiriLineOnOpen = jumpToSiriLineOnOpen
+        self.highlightLineOnOpen = highlightLineOnOpen
     }
 
     var body: some View {
         VStack(spacing: 0) {
             findBar
             Divider()
-            FindableTextEditor(text: $editedText, jumpToLine: $jumpToLine, jumpToSiriCharLine: $jumpToSiriCharLine, findRequest: $findRequest, matchInfo: $matchInfo, focusRequest: $focusEditor)
+            FindableTextEditor(text: $editedText, jumpToLine: $jumpToLine, jumpToSiriCharLine: $jumpToSiriCharLine, highlightLine: $highlightLine, findRequest: $findRequest, matchInfo: $matchInfo, focusRequest: $focusEditor)
                 // A scrolling UITextView reports no intrinsic
                 // height, so without this the editor can collapse
                 // to a strip with nothing to tap — the fill makes
@@ -744,6 +874,10 @@ struct MobileGestaltPlistEditorView: View {
             }
             if let line = jumpToSiriLineOnOpen {
                 jumpToSiriCharLine = line
+            }
+            if let line = highlightLineOnOpen {
+                lineField = "\(line)"
+                highlightLine = line
             }
             // The page is for typing: keyboard up on open so the
             // user never has to discover the tap target.
@@ -785,6 +919,21 @@ struct MobileGestaltPlistEditorView: View {
 
     private var findBar: some View {
         VStack(spacing: 8) {
+            if let line = highlightLineOnOpen {
+                HStack(spacing: 8) {
+                    Image(systemName: "bell.slash")
+                    Text(line >= 1 && line <= store.lines.count
+                        ? "Line \(line) is highlighted below — change E to A on that line, then Save."
+                        : "Line \(line) is not in this file (\(store.lines.count) lines) — do not edit blindly.")
+                        .font(.caption.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.yellow.opacity(0.3))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField(wtLang.tr("Find…"), text: $findText)
@@ -1018,8 +1167,8 @@ struct SilentIconGuideCard: View {
     /// The user's own steps, verbatim in order.
     private static let steps: [String] = [
         "Find \"Mobile Gestalt.plist\" in the Apple Intelligence section (below the Siri AI Cache Patch card).",
-        "Open it with the text editor.",
-        "In the editor, use Go to line and jump to line 101.",
+        "Open it — it jumps straight to line 101 and highlights that line.",
+        "Tap \"Jump to line 101\" to open the editor on the highlighted line.",
         "Change E to A.",
         "Then save.",
         "Apply and restart.",
@@ -1062,7 +1211,7 @@ struct SilentIconGuideCard: View {
                         }
                     }
                     NavigationLink {
-                        MobileGestaltPlistView(manager: manager)
+                        MobileGestaltPlistView(manager: manager, focusLine: 101)
                     } label: {
                         Label("Open Mobile Gestalt.plist", systemImage: "doc.text")
                             .font(.subheadline.weight(.semibold))
