@@ -517,6 +517,13 @@ struct SandboxView: View {
                         utilityRow(lang.tr("SpringBoard Tweaks"), systemImage: "switch.2") {
                             WTSpringBoardView()
                         }
+                        Divider().padding(.leading, 14)
+                        // Transparent Control Center, free,
+                        // hotd0g-delivered like SpringBoard
+                        // Tweaks.
+                        utilityRow(lang.tr("Transparent Control Center"), systemImage: "circle.lefthalf.filled") {
+                            WTTransparentCCView()
+                        }
                     }
                 }
 
