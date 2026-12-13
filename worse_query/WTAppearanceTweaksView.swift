@@ -5,8 +5,7 @@
 //  SpringBoard appearance tweaks delivered through the
 //  hotd0g grant ladder (fid first) with BlobSwap rungs,
 //  same system as SpringBoard Tweaks:
-//  - Transparent Notifications + Transparent Dock +
-//    Passcode Theme write keys into
+//  - Passcode Theme writes keys into
 //    /private/var/mobile/Library/Preferences/com.apple.springboard.plist
 //    (merge, backup once, byte-exact verify, Log).
 //    NOTE: an earlier feature wrote this same
@@ -34,8 +33,6 @@ import Foundation
 struct WTAppearanceTweaksView: View {
     @EnvironmentObject private var lang: WTLangStore
 
-    @State private var transparentNotifications = false
-    @State private var transparentDock = false
     @State private var passcodeText = ""
     @State private var passcodeTextColor = ""
     @State private var passcodeBackgroundColor = ""
@@ -43,6 +40,11 @@ struct WTAppearanceTweaksView: View {
     @State private var icons: [String] = []
     @State private var hiddenIcons: [String] = []
     @State private var iconsLoaded = false
+    // Checkbox selection only — nothing is written and
+    // no restart alert shows until "Apply icon changes"
+    // is tapped once.
+    @State private var selectedToHide: Set<String> = []
+    @State private var selectedToShow: Set<String> = []
 
     @State private var busy = false
     @State private var alert: String?
@@ -51,17 +53,11 @@ struct WTAppearanceTweaksView: View {
         "/private/var/mobile/Library/Preferences/com.apple.springboard.plist"
     private static let iconStatePlist =
         "/private/var/mobile/Library/SpringBoard/IconState.plist"
-    private static let notificationKeys = [
-        "SBNotificationBannerOpacity",
-        "SBNotificationCenterBackgroundOpacity",
-    ]
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
                 requirementsCard
-                notificationsCard
-                dockCard
                 passcodeCard
                 hideIconsCard
                 emojiCard
@@ -95,35 +91,6 @@ struct WTAppearanceTweaksView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private func toggleRow(_ title: String, _ subtitle: String,
-                           isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(lang.tr(title))
-                Text(lang.tr(subtitle))
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(14)
-    }
-
-    private var notificationsCard: some View {
-        WTSectionCard(header: lang.tr("Notifications"), headerIcon: "bell") {
-            toggleRow("Transparent Notifications",
-                      "Makes notification banners and the Notification Center background fully transparent.",
-                      isOn: $transparentNotifications)
-        }
-    }
-
-    private var dockCard: some View {
-        WTSectionCard(header: lang.tr("Dock"), headerIcon: "dock.rectangle") {
-            toggleRow("Transparent Dock",
-                      "Removes the Dock background blur and opacity.",
-                      isOn: $transparentDock)
         }
     }
 
@@ -162,7 +129,7 @@ struct WTAppearanceTweaksView: View {
     private var hideIconsCard: some View {
         WTSectionCard(header: lang.tr("Hide Icons"), headerIcon: "eye.slash") {
             VStack(alignment: .leading, spacing: 0) {
-                Text(lang.tr("Tap an app to hide its Home Screen icon. Hidden icons can be brought back here. The original IconState.plist is backed up before the first change."))
+                Text(lang.tr("Tick the apps to hide, then tap Apply icon changes once. Nothing is written until then. WebClip icons are not listed. The original IconState.plist is backed up before the first change."))
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(14)
@@ -177,38 +144,33 @@ struct WTAppearanceTweaksView: View {
                 }
                 ForEach(hiddenIcons, id: \.self) { bundleID in
                     Divider().padding(.leading, 14)
-                    Button {
-                        unhide(bundleID)
-                    } label: {
-                        HStack {
-                            Image(systemName: "eye.slash")
-                            Text(bundleID).font(.caption).lineLimit(1)
-                            Spacer()
-                            Text(lang.tr("Show")).font(.caption.weight(.semibold))
-                        }
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .contentShape(Rectangle())
+                    iconRow(bundleID, icon: "eye.slash",
+                            trailing: lang.tr("Show"),
+                            selected: selectedToShow.contains(bundleID)) {
+                        toggleShowSelection(bundleID)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(busy)
                 }
                 ForEach(icons, id: \.self) { bundleID in
                     Divider().padding(.leading, 14)
-                    Button {
-                        hide(bundleID)
-                    } label: {
-                        HStack {
-                            Image(systemName: "app")
-                            Text(bundleID).font(.caption).lineLimit(1)
-                            Spacer()
-                            Text(lang.tr("Hide")).font(.caption.weight(.semibold))
-                        }
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .contentShape(Rectangle())
+                    iconRow(bundleID, icon: "app",
+                            trailing: lang.tr("Hide"),
+                            selected: selectedToHide.contains(bundleID)) {
+                        toggleHideSelection(bundleID)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(busy)
                 }
+                Divider().padding(.leading, 14)
+                Button {
+                    applyIconChanges()
+                } label: {
+                    Text(lang.tr("Apply icon changes")
+                         + " (\(selectedToHide.count + selectedToShow.count))")
+                        .font(.caption.weight(.semibold))
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(busy || (selectedToHide.isEmpty && selectedToShow.isEmpty))
                 Divider().padding(.leading, 14)
                 Button(role: .destructive) {
                     restoreIconStateBackup()
@@ -222,6 +184,43 @@ struct WTAppearanceTweaksView: View {
                 .buttonStyle(.plain)
                 .disabled(busy)
             }
+        }
+    }
+
+    private func iconRow(_ bundleID: String, icon: String,
+                         trailing: String, selected: Bool,
+                         action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Image(systemName: selected ? "checkmark.square.fill" : "square")
+                Image(systemName: icon)
+                Text(bundleID).font(.caption).lineLimit(1)
+                Spacer()
+                Text(trailing).font(.caption.weight(.semibold))
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+    }
+
+    // Per-item selection: each row toggles ONLY its own
+    // bundle ID in the set. No shared Bool anywhere, so
+    // one tap can never select every row.
+    private func toggleHideSelection(_ bundleID: String) {
+        if selectedToHide.contains(bundleID) {
+            selectedToHide.remove(bundleID)
+        } else {
+            selectedToHide.insert(bundleID)
+        }
+    }
+
+    private func toggleShowSelection(_ bundleID: String) {
+        if selectedToShow.contains(bundleID) {
+            selectedToShow.remove(bundleID)
+        } else {
+            selectedToShow.insert(bundleID)
         }
     }
 
@@ -336,18 +335,11 @@ struct WTAppearanceTweaksView: View {
                               "/private/var/mobile/Library/Preferences",
                               Self.springboardPlist])
             let (dict, _) = readPlist(Self.springboardPlist)
-            let notif = Self.notificationKeys.allSatisfy {
-                (dict[$0] as? NSNumber)?.doubleValue == 0
-            }
-            let dock = (dict["SBDockBackgroundOpacity"] as? NSNumber)?.doubleValue == 0
-                || (dict["SBDockBlur"] as? NSNumber)?.boolValue == false
             let text = dict["SBCustomPasscodeText"] as? String ?? ""
             let textColor = dict["SBPasscodeButtonTextColor"] as? String ?? ""
             let bgColor = dict["SBPasscodeBackgroundColor"] as? String ?? ""
-            log("loaded notifications=\(notif) dock=\(dock) passcodeText=\(text.isEmpty ? "nil" : "set")")
+            log("loaded passcodeText=\(text.isEmpty ? "nil" : "set")")
             DispatchQueue.main.async {
-                transparentNotifications = notif
-                transparentDock = dock
                 passcodeText = text
                 passcodeTextColor = textColor
                 passcodeBackgroundColor = bgColor
@@ -365,8 +357,6 @@ struct WTAppearanceTweaksView: View {
             return
         }
         busy = true
-        let notif = transparentNotifications
-        let dock = transparentDock
         let text = passcodeText.trimmingCharacters(in: .whitespaces)
         let textColor = passcodeTextColor.trimmingCharacters(in: .whitespaces)
         let bgColor = passcodeBackgroundColor.trimmingCharacters(in: .whitespaces)
@@ -379,16 +369,6 @@ struct WTAppearanceTweaksView: View {
             } else {
                 var (dict, original) = readPlist(Self.springboardPlist)
                 backupOnce(original, name: "com.apple.springboard.plist.backup")
-                for key in Self.notificationKeys {
-                    if notif { dict[key] = 0.0 } else { dict.removeValue(forKey: key) }
-                }
-                if dock {
-                    dict["SBDockBlur"] = false
-                    dict["SBDockBackgroundOpacity"] = 0.0
-                } else {
-                    dict.removeValue(forKey: "SBDockBlur")
-                    dict.removeValue(forKey: "SBDockBackgroundOpacity")
-                }
                 if text.isEmpty { dict.removeValue(forKey: "SBCustomPasscodeText") }
                 else { dict["SBCustomPasscodeText"] = text }
                 if textColor.isEmpty { dict.removeValue(forKey: "SBPasscodeButtonTextColor") }
@@ -397,7 +377,7 @@ struct WTAppearanceTweaksView: View {
                 else { dict["SBPasscodeBackgroundColor"] = bgColor }
                 do {
                     try writePlist(dict, to: Self.springboardPlist)
-                    log("applied notifications=\(notif) dock=\(dock)")
+                    log("applied passcode theme")
                     message = lang.tr("Changes written. Reboot your device immediately without respringing so the system loads them.")
                 } catch {
                     log("write failed: \(error.localizedDescription)")
@@ -429,25 +409,61 @@ struct WTAppearanceTweaksView: View {
         }
     }
 
+    /// WebClip entries (iOS 18 Icon pack) are not real
+    /// apps: "Cowabunga_<bundleID>,<name>" / "WorkSlop_…".
+    /// They are kept out of the Hide list entirely.
+    private static func isWebClipEntry(_ entry: String) -> Bool {
+        entry.hasPrefix("Cowabunga_") || entry.hasPrefix("WorkSlop_")
+            || entry.contains(",")
+    }
+
     /// Remove every entry for bundleID from an iconLists
-    /// structure (strings and dicts, folders recursed).
-    private static func removing(_ bundleID: String, from value: Any) -> Any {
+    /// structure. iconLists is an array of PAGES (arrays
+    /// of entries, folders are dicts with nested
+    /// iconLists), so nested arrays MUST be recursed —
+    /// the old version returned page arrays untouched,
+    /// removed nothing, and only appended to "ignored";
+    /// SpringBoard then reconciled ignored-vs-iconLists
+    /// itself on the next respring/reboot and rebuilt
+    /// the layout (webclips surfaced, icons shuffled).
+    /// Page arrays are never dropped, even when emptied,
+    /// so listMetadata / listUniqueIdentifiers (parallel
+    /// per-page arrays) stay in sync; they are not
+    /// touched at all. Returns the new value and how
+    /// many entries were actually removed.
+    private static func removing(_ bundleID: String,
+                                 from value: Any) -> (Any, Int) {
         if let arr = value as? [Any] {
-            return arr.compactMap { item -> Any? in
-                if let s = item as? String, s == bundleID { return nil }
+            var removed = 0
+            let out: [Any] = arr.compactMap { item -> Any? in
+                if let s = item as? String {
+                    if s == bundleID { removed += 1; return nil }
+                    return s
+                }
+                if let page = item as? [Any] {
+                    let (newPage, n) = removing(bundleID, from: page)
+                    removed += n
+                    return newPage
+                }
                 if let d = item as? [String: Any] {
                     for key in ["displayIdentifier", "bundleIdentifier", "identifier"]
-                    where (d[key] as? String) == bundleID { return nil }
+                    where (d[key] as? String) == bundleID {
+                        removed += 1
+                        return nil
+                    }
                     var copy = d
                     if let nested = d["iconLists"] {
-                        copy["iconLists"] = removing(bundleID, from: nested)
+                        let (newNested, n) = removing(bundleID, from: nested)
+                        removed += n
+                        copy["iconLists"] = newNested
                     }
                     return copy
                 }
                 return item
             }
+            return (out, removed)
         }
-        return value
+        return (value, 0)
     }
 
     private func hiddenStoreURL() -> URL? {
@@ -479,11 +495,15 @@ struct WTAppearanceTweaksView: View {
         if let lists = dict["iconLists"] {
             Self.collectIcons(lists, into: &found)
         }
+        let webclips = found.filter { Self.isWebClipEntry($0) }
+        let apps = found.filter { !Self.isWebClipEntry($0) }
         let hidden = storedHidden().filter { !found.contains($0) }
-        log("IconState: \(found.count) icons in iconLists, \(hidden.count) hidden by WorkTweaks, keys=\(dict.keys.sorted())")
+        log("IconState: \(found.count) icons in iconLists (\(apps.count) apps listed, \(webclips.count) webclips not listed), \(hidden.count) hidden by WorkTweaks, keys=\(dict.keys.sorted())")
         DispatchQueue.main.async {
-            icons = found
+            icons = apps
             hiddenIcons = hidden
+            selectedToHide = []
+            selectedToShow = []
             iconsLoaded = true
         }
     }
@@ -520,52 +540,78 @@ struct WTAppearanceTweaksView: View {
         }
     }
 
-    private func hide(_ bundleID: String) {
-        editIconState("hide \(bundleID)", { dict in
-            if let lists = dict["iconLists"] {
-                dict["iconLists"] = Self.removing(bundleID, from: lists)
-            }
-            // iOS 18+ records hidden icons under "ignored".
-            // Preserve whatever shape is already there;
-            // create an array only when absent.
-            if var arr = dict["ignored"] as? [Any] {
-                if !arr.contains(where: { ($0 as? String) == bundleID }) {
-                    arr.append(bundleID)
+    /// ONE write for the whole checkbox selection, ONE
+    /// alert at the end. An icon is only recorded in
+    /// "ignored" when its entry was verifiably removed
+    /// from iconLists in the same write; if nothing was
+    /// removed for an icon, it is left completely alone
+    /// (ignored-only entries are what made SpringBoard
+    /// rebuild the layout on respring).
+    private func applyIconChanges() {
+        let toHide = Array(selectedToHide).sorted()
+        let toShow = Array(selectedToShow).sorted()
+        guard !toHide.isEmpty || !toShow.isEmpty else { return }
+        var actuallyHidden: [String] = []
+        editIconState("apply hide=\(toHide) show=\(toShow)", { dict in
+            for bundleID in toHide {
+                guard let lists = dict["iconLists"] else { continue }
+                let (newLists, removed) = Self.removing(bundleID, from: lists)
+                self.log("hide \(bundleID): removed \(removed) iconLists entr\(removed == 1 ? "y" : "ies")")
+                guard removed > 0 else {
+                    self.log("hide \(bundleID): NOT in iconLists, left untouched (no ignored entry)")
+                    continue
                 }
-                dict["ignored"] = arr
-            } else if var d = dict["ignored"] as? [String: Any] {
-                d[bundleID] = true
-                dict["ignored"] = d
-            } else if dict["ignored"] == nil {
-                dict["ignored"] = [bundleID]
+                dict["iconLists"] = newLists
+                actuallyHidden.append(bundleID)
+                // iOS 18+ records hidden icons under
+                // "ignored". Preserve whatever shape is
+                // already there; create an array only
+                // when absent.
+                if var arr = dict["ignored"] as? [Any] {
+                    if !arr.contains(where: { ($0 as? String) == bundleID }) {
+                        arr.append(bundleID)
+                    }
+                    dict["ignored"] = arr
+                } else if var d = dict["ignored"] as? [String: Any] {
+                    d[bundleID] = true
+                    dict["ignored"] = d
+                } else if dict["ignored"] == nil {
+                    dict["ignored"] = [bundleID]
+                }
             }
+            for bundleID in toShow {
+                var lists = (dict["iconLists"] as? [Any]) ?? []
+                var found: [String] = []
+                Self.collectIcons(lists, into: &found)
+                if !found.contains(bundleID) {
+                    if var first = lists.first as? [Any] {
+                        first.append(bundleID)
+                        lists[0] = first
+                    } else {
+                        lists = [[bundleID]]
+                    }
+                    dict["iconLists"] = lists
+                }
+                if var arr = dict["ignored"] as? [Any] {
+                    arr.removeAll { ($0 as? String) == bundleID }
+                    dict["ignored"] = arr
+                } else if var d = dict["ignored"] as? [String: Any] {
+                    d.removeValue(forKey: bundleID)
+                    dict["ignored"] = d
+                }
+                self.log("show \(bundleID): back in iconLists, removed from ignored")
+            }
+            // listMetadata / listUniqueIdentifiers /
+            // buttonBar / today are deliberately untouched:
+            // page count never changes, so the parallel
+            // per-page arrays stay consistent.
         }, after: {
             var hidden = storedHidden()
-            if !hidden.contains(bundleID) { hidden.append(bundleID) }
+            for bundleID in actuallyHidden where !hidden.contains(bundleID) {
+                hidden.append(bundleID)
+            }
+            hidden.removeAll { toShow.contains($0) }
             storeHidden(hidden)
-        })
-    }
-
-    private func unhide(_ bundleID: String) {
-        editIconState("show \(bundleID)", { dict in
-            // Append back to the first page of iconLists.
-            var lists = (dict["iconLists"] as? [Any]) ?? []
-            if var first = lists.first as? [Any] {
-                first.append(bundleID)
-                lists[0] = first
-            } else {
-                lists = [[bundleID]]
-            }
-            dict["iconLists"] = lists
-            if var arr = dict["ignored"] as? [Any] {
-                arr.removeAll { ($0 as? String) == bundleID }
-                dict["ignored"] = arr
-            } else if var d = dict["ignored"] as? [String: Any] {
-                d.removeValue(forKey: bundleID)
-                dict["ignored"] = d
-            }
-        }, after: {
-            storeHidden(storedHidden().filter { $0 != bundleID })
         })
     }
 
