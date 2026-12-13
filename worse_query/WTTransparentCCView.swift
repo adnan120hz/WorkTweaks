@@ -92,11 +92,21 @@ struct WTTransparentCCView: View {
                      Self.plistPath] {
             let f = WTHotd0g.grantViaFid(path: path)
             log("fid grant \(path): ok=\(f.ok) class=\(f.tokenClass) writable=\(f.writable)")
-            if f.ok && f.writable { return true }
+            if f.ok && f.writable { log("grant won via hotd0g fid \(path)"); return true }
             let g = WTHotd0g.grant(path: path)
             log("grant \(path): ok=\(g.ok) class=\(g.tokenClass) writable=\(g.writable)")
-            if g.ok && g.writable { return true }
+            if g.ok && g.writable { log("grant won via hotd0g \(path)"); return true }
         }
+        // BlobSwap rungs (hotd0g + BlobSwap system, user
+        // order 2026-12-13): folder first, then the file
+        // itself, before giving up.
+        for path in ["/private/var/mobile/Library/Preferences",
+                     Self.plistPath] {
+            let granted = WFBlobSwap.grantBlocking(path: path)
+            log("BlobSwap grant \(path): \(granted)")
+            if granted { log("grant won via BlobSwap \(path)"); return true }
+        }
+        log("grant ladder FAILED (hotd0g fid/path + BlobSwap)")
         return false
     }
 
