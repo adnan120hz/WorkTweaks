@@ -511,6 +511,12 @@ struct SandboxView: View {
                         utilityRow(lang.tr("Status Bar"), systemImage: "antenna.radiowaves.left.and.right") {
                             WTStatusBarView()
                         }
+                        Divider().padding(.leading, 14)
+                        // SpringBoard Tweaks from Facet, free,
+                        // hotd0g-delivered like Status Bar.
+                        utilityRow(lang.tr("SpringBoard Tweaks"), systemImage: "switch.2") {
+                            WTSpringBoardView()
+                        }
                     }
                 }
 
