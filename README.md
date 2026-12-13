@@ -12,6 +12,8 @@
   WorkTweaks is an original app by Adnan. This repository also documents its companion signer, <strong>Signed Apps</strong> — the two apps are separate projects with separate credits and separate licenses, listed below.
 </p>
 
+> **Note:** This public repository contains only the user interface, license, and credits of WorkTweaks. Releases remain available on the Releases page.
+
 ---
 
 ## Features
@@ -132,6 +134,9 @@ The two apps' credits are kept separate — they are different projects built on
 | Project | Author | What it provides | License |
 | --- | --- | --- | --- |
 | [worse_query](https://github.com/forcequitOS/worse_query) | ForceQuit OS | The core system: the sandbox escape and MobileGestalt access this whole app is built on | GPL-3.0 |
+| [hotd0g](https://github.com/adnan120hz/hotd0g) | Simon Münch (lostfnm) | The sandbox escape behind Status Bar customization (VoiceShortcuts bookmark scope grant), supporting iOS 17 to 27.3 RC | GPL-3.0 |
+| [Facet](https://github.com/huami1314/Facet) | huamidev | The Status Bar system: StatusBarOverrides archive encoding and hotd0g grant flow behind Status Bar customization and iOS 18 Icon delivery | GPL-3.0 |
+| [LSNguyen](https://github.com/lsnguyen) | LSNguyen | Told us the missing requirement: iCloud Drive Sync must be ON for the hotd0g Status Bar features to work | — |
 | [mond](https://github.com/rooootdev/mond) | rooootdev | CacheExtra key knowledge — the tweak-key research the WorkTweaks tweak catalog is built on | AGPL-3.0 |
 | [Nugget](https://github.com/leminlimez/Nugget) | leminlimez | The file-based CacheData pattern method used by Enable iPadOS Mode (MobileGestaltCacheDataTweak). | AGPL-3.0 |
 | [WorkSlop](https://github.com/adnan120hz/WorkSlop-Mobile-New) | adnan120hz | The iOS 18 icon pack (WebClip) method, and the original partial-restore engine the six v8.0 features were first built on | AGPL-3.0 |
