@@ -484,7 +484,10 @@ struct SandboxView: View {
                         }
                         Divider().padding(.leading, 14)
                         if SubscriptionStore.hasSubscription {
-                            highRiskUtilityRow(lang.tr("iOS 18 Icon Pack"), systemImage: "square.grid.2x2") {
+                            // iOS 18 Icon is hotd0g-delivered
+                            // now, not partial restore — no
+                            // HIGH RISK badge (2026-12-13).
+                            utilityRow(lang.tr("iOS 18 Icon Pack"), systemImage: "square.grid.2x2") {
                                 IconPackView()
                             }
                         } else {
@@ -501,12 +504,6 @@ struct SandboxView: View {
                                 Text(lang.tr("iOS 18 Icon Pack"))
                                     .font(.subheadline)
                                     .fixedSize(horizontal: false, vertical: true)
-                                Text(lang.tr("HIGH RISK"))
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 3)
-                                    .background(Color.red, in: Capsule())
                                 Spacer(minLength: 0)
                                 Image(systemName: "lock.fill")
                                     .font(.caption.weight(.semibold))
@@ -679,7 +676,7 @@ struct SandboxView: View {
     /// "Name [HIGH RISK]" — the feature name stays in
     /// front, the badge goes at the back. Used for
     /// Disable Thermal, Disable Dynamic Island,
-    /// iOS 18 Icon Pack, and Disable OTA (fix round 4,
+    /// Disable OTA (fix round 4,
     /// item 3). The icon is RowIcon, like every other
     /// Sandbox row, so the label starts at the same
     /// leading edge (fix round 4, item 4).

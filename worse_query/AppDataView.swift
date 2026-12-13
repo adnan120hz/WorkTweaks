@@ -10,9 +10,10 @@ import SwiftUI
 //   Normal Method   — the v8.0 page: pathleak scan through
 //                     the worse_query escape.
 //                     iOS 26.0 – 27.3 beta 1 only.
-//   WorkFile Method — direct Deploy Package only: scan
-//                     containers (BlobSwap grant + container
-//                     metadata plist), then deploy straight
+//   WorkFile Method — direct Deploy Package only: identify
+//                     the target by bundle ID from the
+//                     official app list (metadata-plist scan
+//                     as fallback), then deploy straight
 //                     to the target. NO file browsing here
 //                     (no Quick Access / Media / App Groups).
 //                     No escape needed, so it can work on
@@ -273,8 +274,11 @@ struct AppDataWorkFileView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Label(wtLang.tr("Scan containers (BlobSwap + metadata plist)"),
+                    // New string, no language-file entry
+                    // yet: EN + ID inline, shown as-is.
+                    Label("Identify the target by bundle ID (official app list, metadata plist as fallback) / Identifikasi target lewat bundle ID (daftar app resmi, metadata plist sebagai cadangan)",
                           systemImage: "magnifyingglass")
+                        .fixedSize(horizontal: false, vertical: true)
                         .font(.caption)
                     Label(wtLang.tr("Deploy directly to the target container"),
                           systemImage: "arrow.down.circle")

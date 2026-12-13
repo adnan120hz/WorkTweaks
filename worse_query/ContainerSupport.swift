@@ -237,6 +237,25 @@ func wtContainerIdentifier(atPath path: String) -> String? {
     return nil
 }
 
+/// The LSApplicationProxy list behind both maps below, or
+/// nil (with a Log line) when LaunchServices cannot be
+/// reached dynamically on this iOS.
+private func wtApplicationProxies() -> [NSObject]? {
+    guard let workspaceClass = NSClassFromString("LSApplicationWorkspace") else {
+        print("[containers] LSApplicationWorkspace class unavailable — no app container map")
+        return nil
+    }
+    let classObject = workspaceClass as AnyObject
+    guard classObject.responds(to: Selector("defaultWorkspace")),
+          let workspace = classObject.perform(Selector("defaultWorkspace"))?.takeUnretainedValue() as? NSObject,
+          workspace.responds(to: Selector("allApplications")),
+          let proxies = workspace.perform(Selector("allApplications"))?.takeUnretainedValue() as? [NSObject] else {
+        print("[containers] LSApplicationWorkspace defaultWorkspace/allApplications unavailable — no app container map")
+        return nil
+    }
+    return proxies
+}
+
 /// Exact container identification via LSApplicationWorkspace:
 /// canonical data-container path -> bundle ID for every app
 /// LaunchServices knows. Dynamic ObjC runtime lookup only —
@@ -265,18 +284,7 @@ func wtContainerIdentifier(atPath path: String) -> String? {
 /// here because defaultWorkspace / allApplications follow
 /// the standard Cocoa ownership convention (not +1).
 func wtApplicationContainerMap() -> [String: String] {
-    guard let workspaceClass = NSClassFromString("LSApplicationWorkspace") else {
-        print("[containers] LSApplicationWorkspace class unavailable — no app container map")
-        return [:]
-    }
-    let classObject = workspaceClass as AnyObject
-    guard classObject.responds(to: Selector("defaultWorkspace")),
-          let workspace = classObject.perform(Selector("defaultWorkspace"))?.takeUnretainedValue() as? NSObject,
-          workspace.responds(to: Selector("allApplications")),
-          let proxies = workspace.perform(Selector("allApplications"))?.takeUnretainedValue() as? [NSObject] else {
-        print("[containers] LSApplicationWorkspace defaultWorkspace/allApplications unavailable — no app container map")
-        return [:]
-    }
+    guard let proxies = wtApplicationProxies() else { return [:] }
 
     var map: [String: String] = [:]
     var withContainer = 0
@@ -293,6 +301,165 @@ func wtApplicationContainerMap() -> [String: String] {
     }
     print("[containers] LSApplicationWorkspace: \(proxies.count) app(s), \(withContainer) with a data container, \(map.count) mapped")
     return map
+}
+
+/// App Group identification via the same official app
+/// list: group identifier -> canonical AppGroup container
+/// path, from each proxy's groupContainerURLs. Several
+/// apps share one group container, so repeats of the same
+/// path are expected and deduped; a group identifier that
+/// maps to two DIFFERENT paths is dropped and logged
+/// instead of guessed — Deploy writes into the resolved
+/// container, and the wrong one is worse than a miss.
+/// Guarded exactly like wtApplicationContainerMap; any
+/// failure returns [:] and callers fall back to the
+/// metadata-plist scan.
+func wtAppGroupContainerMap() -> [String: String] {
+    guard let proxies = wtApplicationProxies() else { return [:] }
+
+    var map: [String: String] = [:]
+    var conflicting = Set<String>()
+    for proxy in proxies {
+        guard proxy.responds(to: Selector("groupContainerURLs")),
+              let groups = proxy.value(forKey: "groupContainerURLs") as? NSDictionary else {
+            continue
+        }
+        for key in groups.allKeys {
+            guard let groupID = key as? String, !groupID.isEmpty,
+                  let containerPath = (groups.object(forKey: key) as? NSURL)?.path,
+                  !containerPath.isEmpty else {
+                continue
+            }
+            let canonical = canonicalScanPath(containerPath)
+            if let existing = map[groupID], existing != canonical {
+                conflicting.insert(groupID)
+                print("[containers] app group \(groupID) maps to two containers (\(existing), \(canonical)) — dropping it, not guessing")
+                map[groupID] = nil
+            } else if !conflicting.contains(groupID) {
+                map[groupID] = canonical
+            }
+        }
+    }
+    print("[containers] LSApplicationWorkspace app groups: \(map.count) group container(s) mapped")
+    return map
+}
+
+/// Bundle ID for one scanned container path from an
+/// appMap (canonical path -> bundle ID). Exact canonical
+/// match first; when the spellings still differ (a /var
+/// vs /private/var form canonicalScanPath did not unify,
+/// a trailing slash), join on the container directory
+/// name instead: the UUID folder name is the same
+/// container in both lists, so matching it against the
+/// official list is identification by bundle ID, never a
+/// guess from the UUID itself. Only a UNIQUE directory
+/// name resolves; several different bundle IDs under one
+/// name return nil.
+func wtBundleID(forContainerPath path: String, in appMap: [String: String]) -> String? {
+    if let exact = appMap[canonicalScanPath(path)] {
+        return exact
+    }
+    let directoryName = (path as NSString).lastPathComponent
+    guard !directoryName.isEmpty else { return nil }
+    var matches = Set<String>()
+    for (containerPath, bundleID) in appMap
+    where (containerPath as NSString).lastPathComponent == directoryName {
+        matches.insert(bundleID)
+    }
+    return matches.count == 1 ? matches.first : nil
+}
+
+/// Result of one official-app-list lookup: the resolved
+/// container path (nil on a miss) plus a short stage
+/// description for the Log, so a device test shows
+/// exactly which stage identified — or failed to
+/// identify — the target.
+struct WTContainerLookup {
+    var path: String?
+    var stage: String
+}
+
+/// Identify a target container by bundle ID (Application
+/// scope) or group identifier (AppGroup scope) from the
+/// official app list — the same LSApplicationWorkspace
+/// identification the Normal App Data scan uses (fix
+/// 786be4b4), now shared by every Deploy method.
+///
+/// This is the stage WorkFile was missing: it listed the
+/// UUID folders under the containers root and tried to
+/// name each one from its metadata plist, but on iOS
+/// 27.3 beta 1 that plist will not read under any grant
+/// (see wtApplicationContainerMap), so every folder
+/// stayed a bare UUID and the target was never found.
+/// The app list needs no grant and no plist read: each
+/// app already carries its bundle ID and its container
+/// path, so the lookup is bundle ID -> path directly.
+///
+/// Order: exact match in the scope's own family first,
+/// then exact in the other family (the cross-family
+/// fallback the WorkFile root scan always had, so a
+/// package whose scope and identifier disagree about the
+/// family still finds its named target), then the ONE
+/// team-suffixed bundle ID (identifier + "." + team, this
+/// app's own container). Several team-suffixed matches
+/// refuse to guess. A miss returns nil with the stage
+/// that missed; callers then run their existing
+/// metadata-plist / xattr scan as the fallback, so
+/// containers the app list does not know (daemons,
+/// unlisted groups) keep their old path. The returned
+/// path is canonicalized (/private spelling), the form
+/// the WorkFile BlobSwap grant requires.
+func wtResolveContainerByIdentifier(identifier: String, scope: String) -> WTContainerLookup {
+    let appMap = wtApplicationContainerMap()
+    // Invert path -> bundle ID. One bundle ID naming two
+    // different containers is ambiguous: drop it and log,
+    // never pick one.
+    var byBundleID: [String: String] = [:]
+    var conflicting = Set<String>()
+    for (containerPath, bundleID) in appMap {
+        if let existing = byBundleID[bundleID], existing != containerPath {
+            conflicting.insert(bundleID)
+            print("[containers] bundle ID \(bundleID) maps to two containers (\(existing), \(containerPath)) — dropping it, not guessing")
+            byBundleID[bundleID] = nil
+        } else if !conflicting.contains(bundleID) {
+            byBundleID[bundleID] = containerPath
+        }
+    }
+    let byGroupID = wtAppGroupContainerMap()
+
+    if appMap.isEmpty && byGroupID.isEmpty {
+        return WTContainerLookup(path: nil, stage: "official app list unavailable (no apps or groups mapped)")
+    }
+
+    let families: [(name: String, map: [String: String])] = scope == "AppGroup"
+        ? [(name: "AppGroup", map: byGroupID), (name: "Application", map: byBundleID)]
+        : [(name: "Application", map: byBundleID), (name: "AppGroup", map: byGroupID)]
+    for family in families {
+        if let path = family.map[identifier] {
+            return WTContainerLookup(
+                path: canonicalScanPath(path),
+                stage: "official app list, exact \(family.name) match \(identifier) -> \(canonicalScanPath(path))"
+            )
+        }
+    }
+
+    let prefixed = byBundleID.filter { $0.key.hasPrefix(identifier + ".") }
+    if prefixed.count == 1, let match = prefixed.first {
+        return WTContainerLookup(
+            path: canonicalScanPath(match.value),
+            stage: "official app list, team-suffixed match \(match.key) -> \(canonicalScanPath(match.value))"
+        )
+    }
+    if prefixed.count > 1 {
+        return WTContainerLookup(
+            path: nil,
+            stage: "official app list, \(prefixed.count) team-suffixed matches for \(identifier) — refusing to guess"
+        )
+    }
+    return WTContainerLookup(
+        path: nil,
+        stage: "official app list, no match for \(identifier) (\(byBundleID.count) app(s), \(byGroupID.count) group(s) mapped)"
+    )
 }
 
 /// Human-friendly byte size for container/file rows.

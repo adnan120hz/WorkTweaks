@@ -431,6 +431,7 @@ private struct FeaturesPage: View {
             ("Look & Feel", [
                 ("photo.fill", "PosterBoard", "Make lock-screen wallpapers from your photos and videos."),
                 ("shield.fill", "Splash Ad Cache Lock", "Lock ad splash-screen caches so apps open without the splash ad."),
+                ("menubar.rectangle", "Status Bar", "Custom carrier, clock, bars and hidden icons — requires iCloud Drive Sync ON and a paid developer certificate."),
             ]),
             ("Setup & More", [
                 ("airplane", "Airlift", "Flash passcode themes and wallet card skins over the pairing tunnel."),
@@ -469,6 +470,15 @@ private struct FeaturesPage: View {
                         }
                         .padding(.vertical, 4)
                     }
+                }
+
+                WTSectionCard(header: wtLang.tr("Status Bar & iOS 18 Icon — Requirements")) {
+                    Text(wtLang.tr("These features use the hotd0g escape. They require iCloud Drive Sync turned ON (Settings → your name → iCloud → iCloud Drive → Sync this iPhone) and the app signed with a paid developer certificate whose bundle ID matches the app. With a free certificate, or iCloud Drive off, they will not work."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
                 }
             }
             .padding(.horizontal, 20)
@@ -527,6 +537,8 @@ private struct CreditsPage: View {
         [
             ("WorkTweaks", "AGPL-3.0"),
             ("worse_query — ForceQuit OS", "GPL-3.0"),
+            ("hotd0g — Simon Münch (lostfnm)", "GPL-3.0"),
+            ("Facet — huamidev", "GPL-3.0"),
             ("mond — rooootdev", "AGPL-3.0"),
             ("Nugget — leminlimez", "AGPL-3.0"),
             ("Pocket Poster — leminlimez", "GPL-3.0"),
@@ -542,6 +554,9 @@ private struct CreditsPage: View {
     private var creditRows: [(name: String, role: String)] {
         [
             ("ForceQuit OS — worse_query", "The core system: the sandbox escape and MobileGestalt access this whole app is built on."),
+            ("hotd0g — by Simon Münch (lostfnm)", "The sandbox escape behind Status Bar customization and iOS 18 Icon delivery."),
+            ("Facet — by huamidev", "The Status Bar system: archive encoding and hotd0g grant flow."),
+            ("LSNguyen", "Told us iCloud Drive Sync must be ON for the hotd0g Status Bar features."),
             ("mond — by rooootdev", "The CacheExtra key knowledge — the tweak-key research the WorkTweaks tweak catalog is built on."),
             ("Nugget — by leminlimez", "The file-based CacheData pattern method used by Enable iPadOS Mode (MobileGestaltCacheDataTweak)."),
             ("Pocket Poster — leminlimez", "Reference — video-to-wallpaper (CAML) builder used by the PosterBoard wallpaper maker."),

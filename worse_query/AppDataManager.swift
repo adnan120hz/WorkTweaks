@@ -12,10 +12,18 @@ import Combine
 //    (wtPathleakChildren). A grant on the container root itself
 //    is refused by the kernel with -6, so — exactly like the
 //    fork — this file never attempts one to enumerate.
-//  - A container's app is identified the fork's way
-//    (wtContainerIdentifier): grant the container directory,
-//    read the com.apple.containermanager.identifier xattr,
-//    release.
+//  - A container's app is identified by bundle ID from
+//    the official app list first (wtApplicationContainerMap
+//    + wtBundleID, fix 786be4b4 — the same identification
+//    every Deploy method now shares via
+//    wtResolveContainerByIdentifier), because the fork's
+//    way (wtContainerIdentifier: grant the container
+//    directory, read the
+//    com.apple.containermanager.identifier xattr, then the
+//    metadata plist) is dead on iOS 27.3 beta 1 and left
+//    every row a bare UUID folder name. The fork read
+//    stays as the per-container fallback for containers
+//    the app list does not know.
 //  - Browsing holds ONE grant on the opened container (the
 //    fork's consumeExtension argument pattern, via
 //    SandboxBridge) and works under it with FileManager; the
@@ -220,7 +228,12 @@ final class AppDataManager: ObservableObject {
             for (index, path) in unique.enumerated() {
                 let directoryName = (path as NSString).lastPathComponent
                 let bundleID: String?
-                if let mapped = appMap[canonicalScanPath(path)] {
+                // Join on bundle ID via the official list:
+                // canonical path first, then the container
+                // directory name against the list's paths
+                // (wtBundleID) — never a name guessed from
+                // the UUID folder itself.
+                if let mapped = wtBundleID(forContainerPath: path, in: appMap) {
                     bundleID = mapped
                     resolvedViaMap += 1
                 } else if let fallback = wtContainerIdentifier(atPath: path) {
@@ -269,7 +282,13 @@ final class AppDataManager: ObservableObject {
                 self.containers = merged
                 self.isScanning = false
                 self.didScan = true
-                self.scanSummary = String(format: "%d container(s) found in %.1fs.", merged.count, totalElapsed)
+                // Honest summary: rows the official list and
+                // the fallback both missed still show their
+                // UUID folder name — say so instead of
+                // presenting them as identified apps.
+                self.scanSummary = unresolved > 0
+                    ? String(format: "%d container(s) found in %.1fs. %d could not be identified by bundle ID and are shown by folder name.", merged.count, totalElapsed, unresolved)
+                    : String(format: "%d container(s) found in %.1fs.", merged.count, totalElapsed)
                 print(String(format: "[AppData] scan finished: %d container(s) in %.1fs", merged.count, totalElapsed))
             }
         }

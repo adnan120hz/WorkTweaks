@@ -1,115 +1,59 @@
 import Foundation
+import Darwin
 
-// MARK: - Status Bar customization via hotd0g (iOS 17 – 27.3 RC)
+// MARK: - Status Bar customization via hotd0g (iOS 17 - 27.3 RC)
 //
-// User order 2026-12-13: "harus nya support ios 17 sampai 27.3 rc"
-// and the correction the same morning: "status bar nya bukan
-// silent icon, beda ini" — this feature is status-bar
-// CUSTOMIZATION, not the silent icon. The manual silent-icon
-// guide in Tweaks stays a guide only and is not part of this menu.
+// Backend: Facet system (huamidev / huami1314/Facet,
+// GPL-3.0-only; archive encoder in WTStatusBarFacet.swift +
+// WTBinaryPlist.swift, ported from Facet StatusBarArchive /
+// BinaryPlist). Facet 0.1.7 is device-proven on the user's
+// iPhone (iOS 27.0.1, carrier + signal render) when ALL of
+// these hold: iCloud Drive sync ON, app bundle ID == signing
+// certificate App ID, com.apple.developer.siri entitlement
+// present, paid developer certificate. The menu shows those
+// requirements and the checkable signing state (entitlements
+// via TaskEntitlements / csops, iCloud account token); the
+// paid/free tier and the iCloud Drive sync toggle themselves
+// cannot be read by the app and are never claimed as checked.
 //
-// What is customized, and the repo evidence for each piece (the
-// v6.1 Status Bar system, ~/workspace/wt-v61-restore/f82da0e9/
-// StatusBarOverrides.swift + StatusBarView.swift +
-// SpringBoardView.swift; its strings still ship in WTLang.swift):
+// Route split, exactly like Facet:
+//  * iOS >= 27: archive ONLY
+//    (/private/var/mobile/Library/SpringBoard/
+//    StatusBarOverrides.archive, hand-built binary plist,
+//    full $classes chains, Facet defaults). The classic
+//    struct is never written on iOS 27 (the old WorkTweaks
+//    dual-write is gone: it is a prime suspect for why the
+//    old archive never rendered on device).
+//  * iOS < 27: classic struct ONLY (the pre-existing
+//    WorkTweaks classic writer below, merged into existing
+//    bytes): carrier/badge/bars/network/clock + classic item
+//    hides for WiFi/Cellular/all-items. Facet-only slots
+//    (rotation lock, silent bell, Focus, Bluetooth, Wi-Fi
+//    bars, shown battery percentage, Hide Battery/Clock)
+//    have no proven classic offsets here and are reported
+//    as not applied on iOS < 27 instead of being faked.
+//  * Apply: write in place (open O_CREAT|O_WRONLY|O_TRUNC,
+//    0644, fsync - Facet write mechanics) after a read-write
+//    hotd0g grant (WTHotd0g ladder), back up originals first,
+//    verify by re-reading exact bytes + decoding the carrier,
+//    roll back on mismatch. UI auto-resprings after Apply.
+//  * Remove: DELETE both override files (archive + classic,
+//    Facet restore), verify absent, then the user must reboot
+//    immediately WITHOUT respringing on iOS >= 27 -
+//    respringing lets SpringBoard/systemstatusd write the old
+//    override back (Facet). No auto-respring after Remove on
+//    iOS >= 27; on iOS < 27 Remove resprings (Facet).
+//  * Battery-percentage show/hide (SBShowBatteryPercentage
+//    in com.apple.springboard.plist) stays the decoupled
+//    pre-existing route: Preferences grant is EPERM on the
+//    user's device, so its failure is a note, never a
+//    whole-Apply failure. The shown percentage VALUE is the
+//    archive mainBatteryEntry (Facet), iOS >= 27.
 //
-//  * Carrier name (primary/secondary SIM, max 64), service badge
-//    (max 8), signal-bar count (`displayValue`, static) and fixed
-//    network-type label — written as the SpringBoard overrides
-//    archive HomeDomain `/Library/SpringBoard/
-//    StatusBarOverrides.archive`
-//    (_SBSystemStatusStatusBarOverridesArchiveRecord ->
-//    STStatusBarData -> STStatusBarDataCellularEntry x2).
-//  * Hide VPN / Location / Alarm icons — the archive record's
-//    `suppressedBackgroundActivityIdentifiers` set ("vpn" /
-//    "location" / "alarm" from the v6.1 UI). NOTE: v6.1 never
-//    actually encoded the set (applyStatusBar dropped it and the
-//    record hardcoded an empty NSSet), so hiding was unwired
-//    there; here the set is encoded for real. Still partial —
-//    some icons may show.
-//  * Battery percentage — `SBShowBatteryPercentage` (Bool) in
-//    HomeDomain `/Library/Preferences/com.apple.springboard.plist`
-//    (v6.1 SpringBoardOverrides). Written by MERGING into the
-//    existing plist so other keys survive (v6.1 replaced the
-//    whole file with a one-key plist; this does not).
-//
-// Clock text (user order 2026-12-13 "tambah ganti teks di
-// clock status bar"): NO proven time entry exists in the
-// iOS 27+ archive (STStatusBarData carries cellular entries
-// only), and a guessed entry risks SpringBoard dropping the
-// whole record — carrier included. But user evidence
-// 2026-12-13 (screenshots: clock replaced by a watermelon
-// emoji + custom carriers, confirmed "itu ios 27") shows the
-// classic file still renders on iOS 27. So clock text uses
-// the classic mechanism on ALL supported iOS (17–27.3 RC):
-// binary
-// `Library/SpringBoard/statusBarOverrides` (lowercase s),
-// StatusBarOverrideData 3944 bytes, raw struct at offset 64,
-// overrideTimeString bitfield offset 44 bit 16 (= byte 46
-// bit 0), timeString char[64] raw offset 46 (absolute 110),
-// shortTimeString raw offset 110 (absolute 174). Layout from
-// GoldenNugget-mobile StatusBarModel.swift serialiseClassic().
-// Existing classic bytes are merged, never zeroed, so other
-// classic overrides survive, and the carrier archive record
-// is left untouched by clock writes. Emoji / free text OK.
-// Hide WiFi / Cellular / Status Bar (user orders 2026-12-13
-// "sama hide wifi dan status bar" + "dan celuler"): classic
-// per-item overrides (overrideItemIsEnabled[46] at offset 0,
-// itemIsEnabled[46] at raw offset 0; indices from
-// GoldenNugget-mobile StatusBarModel StatusBarItem, a
-// transcription of SBStatusBarItem). Hide WiFi = item 9
-// cellularDataNetwork (GoldenNugget's row is literally
-// "Disable Wi-Fi icon") + secondary 10. Hide Cellular =
-// signal 4/5 + service 6/7 (both SIMs). No whole-status-bar
-// flag is proven anywhere (v6.1, GoldenNugget, archive), so
-// Hide Status Bar hides every known item (28 named indices)
-// and is labeled that way in the UI. Archive suppressed
-// identifiers stay vpn/location/alarm only — no "wifi" /
-// "cellular" identifier is evidenced, none is invented.
-// NOT offered: date, battery level — not faked here.
-//
-// Transport: hotd0g (Simon Münch / lostfnm, GPL-3.0, claims
-// iOS 15.0–27.3 RC) instead of v6.1's partial restore, so the
-// menu works iOS 17 through 27.3 RC — including 27.3 beta 2+
-// where worse_query is patched. No feature flag: Apply / Remove /
-// status are live. Honesty rules: a grant whose token is not
-// read-write refuses to write; originals are backed up before
-// the first write; every write is verified by re-reading and
-// rolled back on mismatch; every stage logs.
-//
-// Device evidence 2026-12-13 (build 000a065d, iOS 27.0.1):
-// fid grant on Library/SpringBoard is read-write + writable
-// (carrier from app Documents' real fp: record) and
-// overridesPresent=true, BUT every grant rung for
-// Library/Preferences fails EPERM and the springboard plist
-// does not exist yet. So archive and battery are DECOUPLED:
-// the carrier archive applies/removes/statuses on its own;
-// battery percentage is optional and its failure is a note,
-// never a whole-feature failure. User also reported a carrier
-// Apply that succeeded with no visible effect — the archive
-// format below is byte-for-byte the v6.1 builder (same class
-// names, entry defaults, archiver), and SpringBoard only
-// reads it when it starts, so Apply/Remove success now offers
-// the app's respring popup, and the written archive is
-// re-decoded and its carrier entries logged to prove content.
-//
-// Dual-write (2026-12-13, build 36c07309: archive on disk
-// carrier="Asnad" yet status bar unchanged, no Apply in that
-// session): GoldenNugget picks ONE mechanism by version —
-// classic struct iOS <=26, archive iOS 27+ ("From iOS 27
-// SpringBoard no longer reads the classic binary struct",
-// StatusBarArchive.swift; StatusBarSelection mechanism) —
-// while user screenshots show classic clock/carrier rendering
-// on iOS 27. Which file a given 27.0.1 SpringBoard reads is
-// therefore not settled by either source alone, so Apply now
-// writes BOTH: archive (entry defaults verified identical to
-// GoldenNugget _ENTRY_DEFAULTS: status 5, enabled true,
-// type 0) and the classic carrier/badge/bars/network fields
-// (serviceString raw 448, secondary 548, crossfade 648/748,
-// badge raw 3161/3261, bars int raw 440/444, network int
-// raw 2096/2100, override bits per StatusBarModel Override
-// table), merged into existing classic bytes. Remove clears
-// both. Battery stays decoupled.
+// Hide WiFi / Cellular / Battery / Clock are user-ordered
+// additions Facet does not have: disabled entries with the
+// exact subclass for the slot (see WTStatusBarFacet.swift),
+// not yet device-proven.
 
 // MARK: Options model
 
@@ -141,36 +85,54 @@ struct WTStatusBarOptions: Equatable {
     var hideVPN = false
     var hideLocation = false
     var hideAlarm = false
-    /// Classic per-item hides (see header evidence).
+    /// Facet hide-icons set (disabled archive entries).
+    var hideRotationLock = false
+    var hideSilentBell = false
+    var hideFocus = false
+    var hideBluetooth = false
+    /// User-ordered hides Facet does not have (disabled
+    /// entries, exact subclass; not yet device-proven).
+    /// On iOS < 27 WiFi/Cellular fall back to classic item
+    /// hides; Battery/Clock have no classic path.
     var hideWiFi = false
     var hideCellular = false
-    /// Hides every known status bar item — no proven
+    var hideBattery = false
+    var hideClock = false
+    /// Disables every slot the encoder knows (iOS >= 27) /
+    /// hides every known classic item (iOS < 27). No proven
     /// whole-bar flag exists, labeled honestly in the UI.
     var hideStatusBar = false
     var battery: WTStatusBarBattery = .unchanged
-    /// Custom clock text — classic file, all supported iOS.
+    /// Shown battery percentage value (archive
+    /// mainBatteryEntry, Facet; iOS >= 27).
+    var batteryPercent = WTStatusBarField(set: false, text: "", value: 100)
+    /// Wi-Fi bars 0-3 (archive wifiEntry, Facet; iOS >= 27).
+    var wifiBars = WTStatusBarField(set: false, text: "", value: 3)
+    /// Custom clock text: archive timeEntry on iOS >= 27,
+    /// classic struct on iOS < 27.
     var clockText = WTStatusBarField()
 
-    var suppressedIdentifiers: Set<String> {
-        var set = Set<String>()
-        if hideVPN { set.insert("vpn") }
-        if hideLocation { set.insert("location") }
-        if hideAlarm { set.insert("alarm") }
-        return set
+    /// True when any Facet hide-icon toggle is on.
+    var hasHiddenIcons: Bool {
+        hideVPN || hideLocation || hideRotationLock || hideAlarm
+            || hideSilentBell || hideFocus || hideBluetooth
     }
 
-    /// True when the overrides archive would carry anything.
+    /// True when the iOS >= 27 archive would carry anything.
+    /// (Facet hasAnyArchiveOverride, extended with badge /
+    /// network-only entries and the extra hides.)
     var hasArchiveOverrides: Bool {
         carrierName.set || secondaryCarrierName.set
             || serviceBadge.set || secondaryServiceBadge.set
             || signalBars.set || secondarySignalBars.set
             || dataNetworkType.set || secondaryDataNetworkType.set
-            || !suppressedIdentifiers.isEmpty
+            || (clockText.set && !clockText.text.isEmpty)
+            || batteryPercent.set || wifiBars.set
+            || hasHiddenIcons
+            || hideWiFi || hideCellular || hideBattery || hideClock
+            || hideStatusBar
     }
 
-    /// Clock counts on every supported iOS (17–27.3 RC):
-    /// user evidence 2026-12-13 shows the classic file
-    /// renders on iOS 27 too.
     var hasClock: Bool { clockText.set }
 
     /// Classic item indices this selection hides.
@@ -184,25 +146,35 @@ struct WTStatusBarOptions: Equatable {
 
     var hasClassicHides: Bool { hideWiFi || hideCellular || hideStatusBar }
 
-    var hasAny: Bool {
-        hasArchiveOverrides || battery != .unchanged || hasClock || hasClassicHides
+    /// Selections with no proven classic-struct path; on
+    /// iOS < 27 these are reported as not applied.
+    var classicUnsupportedSelections: [String] {
+        var names: [String] = []
+        if hideRotationLock { names.append("Hide Rotation Lock") }
+        if hideSilentBell { names.append("Hide Silent Bell") }
+        if hideFocus { names.append("Hide Focus") }
+        if hideBluetooth { names.append("Hide Bluetooth") }
+        if hideVPN { names.append("Hide VPN") }
+        if hideLocation { names.append("Hide Location") }
+        if hideAlarm { names.append("Hide Alarm") }
+        if hideBattery { names.append("Hide Battery") }
+        if hideClock { names.append("Hide Clock") }
+        if batteryPercent.set { names.append("Shown battery percentage") }
+        if wifiBars.set { names.append("Wi-Fi bars") }
+        return names
     }
 
-    /// The archive only creates a cellular entry when that SIM's
-    /// carrier name is set (the proven v6.1 shape); badge / bars /
-    /// network ride on that entry. Refuse those without a carrier
-    /// name instead of silently dropping them or writing an entry
-    /// with no carrier string (which could blank the carrier).
+    var hasAny: Bool {
+        hasArchiveOverrides || battery != .unchanged
+    }
+
+    /// Facet creates a cellular entry for bars alone (carrier
+    /// $null, default bars 4, network type 5G), so badge /
+    /// bars / network no longer need a carrier name. Only an
+    /// empty clock text is refused (Facet gates timeOn on
+    /// non-empty text too); Hide Clock wins over clock text.
     var validationError: String? {
-        if !carrierName.set,
-           serviceBadge.set || signalBars.set || dataNetworkType.set {
-            return "Badge, signal bars and network label for the primary line need the primary carrier name turned on too — they are stored on the same entry. Set the carrier name (it can be your current one) and Apply again."
-        }
-        if !secondaryCarrierName.set,
-           secondaryServiceBadge.set || secondarySignalBars.set || secondaryDataNetworkType.set {
-            return "Badge, signal bars and network label for the secondary line need the secondary carrier name turned on too — they are stored on the same entry. Set the carrier name (it can be your current one) and Apply again."
-        }
-        if hasClock,
+        if hasClock, !hideClock, !hideStatusBar,
            clockText.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return "Clock text is turned on but empty — type the clock text first, or turn it off."
         }
@@ -269,29 +241,49 @@ final class WTStatusBarCellularEntry: NSObject, NSCoding {
         }
     }
 
-    private static let ownKeys: Set<String> = [
-        "string", "crossfadeString", "badgeString", "displayValue", "type",
-    ]
-
+    // Writing is done by the Facet hand-built encoder
+    // (WTStatusBarFacet); this class only decodes read-backs.
     func encode(with coder: NSCoder) {
-        for (key, entry) in WTStatusBarArchiveBuilder.entryDefaults where !Self.ownKeys.contains(key) {
-            switch entry {
-            case .null: coder.encode(nil, forKey: key)
-            case .value(let wrapped): coder.encode(wrapped, forKey: key)
-            }
-        }
-        if let string { coder.encode(string, forKey: "string") }
-        if let string { coder.encode(string, forKey: "crossfadeString") }
-        if let badgeString { coder.encode(badgeString, forKey: "badgeString") }
+        coder.encode(string, forKey: "string")
+        coder.encode(crossfadeString, forKey: "crossfadeString")
+        coder.encode(badgeString, forKey: "badgeString")
         if let displayValue { coder.encode(displayValue, forKey: "displayValue") }
         coder.encode(networkType, forKey: "type")
     }
 }
 
-/// `STStatusBarData` — the two carrier entries, either optional.
+/// One `STStatusBarDataStringEntry` (clock timeEntry).
+/// Decode-only, like the cellular entry above.
+final class WTStatusBarStringEntry: NSObject, NSCoding {
+    var enabled: Bool = true
+    var stringValue: String?
+
+    override init() { super.init() }
+
+    convenience init(coder: NSCoder) {
+        self.init()
+        if coder.containsValue(forKey: "enabled") {
+            enabled = coder.decodeBool(forKey: "enabled")
+        }
+        if coder.containsValue(forKey: "stringValue") {
+            stringValue = coder.decodeObject(forKey: "stringValue") as? String
+        }
+    }
+
+    func encode(with coder: NSCoder) {
+        coder.encode(enabled, forKey: "enabled")
+        coder.encode(stringValue, forKey: "stringValue")
+    }
+}
+
+/// `STStatusBarData` — carrier entries + clock, all optional.
+/// Other Facet entries (battery/Wi-Fi/disabled hides) are not
+/// decoded here; the unarchiver only materialises requested
+/// keys, so they never block the carrier read-back.
 final class WTStatusBarData: NSObject, NSCoding {
     var cellularEntry: WTStatusBarCellularEntry?
     var secondaryCellularEntry: WTStatusBarCellularEntry?
+    var timeEntry: WTStatusBarStringEntry?
 
     init(cellularEntry: WTStatusBarCellularEntry?, secondaryCellularEntry: WTStatusBarCellularEntry?) {
         self.cellularEntry = cellularEntry
@@ -306,16 +298,21 @@ final class WTStatusBarData: NSObject, NSCoding {
         if coder.containsValue(forKey: "secondaryCellularEntry") {
             secondaryCellularEntry = coder.decodeObject(of: WTStatusBarCellularEntry.self, forKey: "secondaryCellularEntry")
         }
+        if coder.containsValue(forKey: "timeEntry") {
+            timeEntry = coder.decodeObject(of: WTStatusBarStringEntry.self, forKey: "timeEntry")
+        }
     }
 
     func encode(with coder: NSCoder) {
         if let cellularEntry { coder.encode(cellularEntry, forKey: "cellularEntry") }
         if let secondaryCellularEntry { coder.encode(secondaryCellularEntry, forKey: "secondaryCellularEntry") }
+        if let timeEntry { coder.encode(timeEntry, forKey: "timeEntry") }
     }
 }
 
-/// The root record. Unlike v6.1, the suppressed-identifiers set
-/// is the user's real selection, not a hardcoded empty set.
+/// The root record. Facet always writes an EMPTY suppressed
+/// set (hides are disabled entries); decode keeps the field
+/// so pre-Facet archives still read back honestly.
 final class WTStatusBarRecord: NSObject, NSCoding {
     let data: WTStatusBarData
     var suppressed: Set<String>
@@ -339,96 +336,19 @@ final class WTStatusBarRecord: NSObject, NSCoding {
     }
 }
 
-// MARK: - Archive builder
+// MARK: - Archive builder (Facet encoder)
 
+/// Thin wrapper over WTStatusBarFacet (the Facet port) so
+/// call sites keep one builder name. Empty Data = encoder
+/// failure; callers must refuse to write it.
 enum WTStatusBarArchiveBuilder {
-    static let maxCarrierLength = 64
-    static let maxBadgeLength = 8
-    static let maxBars = 5
-
     static let recordClassName = "_SBSystemStatusStatusBarOverridesArchiveRecord"
     static let dataClassName = "STStatusBarData"
     static let cellularClassName = "STStatusBarDataCellularEntry"
+    static let stringClassName = "STStatusBarDataStringEntry"
 
-    /// One entry field, distinguishing "archiver null" from a real value.
-    enum EntryValue {
-        case null
-        case value(Any)
-    }
-
-    /// Fixed cellular-entry values. `status` 5 is "connected" and
-    /// `enabled` true is what makes the entry render at all. (v6.1.)
-    static let entryDefaults: [String: EntryValue] = [
-        "badgeString": .null,
-        "callForwardingEnabled": .value(false),
-        "displayRawValue": .value(0),
-        "enabled": .value(true),
-        "isBootstrapCellular": .value(false),
-        "lowDataModeActive": .value(false),
-        "numberSharingState": .value(0),
-        "rawValue": .value(0),
-        "showsSOSWhenDisabled": .value(false),
-        "sosAvailable": .value(false),
-        "status": .value(5),
-        "suffixString": .null,
-        "type": .value(0),
-        "wifiCallingEnabled": .value(false),
-    ]
-
-    /// Build the archive payload. With nothing set this returns
-    /// the **reset** record: a structurally valid archive whose
-    /// status-bar data carries no cellular entries, which
-    /// SpringBoard decodes as "no overrides" and then unlinks.
     static func build(_ options: WTStatusBarOptions) -> Data {
-        let primary = truncate(options.carrierName, max: maxCarrierLength)
-        let secondary = truncate(options.secondaryCarrierName, max: maxCarrierLength)
-
-        var primaryEntry: WTStatusBarCellularEntry?
-        if let primary {
-            primaryEntry = WTStatusBarCellularEntry(
-                string: primary,
-                badge: options.serviceBadge.set ? truncateBadge(options.serviceBadge.text) : nil,
-                displayValue: clampBars(options.signalBars.set ? options.signalBars.value : nil),
-                networkType: options.dataNetworkType.set ? max(0, min(30, options.dataNetworkType.value)) : 0)
-        }
-        var secondaryEntry: WTStatusBarCellularEntry?
-        if let secondary {
-            secondaryEntry = WTStatusBarCellularEntry(
-                string: secondary,
-                badge: options.secondaryServiceBadge.set ? truncateBadge(options.secondaryServiceBadge.text) : nil,
-                displayValue: clampBars(options.secondarySignalBars.set ? options.secondarySignalBars.value : nil),
-                networkType: options.secondaryDataNetworkType.set ? max(0, min(30, options.secondaryDataNetworkType.value)) : 0)
-        }
-
-        let record = WTStatusBarRecord(
-            data: WTStatusBarData(cellularEntry: primaryEntry,
-                                  secondaryCellularEntry: secondaryEntry),
-            suppressed: options.suppressedIdentifiers)
-
-        let archiver = NSKeyedArchiver(requiringSecureCoding: false)
-        archiver.setClassName(recordClassName, for: WTStatusBarRecord.self)
-        archiver.setClassName(dataClassName, for: WTStatusBarData.self)
-        archiver.setClassName(cellularClassName, for: WTStatusBarCellularEntry.self)
-        archiver.encode(record, forKey: NSKeyedArchiveRootObjectKey)
-        archiver.finishEncoding()
-        return archiver.encodedData
-    }
-
-    private static func truncate(_ field: WTStatusBarField, max: Int) -> String? {
-        guard field.set else { return nil }
-        let cut = String(field.text.prefix(max))
-        return cut.isEmpty ? "" : cut
-    }
-
-    private static func truncateBadge(_ text: String) -> String? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cut = String(trimmed.prefix(maxBadgeLength))
-        return cut.isEmpty ? nil : cut
-    }
-
-    private static func clampBars(_ value: Int?) -> Int? {
-        guard let value else { return nil }
-        return max(0, min(maxBars, value))
+        WTStatusBarFacet.data(from: options) ?? Data()
     }
 }
 
@@ -443,9 +363,10 @@ enum WTStatusBarHotd0g {
     static let springboardPlistPath = "/private/var/mobile/Library/Preferences/com.apple.springboard.plist"
     static let preferencesDir = "/private/var/mobile/Library/Preferences"
     static let batteryKey = "SBShowBatteryPercentage"
-    /// Classic binary overrides (all supported iOS), lowercase s.
-    /// Same SpringBoard dir as the archive, so the same
-    /// proven fid grant covers it.
+    /// Classic binary overrides (iOS < 27 only, Facet route
+    /// split), lowercase s. Same SpringBoard dir as the
+    /// archive, so the same proven fid grant covers it.
+    /// Remove deletes it on every iOS (Facet restore).
     static let classicPath = "/private/var/mobile/Library/SpringBoard/statusBarOverrides"
     /// StatusBarOverrideData layout (GoldenNugget reference):
     /// 3944-byte struct, raw values at offset 64.
@@ -502,9 +423,77 @@ enum WTStatusBarHotd0g {
         MGPaths.backupsDir.appendingPathComponent("hotd0g-statusbar-classic-backup.json")
     }
 
+    /// iOS 27+ reads StatusBarOverrides.archive; below that
+    /// the classic struct. Never both (Facet usesArchive).
+    static var usesArchive: Bool {
+        ProcessInfo.processInfo.isOperatingSystemAtLeast(
+            OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0))
+    }
+
     struct Result {
         let ok: Bool
         let message: String
+        /// Remove on iOS >= 27: user must reboot immediately
+        /// WITHOUT respringing (Facet). The UI must not
+        /// auto-respring when this is true.
+        var requiresReboot: Bool = false
+    }
+
+    /// Checkable signing state (Facet conditions). nil =
+    /// could not be read, never guessed. The paid/free
+    /// certificate tier and the iCloud Drive sync toggle
+    /// cannot be read by the app; only the iCloud account
+    /// token presence is checkable.
+    struct SigningStatus {
+        let bundleID: String
+        /// application-identifier entitlement (TEAMID.bundle).
+        let applicationIdentifier: String?
+        /// Bundle ID == certificate App ID (suffix match).
+        let bundleMatchesCertificate: Bool?
+        let siriEntitlement: Bool?
+        let iCloudAccountPresent: Bool
+
+        var logSummary: String {
+            "bundleID=\(bundleID) applicationIdentifier=\(applicationIdentifier ?? "unknown") "
+                + "bundleMatchesCertificate=\(bundleMatchesCertificate.map { String($0) } ?? "unknown") "
+                + "siriEntitlement=\(siriEntitlement.map { String($0) } ?? "unknown") "
+                + "iCloudAccountPresent=\(iCloudAccountPresent) "
+                + "(paid cert tier + iCloud Drive sync toggle: not readable by the app)"
+        }
+    }
+
+    /// Read this process's real signed entitlements via
+    /// TaskEntitlements (csops) - whatever signer put there.
+    static func signingStatus() -> SigningStatus {
+        let bundleID = Bundle.main.bundleIdentifier ?? ""
+        var appID: String?
+        var siri: Bool?
+        if let data = wtTaskEntitlements(),
+           let dict = try? PropertyListSerialization.propertyList(
+               from: data, options: [], format: nil) as? [String: Any] {
+            appID = dict["application-identifier"] as? String
+            siri = dict["com.apple.developer.siri"] as? Bool
+            if siri == nil, dict["com.apple.developer.siri"] != nil {
+                // Present but not a Bool: count as present.
+                siri = true
+            }
+        } else {
+            print("[hotd0g-statusbar] signing: entitlements unreadable errno=\(wtTaskEntitlementsErrno())")
+        }
+        let matches: Bool?
+        if let appID, !bundleID.isEmpty {
+            matches = appID == bundleID || appID.hasSuffix("." + bundleID)
+        } else {
+            matches = nil
+        }
+        let status = SigningStatus(
+            bundleID: bundleID,
+            applicationIdentifier: appID,
+            bundleMatchesCertificate: matches,
+            siriEntitlement: siri,
+            iCloudAccountPresent: FileManager.default.ubiquityIdentityToken != nil)
+        print("[hotd0g-statusbar] signing: \(status.logSummary)")
+        return status
     }
 
     struct Status {
@@ -519,8 +508,8 @@ enum WTStatusBarHotd0g {
         let batteryDetail: String
         /// Carrier name decoded from the archive on disk, if any.
         let archiveCarrier: String?
-        /// Clock text read from the classic file (all supported iOS,
-        /// override flag set); nil otherwise.
+        /// Clock text on disk: archive timeEntry on iOS >= 27,
+        /// classic struct below that; nil when not overridden.
         let clockText: String?
         /// Classic item indices currently overridden to hidden.
         let classicHiddenItems: Set<Int>
@@ -535,6 +524,8 @@ enum WTStatusBarHotd0g {
         let diskNetworkType: Int
         let diskSecondaryNetworkType: Int
         let diskSuppressed: Set<String>
+        let signing: SigningStatus
+        let usesArchive: Bool
     }
 
     // MARK: Grant ladder
@@ -700,12 +691,50 @@ enum WTStatusBarHotd0g {
 
     /// Write `data` to `path` and verify by re-reading the exact
     /// bytes. On any failure, roll back to `original` (nil =
-    /// the file did not exist; rollback removes it, or for the
-    /// archive writes the reset record SpringBoard unlinks).
+    /// the file did not exist; rollback deletes it).
+    /// Facet write mechanics: grant scope is already consumed
+    /// process-wide by the ladder, so open in place with
+    /// O_CREAT|O_WRONLY|O_TRUNC, mode 0644, write all bytes,
+    /// fsync. (Foundation atomic rename is not covered by
+    /// the sandbox extension - Facet Hotd0g.swift.)
+    private static func writeInPlace(data: Data, to path: String) -> Bool {
+        let fd = open(path, O_CREAT | O_WRONLY | O_TRUNC, 0o644)
+        guard fd >= 0 else {
+            print("[hotd0g-statusbar] write open failed \(path) errno=\(errno) \(String(cString: strerror(errno)))")
+            return false
+        }
+        defer { close(fd) }
+        var ok = true
+        data.withUnsafeBytes { raw in
+            var remaining = raw.count
+            var base = raw.baseAddress
+            while remaining > 0 {
+                let n = Darwin.write(fd, base, remaining)
+                if n <= 0 { ok = false; break }
+                remaining -= n
+                base = base?.advanced(by: n)
+            }
+        }
+        fsync(fd)
+        if !ok {
+            print("[hotd0g-statusbar] write failed \(path) errno=\(errno) \(String(cString: strerror(errno)))")
+        }
+        return ok
+    }
+
+    /// Facet remove mechanics: unlink after the grant;
+    /// already-absent counts as removed.
+    private static func deleteFile(_ path: String) -> Bool {
+        if unlink(path) == 0 { return true }
+        if errno == ENOENT { return true }
+        print("[hotd0g-statusbar] unlink failed \(path) errno=\(errno) \(String(cString: strerror(errno)))")
+        return false
+    }
+
     private static func writeVerified(data: Data, to path: String,
                                       original: Data?, isArchive: Bool) -> String? {
         print("[hotd0g-statusbar] stage: write \(path) (\(data.count) bytes)")
-        guard WTHotd0g.write(data: data, to: path) else {
+        guard writeInPlace(data: data, to: path) else {
             return "hotd0g write failed for \(path) — see Log. Nothing was changed."
         }
         print("[hotd0g-statusbar] stage: verify \(path)")
@@ -719,13 +748,13 @@ enum WTStatusBarHotd0g {
     }
 
     private static func rollback(path: String, original: Data?, isArchive: Bool) {
+        // Facet semantics: no original = no file. Never write
+        // a reset record in place of a delete.
+        _ = isArchive
         if let original {
-            _ = WTHotd0g.write(data: original, to: path)
-        } else if isArchive {
-            _ = WTHotd0g.write(data: WTStatusBarArchiveBuilder.build(WTStatusBarOptions()),
-                               to: path)
+            _ = writeInPlace(data: original, to: path)
         } else {
-            try? FileManager.default.removeItem(atPath: path)
+            _ = deleteFile(path)
         }
     }
 
@@ -750,6 +779,7 @@ enum WTStatusBarHotd0g {
         var networkType: Int = 0
         var secondaryNetworkType: Int = 0
         var suppressed: Set<String> = []
+        var clockText: String?
     }
 
     private static func decodeArchive(_ data: Data, stage: String) -> ArchiveDisk {
@@ -762,11 +792,16 @@ enum WTStatusBarHotd0g {
                                 forClassName: WTStatusBarArchiveBuilder.dataClassName)
             unarchiver.setClass(WTStatusBarCellularEntry.self,
                                 forClassName: WTStatusBarArchiveBuilder.cellularClassName)
+            unarchiver.setClass(WTStatusBarStringEntry.self,
+                                forClassName: WTStatusBarArchiveBuilder.stringClassName)
             let record = unarchiver.decodeObject(forKey: NSKeyedArchiveRootObjectKey) as? WTStatusBarRecord
             unarchiver.finishDecoding()
             let primary = record?.data.cellularEntry?.string
             let secondary = record?.data.secondaryCellularEntry?.string
-            print("[hotd0g-statusbar] \(stage) archive decode: primaryCarrier=\(String(describing: primary)) secondaryCarrier=\(String(describing: secondary)) badge=\(String(describing: record?.data.cellularEntry?.badgeString)) bars=\(String(describing: record?.data.cellularEntry?.displayValue)) networkType=\(String(describing: record?.data.cellularEntry?.networkType)) suppressed=\(record?.suppressed.sorted() ?? []) bytes=\(data.count)")
+            let clock = record?.data.timeEntry.flatMap {
+                $0.enabled ? $0.stringValue : nil
+            }
+            print("[hotd0g-statusbar] \(stage) archive decode: primaryCarrier=\(String(describing: primary)) secondaryCarrier=\(String(describing: secondary)) badge=\(String(describing: record?.data.cellularEntry?.badgeString)) bars=\(String(describing: record?.data.cellularEntry?.displayValue)) networkType=\(String(describing: record?.data.cellularEntry?.networkType)) clock=\(String(describing: clock)) suppressed=\(record?.suppressed.sorted() ?? []) bytes=\(data.count)")
             return ArchiveDisk(primary: primary, secondary: secondary,
                                badge: record?.data.cellularEntry?.badgeString,
                                secondaryBadge: record?.data.secondaryCellularEntry?.badgeString,
@@ -774,7 +809,8 @@ enum WTStatusBarHotd0g {
                                secondaryBars: record?.data.secondaryCellularEntry?.displayValue,
                                networkType: record?.data.cellularEntry?.networkType ?? 0,
                                secondaryNetworkType: record?.data.secondaryCellularEntry?.networkType ?? 0,
-                               suppressed: record?.suppressed ?? [])
+                               suppressed: record?.suppressed ?? [],
+                               clockText: clock)
         } catch {
             print("[hotd0g-statusbar] \(stage) archive decode FAILED: \(error.localizedDescription) bytes=\(data.count)")
             return ArchiveDisk()
@@ -878,7 +914,7 @@ enum WTStatusBarHotd0g {
                                          "com.apple.springboard" as CFString) as? NSNumber)?.boolValue
     }
 
-    // MARK: Classic clock text (all supported iOS)
+    // MARK: Classic struct (iOS < 27 only; Facet route split)
 
     private struct ClassicBackupManifest: Codable {
         var classicExisted: Bool
@@ -966,8 +1002,9 @@ enum WTStatusBarHotd0g {
 
     /// Current clock override from the classic file, if the
     /// flag is set. Caller must already hold a SpringBoard-dir
-    /// grant. Read on iOS 27+ too (classic file renders
-    /// there, user evidence 2026-12-13).
+    /// grant. iOS < 27 only: on iOS >= 27 the clock lives in
+    /// the archive timeEntry and the classic file is not read
+    /// for status (Facet archive-only).
     private static func readClockText() -> String? {
         guard let data = currentBytes(classicPath),
               data.count > classicTimeFlagByte,
@@ -1030,7 +1067,7 @@ enum WTStatusBarHotd0g {
             writeClassicString(&buffer, rawOffset: classicTimeStringRawOffset, text: clockText)
             writeClassicString(&buffer, rawOffset: classicShortTimeStringRawOffset, text: clockText)
         }
-        // Dual-write carrier fields (mirror selection: set
+        // Classic carrier fields (mirror selection: set
         // flags for selected, clear for unselected so toggle
         // off + Apply removes the classic override too).
         if let options {
@@ -1112,51 +1149,6 @@ enum WTStatusBarHotd0g {
         return nil
     }
 
-    /// Remove = clear overrideTimeString + our item overrides
-    /// only. Every other classic override stays as it was.
-    /// No classic file = nothing to clear (logged, success).
-    private static func removeClassic() -> String? {
-        print("[hotd0g-statusbar] stage: classic remove (clear clock flag + item overrides)")
-        guard FileManager.default.fileExists(atPath: classicPath) else {
-            print("[hotd0g-statusbar] classic remove: no classic file, nothing to clear")
-            return nil
-        }
-        if let error = grant(dir: archiveDir, file: classicPath, requireWritable: true) {
-            return error
-        }
-        guard let original = currentBytes(classicPath),
-              original.count > classicTimeFlagByte else {
-            return "Classic remove failed — classic file unreadable. See Log."
-        }
-        var buffer = [UInt8](original)
-        let clockWasSet = buffer[classicTimeFlagByte] & classicTimeFlagMask != 0
-        let hiddenBefore = readClassicHiddenItems()
-        let carrierBefore = readClassicCarrier()
-        buffer[classicTimeFlagByte] &= ~classicTimeFlagMask
-        for flag in classicCarrierFlags {
-            setClassicFlag(&buffer, byte: flag.byte, mask: flag.mask, on: false)
-        }
-        for index in allKnownItems where index < buffer.count {
-            buffer[index] = 0
-        }
-        if !clockWasSet && hiddenBefore.isEmpty
-            && carrierBefore.primary == nil && carrierBefore.secondary == nil {
-            print("[hotd0g-statusbar] classic remove: clock, carrier and item overrides already clear")
-            return nil
-        }
-        if let error = writeVerified(data: Data(buffer), to: classicPath,
-                                     original: original, isArchive: false) {
-            return error
-        }
-        let hiddenAfter = readClassicHiddenItems()
-        let clockStillSet = readClockText() != nil
-        let carrierAfter = readClassicCarrier()
-        print("[hotd0g-statusbar] classic remove verify clockStillSet=\(clockStillSet) carrierAfter=\(String(describing: carrierAfter.primary)) hiddenAfter=\(hiddenAfter.sorted())")
-        return (clockStillSet || !hiddenAfter.isEmpty
-                || carrierAfter.primary != nil || carrierAfter.secondary != nil)
-            ? "Classic overrides did not clear — see Log." : nil
-    }
-
     // MARK: Public API (live, background-safe)
 
     /// Current state, read through the grant. A read-only token
@@ -1169,10 +1161,11 @@ enum WTStatusBarHotd0g {
     }
 
     private static func statusSync() -> Status {
-        // Archive and battery are independent: a Preferences
-        // failure must not hide the carrier status (device
-        // 2026-12-13: SpringBoard grant read-write, Preferences
-        // grant EPERM on every rung).
+        let signing = signingStatus()
+        // Archive/classic and battery are independent: a
+        // Preferences failure must not hide the carrier status
+        // (device 2026-12-13: SpringBoard grant read-write,
+        // Preferences grant EPERM on every rung).
         var overridesPresent: Bool?
         var detail = ""
         var archiveCarrier: String?
@@ -1180,16 +1173,23 @@ enum WTStatusBarHotd0g {
         var classicHiddenItems = Set<Int>()
         var disk = ArchiveDisk()
         var classicCarrier: (primary: String?, secondary: String?) = (nil, nil)
-        if let error = grant(dir: archiveDir, file: archivePath, requireWritable: false) {
+        let activePath = usesArchive ? archivePath : classicPath
+        if let error = grant(dir: archiveDir, file: activePath, requireWritable: false) {
             detail = error
         } else {
-            overridesPresent = FileManager.default.fileExists(atPath: archivePath)
-            disk = logArchiveOnDisk(stage: "status")
-            archiveCarrier = disk.primary
-            clockText = readClockText()
-            classicHiddenItems = readClassicHiddenItems()
-            classicCarrier = readClassicCarrier()
-            print("[hotd0g-statusbar] status classic carrier primary=\(String(describing: classicCarrier.primary)) secondary=\(String(describing: classicCarrier.secondary))")
+            overridesPresent = FileManager.default.fileExists(atPath: activePath)
+            if usesArchive {
+                // Archive-only: the classic file is not read
+                // for status on iOS >= 27 (Facet).
+                disk = logArchiveOnDisk(stage: "status")
+                archiveCarrier = disk.primary
+                clockText = disk.clockText
+            } else {
+                clockText = readClockText()
+                classicHiddenItems = readClassicHiddenItems()
+                classicCarrier = readClassicCarrier()
+                print("[hotd0g-statusbar] status classic carrier primary=\(String(describing: classicCarrier.primary)) secondary=\(String(describing: classicCarrier.secondary))")
+            }
         }
         var battery: Bool?
         var batteryDetail = ""
@@ -1201,7 +1201,7 @@ enum WTStatusBarHotd0g {
                 batteryDetail = "Battery percentage: unknown (Preferences grant failed — carrier still works). See Log."
             }
         }
-        print("[hotd0g-statusbar] status overridesPresent=\(String(describing: overridesPresent)) archiveCarrier=\(String(describing: archiveCarrier)) battery=\(String(describing: battery)) clock=\(String(describing: clockText)) classicHidden=\(classicHiddenItems.sorted())")
+        print("[hotd0g-statusbar] status route=\(usesArchive ? "archive (iOS 27+)" : "classic (<27)") overridesPresent=\(String(describing: overridesPresent)) archiveCarrier=\(String(describing: archiveCarrier)) battery=\(String(describing: battery)) clock=\(String(describing: clockText)) classicHidden=\(classicHiddenItems.sorted())")
         return Status(overridesPresent: overridesPresent,
                       batteryPercentage: battery,
                       detail: detail,
@@ -1217,12 +1217,15 @@ enum WTStatusBarHotd0g {
                       diskSecondaryBars: disk.secondaryBars,
                       diskNetworkType: disk.networkType,
                       diskSecondaryNetworkType: disk.secondaryNetworkType,
-                      diskSuppressed: disk.suppressed)
+                      diskSuppressed: disk.suppressed,
+                      signing: signing,
+                      usesArchive: usesArchive)
     }
 
-    /// Apply the selected customization. Archive and battery
-    /// plist are written independently; if the second write
-    /// fails, the first is rolled back too.
+    /// Apply the selected customization. iOS >= 27 writes the
+    /// Facet archive only; iOS < 27 writes the classic struct
+    /// only. The battery-percentage plist is decoupled either
+    /// way (its failure is a note, never a rollback trigger).
     static func apply(_ options: WTStatusBarOptions,
                       completion: @escaping (Result) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
@@ -1232,50 +1235,95 @@ enum WTStatusBarHotd0g {
     }
 
     private static func applySync(_ options: WTStatusBarOptions) -> Result {
-        print("[hotd0g-statusbar] apply started hasAny=\(options.hasAny)")
+        print("[hotd0g-statusbar] apply started route=\(usesArchive ? "archive (iOS 27+)" : "classic (<27)") hasAny=\(options.hasAny)")
+        _ = signingStatus()
         guard options.hasAny else {
             return Result(ok: false, message: "Nothing to apply — turn on at least one option first.")
         }
         if let error = options.validationError {
             return Result(ok: false, message: error)
         }
-        // Decoupled (device 2026-12-13): the carrier archive
-        // (SpringBoard dir, grant proven read-write) applies on
-        // its own. Battery (Preferences, grant EPERM) is
-        // optional — its failure is a note, not a failure of
-        // the whole Apply, and never rolls the archive back.
         var notes: [String] = []
-        var archiveApplied = false
+        var mainApplied = false
 
-        if options.hasArchiveOverrides {
-            if let error = grant(dir: archiveDir, file: archivePath, requireWritable: true) {
-                return Result(ok: false, message: error)
+        if usesArchive {
+            // Archive-only (Facet). The classic file is never
+            // written on iOS >= 27.
+            if options.hasArchiveOverrides {
+                if let error = grant(dir: archiveDir, file: archivePath, requireWritable: true) {
+                    return Result(ok: false, message: error)
+                }
+                if let error = ensureBackup() {
+                    return Result(ok: false, message: error)
+                }
+                if let error = ensureClassicBackup() {
+                    return Result(ok: false, message: error)
+                }
+                _ = logArchiveOnDisk(stage: "before-apply")
+                let archiveOriginal = currentBytes(archivePath)
+                let data = WTStatusBarArchiveBuilder.build(options)
+                guard !data.isEmpty else {
+                    return Result(ok: false, message: "Could not build StatusBarOverrides.archive — nothing was written.")
+                }
+                print("[hotd0g-statusbar] stage: built Facet archive bytes=\(data.count) hideWiFi=\(options.hideWiFi) hideCellular=\(options.hideCellular) hideBattery=\(options.hideBattery) hideClock=\(options.hideClock) hideStatusBar=\(options.hideStatusBar)")
+                _ = decodeArchive(data, stage: "built")
+                if let error = writeVerified(data: data, to: archivePath,
+                                             original: archiveOriginal, isArchive: true) {
+                    return Result(ok: false, message: error)
+                }
+                // Prove the file on disk decodes to the carrier
+                // the user asked for (not a stale archive).
+                let onDisk = logArchiveOnDisk(stage: "after-apply").primary
+                if options.carrierName.set, !options.hideCellular, !options.hideStatusBar,
+                   onDisk != options.carrierName.text {
+                    print("[hotd0g-statusbar] WARNING after-apply carrier mismatch: onDisk=\(String(describing: onDisk)) want=\(options.carrierName.text)")
+                    notes.append("Archive written but read-back carrier differs — see Log.")
+                }
+                mainApplied = true
             }
-            if let error = ensureBackup() {
-                return Result(ok: false, message: error)
+        } else {
+            // Classic-only (iOS < 27). Facet-only selections
+            // are named as not applied, never faked.
+            // Hide Status Bar covers the icon hides on the
+            // classic route, but not the shown battery value
+            // or Wi-Fi bars - those stay named as not applied.
+            let unsupported = options.classicUnsupportedSelections.filter {
+                !options.hideStatusBar
+                    || $0 == "Shown battery percentage" || $0 == "Wi-Fi bars"
             }
-            _ = logArchiveOnDisk(stage: "before-apply")
-            let archiveOriginal = currentBytes(archivePath)
-            let data = WTStatusBarArchiveBuilder.build(options)
-            print("[hotd0g-statusbar] stage: built archive bytes=\(data.count)")
-            _ = decodeArchive(data, stage: "built")
-            if let error = writeVerified(data: data, to: archivePath,
-                                         original: archiveOriginal, isArchive: true) {
-                return Result(ok: false, message: error)
+            if !unsupported.isEmpty {
+                notes.append("Not applied on iOS below 27 (archive-only): "
+                             + unsupported.joined(separator: ", ") + ".")
+                print("[hotd0g-statusbar] classic route: unsupported selections \(unsupported)")
             }
-            // Prove the file on disk decodes to the carrier the
-            // user asked for (not a stale pre-existing archive).
-            let onDisk = logArchiveOnDisk(stage: "after-apply").primary
-            if options.carrierName.set, onDisk != options.carrierName.text {
-                print("[hotd0g-statusbar] WARNING after-apply carrier mismatch: onDisk=\(String(describing: onDisk)) want=\(options.carrierName.text)")
-                notes.append("Archive written but read-back carrier differs — see Log.")
+            let classicWanted = options.carrierName.set
+                || options.secondaryCarrierName.set
+                || options.serviceBadge.set || options.secondaryServiceBadge.set
+                || options.signalBars.set || options.secondarySignalBars.set
+                || options.dataNetworkType.set || options.secondaryDataNetworkType.set
+                || options.clockText.set || options.hasClassicHides
+            if classicWanted {
+                let text = options.clockText.set && !options.hideClock
+                    ? options.clockText.text
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    : nil
+                if let classicError = applyClassic(
+                    clockText: text,
+                    hiddenItems: options.hiddenClassicItems,
+                    options: options) {
+                    if options.battery == .unchanged {
+                        return Result(ok: false, message: "Status Bar could not be applied — \(classicError)")
+                    }
+                    notes.append("Classic write failed — \(classicError)")
+                } else {
+                    mainApplied = true
+                }
             }
-            archiveApplied = true
         }
 
         var batteryApplied = false
         if options.battery != .unchanged {
-            if !options.hasArchiveOverrides {
+            if !mainApplied {
                 // Battery-only apply still backs up originals first.
                 _ = grant(dir: archiveDir, file: archivePath, requireWritable: false)
                 if let error = ensureBackup() {
@@ -1283,7 +1331,7 @@ enum WTStatusBarHotd0g {
                 }
             }
             if let batteryError = applyBattery(show: options.battery == .show) {
-                if archiveApplied {
+                if mainApplied {
                     notes.append(batteryError)
                 } else {
                     return Result(ok: false, message: "Battery percentage could not be applied — \(batteryError)")
@@ -1293,43 +1341,25 @@ enum WTStatusBarHotd0g {
             }
         }
 
-        // Dual-write: carrier/badge/bars/network go to BOTH
-        // the archive (above) and the classic struct, plus
-        // clock + hides in the same merged classic write.
-        // Which file iOS 27 SpringBoard reads is unsettled
-        // (see header), so both carry the selection. Classic
-        // failure after archive success is an honest note.
-        var classicApplied = false
-        if options.hasArchiveOverrides || options.clockText.set || options.hasClassicHides {
-            let text = options.clockText.set
-                ? options.clockText.text
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                : nil
-            if let classicError = applyClassic(
-                clockText: text,
-                hiddenItems: options.hiddenClassicItems,
-                options: options) {
-                if archiveApplied || batteryApplied {
-                    notes.append("Classic dual-write failed — \(classicError)")
-                } else {
-                    return Result(ok: false, message: "Clock / hide items could not be applied — \(classicError)")
-                }
-            } else {
-                classicApplied = true
-            }
+        guard mainApplied || batteryApplied else {
+            var message = "Nothing was applied."
+            if !notes.isEmpty { message += " " + notes.joined(separator: " ") }
+            return Result(ok: false, message: message)
         }
-
-        print("[hotd0g-statusbar] apply done archive=\(archiveApplied) battery=\(batteryApplied) classic=\(classicApplied) notes=\(notes)")
-        var message = "Status Bar applied via hotd0g. Respring now to see it — SpringBoard reads the archive when it starts."
+        print("[hotd0g-statusbar] apply done main=\(mainApplied) battery=\(batteryApplied) notes=\(notes)")
+        var message = usesArchive
+            ? "Status Bar overrides written. Respringing to apply. When removing later, reboot immediately without respringing."
+            : "Status Bar overrides written. Respringing to apply."
         if !notes.isEmpty {
             message += " Note: " + notes.joined(separator: " ")
         }
         return Result(ok: true, message: message)
     }
 
-    /// Remove the customization: restore the backed-up originals
-    /// when a backup exists, otherwise write the reset archive
-    /// (SpringBoard unlinks it) and remove the battery key.
+    /// Remove = delete both override files (Facet restore),
+    /// verify absent. On iOS >= 27 the user must then reboot
+    /// immediately WITHOUT respringing; the result carries
+    /// requiresReboot so the UI never auto-resprings.
     static func removeAll(completion: @escaping (Result) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             let result = removeSync()
@@ -1338,35 +1368,30 @@ enum WTStatusBarHotd0g {
     }
 
     private static func removeSync() -> Result {
-        print("[hotd0g-statusbar] remove started")
-        // Decoupled like Apply: archive removal never waits on
-        // the Preferences grant; battery restore is best-effort
-        // with an honest note.
+        print("[hotd0g-statusbar] remove started route=\(usesArchive ? "archive (iOS 27+)" : "classic (<27)")")
+        _ = signingStatus()
         if let error = grant(dir: archiveDir, file: archivePath, requireWritable: true) {
             return Result(ok: false, message: error)
         }
         let manifest = loadManifest()
         var notes: [String] = []
 
-        // Archive: original bytes back, or the reset record.
+        // Stock iOS has neither file; deleting both directly
+        // avoids writing back a stale backup (Facet restore).
         _ = logArchiveOnDisk(stage: "before-remove")
-        let archiveOriginal = currentBytes(archivePath)
-        let archiveTarget: Data
-        if let manifest, manifest.archiveExisted,
-           let backup = try? Data(contentsOf: archiveBackupURL) {
-            archiveTarget = backup
-        } else {
-            archiveTarget = WTStatusBarArchiveBuilder.build(WTStatusBarOptions())
+        let archiveDeleted = deleteFile(archivePath)
+        let classicDeleted = deleteFile(classicPath)
+        print("[hotd0g-statusbar] remove delete archive=\(archiveDeleted) classic=\(classicDeleted)")
+        guard archiveDeleted, classicDeleted,
+              !FileManager.default.fileExists(atPath: archivePath),
+              !FileManager.default.fileExists(atPath: classicPath) else {
+            return Result(ok: false,
+                          message: "Remove failed — an override file could not be deleted. See Log.")
         }
-        if let error = writeVerified(data: archiveTarget, to: archivePath,
-                                     original: archiveOriginal, isArchive: true) {
-            return Result(ok: false, message: error)
-        }
-        _ = logArchiveOnDisk(stage: "after-remove")
+        print("[hotd0g-statusbar] remove verified: both override files absent (reboot required on iOS 27+; do not respring)")
 
-        // Springboard plist: original bytes back, or just the
-        // battery key removed. Any failure here is a note —
-        // the archive is already removed.
+        // Battery-percentage plist restore stays best-effort
+        // and decoupled; the override files are already gone.
         let plistOriginal = currentBytes(springboardPlistPath)
         let batteryRoutes: () -> Bool = {
             if let manifest, manifest.plistExisted,
@@ -1386,8 +1411,6 @@ enum WTStatusBarHotd0g {
                 }
                 return false
             }
-            // Nothing to restore in the plist; also clear any
-            // CFPreferences value we may have set.
             CFPreferencesSetAppValue(batteryKey as CFString, nil,
                                      "com.apple.springboard" as CFString)
             _ = CFPreferencesAppSynchronize("com.apple.springboard" as CFString)
@@ -1398,8 +1421,6 @@ enum WTStatusBarHotd0g {
                 notes.append("Battery percentage setting could not be restored — see Log.")
             }
         } else if readBattery() != nil {
-            // Plist unreachable but a value is visible: try the
-            // CFPreferences clear, note it either way.
             CFPreferencesSetAppValue(batteryKey as CFString, nil,
                                      "com.apple.springboard" as CFString)
             let synced = CFPreferencesAppSynchronize("com.apple.springboard" as CFString)
@@ -1407,16 +1428,16 @@ enum WTStatusBarHotd0g {
             notes.append("Battery percentage restore skipped — Preferences grant failed. See Log.")
         }
 
-        // Classic: clear clock flag + item overrides only,
-        // other classic overrides stay. Failure is a note —
-        // archive removal already succeeded.
-        if let classicError = removeClassic() {
-            notes.append(classicError)
-        }
-
         clearBackup()
         print("[hotd0g-statusbar] remove done notes=\(notes)")
-        var message = "Status Bar customization removed via hotd0g. Respring now to see it."
+        if usesArchive {
+            var message = "Status Bar archive removed. Reboot your device immediately without respringing — respringing causes SpringBoard to write the old override back from systemstatusd."
+            if !notes.isEmpty {
+                message += " Note: " + notes.joined(separator: " ")
+            }
+            return Result(ok: true, message: message, requiresReboot: true)
+        }
+        var message = "Status Bar restored. Respringing to apply."
         if !notes.isEmpty {
             message += " Note: " + notes.joined(separator: " ")
         }

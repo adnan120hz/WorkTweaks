@@ -27,8 +27,11 @@ import AirliftFFI
 // directory name; Airlift adds the tunnel lookup last for
 // Application targets), and the local grant is
 // consumeExtension. WorkFile is the added direct-deploy
-// method only: scan containers via BlobSwap + metadata
-// plist, then deploy — no browsing. Every
+// method only: identify the target by bundle ID from the
+// official app list (wtResolveContainerByIdentifier, the
+// Normal scan's identification), falling back to the
+// BlobSwap + metadata-plist container scan, then deploy
+// — no browsing. Every
 // replaced file is first copied into the app's backup store
 // (DeployBackups/<timestamp>-<bundleID>/ in our App Group
 // container, mirroring relative paths) together with a
@@ -131,9 +134,13 @@ struct DeployRunResult {
 //     the worse_query sandbox-extension grant), held for
 //     the whole deploy and released after.
 //   - WorkFile (default): direct deploy only, no browsing.
-//     Identification via BlobSwap grant on the scope root +
-//     MCMMetadataIdentifier in each container's metadata
-//     plist, execution grant via WFBlobSwap.grantBlocking.
+//     Identification by bundle ID from the official app
+//     list first (no grant, no plist read — the metadata
+//     plist will not read on iOS 27.3 beta 1, which left
+//     the old scan staring at bare UUID folders), then
+//     the BlobSwap root grant + MCMMetadataIdentifier
+//     metadata-plist scan as fallback; execution grant
+//     via WFBlobSwap.grantBlocking.
 //   - Airlift (100% v8.0): the same identification as
 //     Normal, then the tunnel lookup for Application
 //     targets the local scan/enumeration cannot find; the
@@ -634,6 +641,32 @@ final class DeployManager: ObservableObject {
     /// re-resolution. Off-main-thread only — the pathleak
     /// scan reads inodes one by one.
     static func findContainerV8(root: String, identifier: String) -> String? {
+        // Stage 1: identify by bundle ID / group identifier
+        // from the official app list — the same system as
+        // the App Data Normal scan and WorkFile. The old
+        // enumeration below names containers by xattr /
+        // metadata plist, both dead on iOS 27.3 beta 1, so
+        // it returned bare UUID folders and never matched;
+        // it stays as the fallback for containers the app
+        // list does not know (System scope included — the
+        // list has no daemon containers, so that root skips
+        // this stage entirely).
+        let scope: String?
+        if root.contains("Containers/Data/Application") {
+            scope = "Application"
+        } else if root.contains("Containers/Shared/AppGroup") {
+            scope = "AppGroup"
+        } else {
+            scope = nil
+        }
+        if let scope {
+            let lookup = wtResolveContainerByIdentifier(identifier: identifier, scope: scope)
+            print("[Deploy] container lookup for \(identifier) (scope \(scope)): \(lookup.stage)")
+            if let path = lookup.path {
+                return path
+            }
+            print("[Deploy] app-list lookup missed for \(identifier) — falling back to pathleak enumeration of \(root)")
+        }
         let children = wtPathleakChildren(root) ?? []
         for child in children {
             if (child as NSString).lastPathComponent == identifier {
@@ -738,6 +771,11 @@ final class DeployManager: ObservableObject {
                     case .metadataUnreadable(let listed, let readable):
                         self.resolveError = "The WorkFile Method listed %@ container(s) but could only read the metadata of %@, so %@ could not be identified. Nothing was deployed. Try the Normal or Airlift Method above."
                         self.resolveErrorArgs = [String(listed), String(readable), package.bundleID]
+                    case .ambiguousMatch(let count):
+                        // New string, no language-file entry
+                        // yet: EN + ID inline, shown as-is.
+                        self.resolveError = "%@ matches %@ containers (team-suffixed identifiers), so WorkFile refuses to guess which one is the target. Nothing was deployed. / %@ cocok dengan %@ container (identifier ber-suffix team), jadi WorkFile menolak menebak mana targetnya. Tidak ada yang di-deploy."
+                        self.resolveErrorArgs = [package.bundleID, String(count), package.bundleID, String(count)]
                     }
                     self.stageDetailKey = self.resolveError
                     self.stageDetailArgs = self.resolveErrorArgs
@@ -818,6 +856,10 @@ final class DeployManager: ObservableObject {
         /// target may be among them, identification is what
         /// failed, not necessarily the target's existence.
         case metadataUnreadable(listed: Int, metadataReadable: Int)
+        /// Several containers carry the identifier plus a
+        /// team suffix — identification found candidates
+        /// but refuses to guess between them.
+        case ambiguousMatch(count: Int)
     }
 
     struct WorkFileScanResult {
@@ -827,7 +869,16 @@ final class DeployManager: ObservableObject {
 
     /// WorkFile's container identification, adjusted to the
     /// deploy system (WorkFile is the base, not a verbatim
-    /// copy): BlobSwap-grant each container root for the
+    /// copy). Stage 1 identifies the target by bundle ID /
+    /// group identifier from the official app list
+    /// (wtResolveContainerByIdentifier — the Normal App
+    /// Data scan's system, fix 786be4b4): no grant and no
+    /// plist read, so it works where the metadata plist
+    /// will not read (iOS 27.3 beta 1) and the old scan
+    /// only ever saw UUID folder names. Stage 2 is that
+    /// original scan as the fallback for containers the
+    /// app list does not know: BlobSwap-grant each
+    /// container root for the
     /// scope (primary first, the other families as fallback
     /// — WorkFile originally scanned Application + AppGroup
     /// for every target), list its UUID folders, read each
@@ -855,6 +906,19 @@ final class DeployManager: ObservableObject {
     /// grant re-grants the container itself.
     /// Blocks (grants + listing); background queue only.
     static func findContainerWorkFile(scope: String, identifier: String) -> WorkFileScanResult {
+        // Stage 1: bundle ID -> container path from the
+        // official app list. A hit needs no root grant and
+        // no metadata read; the execution grant on the
+        // container itself still runs later and can still
+        // fail honestly there. A miss logs its stage and
+        // falls through to the metadata scan below.
+        let lookup = wtResolveContainerByIdentifier(identifier: identifier, scope: scope)
+        print("[Deploy][WorkFile] container lookup for \(identifier) (scope \(scope)): \(lookup.stage)")
+        if let path = lookup.path {
+            return WorkFileScanResult(path: path, failure: nil)
+        }
+        print("[Deploy][WorkFile] app-list lookup missed for \(identifier) — falling back to the BlobSwap + metadata-plist scan")
+
         let roots = containerRoots(forScope: scope)
         var totalListed = 0
         var totalReadable = 0
@@ -949,7 +1013,9 @@ final class DeployManager: ObservableObject {
         }
 
         let failure: WorkFileScanFailure
-        if !anyRootListed {
+        if prefixed.count > 1 {
+            failure = .ambiguousMatch(count: prefixed.count)
+        } else if !anyRootListed {
             failure = .grantFailed
         } else if totalReadable == 0 {
             failure = .metadataUnreadable(listed: totalListed, metadataReadable: totalReadable)
@@ -1939,6 +2005,8 @@ final class DeployManager: ObservableObject {
                         message = "The WorkFile Method could not grant access to the containers folder (BlobSwap grant refused), so \(receipt.bundleID) could not be looked up. Nothing was restored."
                     case .metadataUnreadable(let listed, let readable):
                         message = "The WorkFile Method listed \(listed) container(s) but could only read the metadata of \(readable), so \(receipt.bundleID) could not be identified. Nothing was restored."
+                    case .ambiguousMatch(let count):
+                        message = "\(receipt.bundleID) matches \(count) containers (team-suffixed identifiers), so WorkFile refuses to guess which one is the target. Nothing was restored."
                     default:
                         message = "Target container not found for \(receipt.bundleID) — the recorded container is gone and the WorkFile Method scan found nothing. Nothing was restored."
                     }

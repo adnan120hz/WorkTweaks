@@ -1,9 +1,13 @@
 // IconPackCredit.swift
 //
 // Credit, description and license notice for the iOS 18 icon pack feature.
-// Text only — no UI. The strings here are the English source strings; the
-// translation agent renders them into the 20 language tables via the
-// `wtLang.tr(...)` keys listed in BUILD-NOTES-ICONPACK.md §6.
+// Text only — no UI. The strings here are the English source strings,
+// shown through `wtLang.tr(...)`. Delivery changed 2026-12-13: the
+// WebClips are written directly through a hotd0g / Facet grant, no
+// longer through a partial restore, so no description may claim a
+// restore. Requirements (iCloud Drive sync on, paid developer
+// certificate with matching bundle ID, Siri entitlement) are stated
+// in the menu itself (IconPackWarningCard) and in the Log.
 //
 // Source: catwithabaloon/iOS-18-icon-pack
 // https://github.com/catwithabaloon/iOS-18-icon-pack
@@ -41,11 +45,11 @@ enum IconPackCredit {
 
     /// One-line description of the feature for the menu.
     static let featureDescription =
-        "Replace your home-screen app icons with the iOS 18 icon set, applied as WebClip bookmarks through a partial restore."
+        "Replace your home-screen app icons with the iOS 18 icon set, applied as WebClip bookmarks."
 
     /// Longer description shown at the top of the icon-pack menu.
     static let menuDescription =
-        "This pack contains 35 iOS 18 app icons, one per app, applied as WebClip bookmarks on your Home Screen through a partial restore. Your original apps stay installed — the bookmarks open the same apps with the new icons."
+        "This pack contains 35 iOS 18 app icons, one per app, applied as WebClip bookmarks on your Home Screen. Your original apps stay installed — the bookmarks open the same apps with the new icons."
 
     /// Honest provenance note, shown under the description.
     static let provenanceNote =
@@ -55,8 +59,9 @@ enum IconPackCredit {
     static let licenseLine =
         "iOS 18 icon pack — catwithabaloon — GPL-3.0"
 
-    /// Premium-only message for the menu lock card and the Apply-button guard.
-    static let premiumOnlyMessage = "The iOS 18 icon pack is Premium only — there is no free use."
+    /// Subscribers-only message for the menu lock card and the
+    /// Apply-button guard (Plus/Pro replaced Premium).
+    static let premiumOnlyMessage = "The iOS 18 icon pack is for subscribers only — there is no free use."
 
     /// Full credit block for License & Credits (title + detail).
     static let licenseDetail =

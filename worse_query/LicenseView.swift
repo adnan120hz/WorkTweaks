@@ -84,6 +84,20 @@ struct LicenseView: View {
                     Divider()
                         .padding(.leading, 14)
                     creditRow(
+                        title: "Facet — by huamidev",
+                        detail: wtLang.tr("The Status Bar system: the StatusBarOverrides archive encoding and hotd0g grant flow behind Status Bar customization and the iOS 18 Icon delivery."),
+                        url: "https://github.com/huami1314/Facet"
+                    )
+                    Divider()
+                        .padding(.leading, 14)
+                    creditRow(
+                        title: "LSNguyen",
+                        detail: wtLang.tr("Told us the missing requirement: iCloud Drive Sync must be ON for the hotd0g Status Bar features to work."),
+                        url: "https://github.com/lsnguyen"
+                    )
+                    Divider()
+                        .padding(.leading, 14)
+                    creditRow(
                         title: "mond — by rooootdev",
                         detail: wtLang.tr("The CacheExtra key knowledge — the tweak-key research the WorkTweaks tweak catalog is built on."),
                         url: "https://github.com/rooootdev/mond"
@@ -106,7 +120,7 @@ struct LicenseView: View {
                         .padding(.leading, 14)
                     creditRow(
                         title: "Golden Nugget Engine — by GoldensHQ",
-                        detail: wtLang.tr("The partial-restore method and engine behind the five v8.0 features (Disable/Enable Thermal, Disable OTA, iOS 18 Icon, Disable Dynamic Island): protective backup pull, prune, MBFile rows and MBDB synthesis."),
+                        detail: wtLang.tr("The partial-restore method and engine behind the v8.0 partial-restore features (Disable/Enable Thermal, Disable OTA, Disable Dynamic Island): protective backup pull, prune, MBFile rows and MBDB synthesis."),
                         url: "https://github.com/GoldensHQ/GoldenNugget-mobile"
                     )
                 }
@@ -310,7 +324,7 @@ struct LicenseView: View {
                 .padding(.vertical, 4)
             }
 
-            WTSectionCard(header: wtLang.tr("License"), footer: wtLang.tr("WorkTweaks is free software under the GNU Affero General Public License v3.0. The core (worse_query) is GPL-3.0, but the CacheExtra key knowledge from mond and the CacheData method from Nugget are AGPL-3.0 — GPLv3 code may be combined into an AGPLv3 work, and the AGPL terms then cover the combined work as a whole.")) {
+            WTSectionCard(header: wtLang.tr("License"), footer: wtLang.tr("WorkTweaks is free software under the GNU Affero General Public License v3.0. The core (worse_query), hotd0g and Facet are GPL-3.0, but the CacheExtra key knowledge from mond and the CacheData method from Nugget are AGPL-3.0 — GPLv3 code may be combined into an AGPLv3 work, and the AGPL terms then cover the combined work as a whole.")) {
                 VStack(alignment: .leading, spacing: 0) {
                     LabeledContent("WorkTweaks", value: "AGPL-3.0")
                         .padding(.horizontal, 14)
@@ -323,6 +337,11 @@ struct LicenseView: View {
                     Divider()
                         .padding(.leading, 14)
                     LabeledContent("hotd0g — Simon Münch (lostfnm)", value: "GPL-3.0")
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                    Divider()
+                        .padding(.leading, 14)
+                    LabeledContent("Facet — huamidev", value: "GPL-3.0")
                         .padding(.horizontal, 14)
                         .padding(.vertical, 9)
                     Divider()

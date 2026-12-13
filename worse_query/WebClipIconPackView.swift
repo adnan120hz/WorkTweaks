@@ -1,68 +1,97 @@
 import SwiftUI
+import Combine
 
-// MARK: - iOS 18 icon pack menu (WebClip, partial restore)
+// MARK: - iOS 18 icon pack menu (WebClip, hotd0g delivery)
 //
 // SUBSCRIPTION-ONLY, no free use (user order 2026-12-09):
 // Plus gets 3 applies, Pro unlimited — see
 // SubscriptionStore.canUseIconPack. The gate is enforced
-// in two places, per PATCHES-C §3: the menu shows a
-// locked state with a Get Subscriptions prompt while the
-// user has no icon quota left, AND the Apply button itself
-// refuses to run without quota. A successful apply
-// consumes one use; failures never do.
+// in two places: the menu shows a locked state with a Get
+// Subscriptions prompt while the user has no icon quota
+// left, AND the Apply button itself refuses to run without
+// quota. A successful apply consumes one use; failures
+// never do.
 //
-// Mechanism: WebClip bookmarks via partial restore, verified
-// from Cowabunga Lite source (leminlimez, GPL-3.0) — see
-// WebClipIconPack.swift and WEBCLIP-RESEARCH.md. The menu
-// applies a USER-SELECTED SUBSET of the 35 apps, not
-// all-or-nothing. The two Cowabunga toggles are exposed:
+// Delivery CHANGED 2026-12-13 (user order): NOT a partial
+// restore anymore and NOT high risk. The same WebClip
+// payload is written directly to
+// /private/var/mobile/Library/WebClips through a hotd0g /
+// Facet grant (WebClipHotd0gRunner in WebClipIconPack.swift).
+// So this menu shows NO HIGH RISK label, NO pairing/VPN
+// transport gate, NO Find My / encrypted-backup warnings
+// and NO iOS 27 photo/video backup warnings — none of that
+// applies to a direct write. (The Sandbox row badge and any
+// photo-backup gate outside this file are the integrator's
+// to remove; see the handoff notes.)
+//
+// Requirements, shown in the menu itself and never blocking
+// opening it: iCloud Drive sync ON, paid developer
+// certificate with matching bundle ID, Siri entitlement.
+// If a requirement is missing the grant fails and Apply
+// says so honestly in the UI and Log.
+//
+// The menu applies a USER-SELECTED SUBSET of the 35 apps,
+// not all-or-nothing. The two Cowabunga toggles are exposed:
 // "Hide Display Names" (Title "") and "As App Clips"
 // (IsAppClip).
 //
-// Removal: NOT built and NOT offered here. Whether a
-// restore removes stale WebClips is NOT VERIFIED (research
-// §9.4) — the menu says so honestly instead of shipping a
-// remove button that guesses at deletion behaviour.
+// Removal: NOT built and NOT offered here. The menu says so
+// honestly instead of shipping a remove button that has not
+// been device-tested.
 //
-// iOS 27 warnings: the same all-caps warnings as the
-// Thermal menus are shown, because the risk belongs to
-// partial restore on iOS 27, not to the icons. The
-// restore-mode image is NOT shown in this menu (fix
-// round 7, item 4): it shows only the Before/After
-// photos. There are NO photo/thermal backup lock boxes
-// for this feature — none were ordered; the warnings
-// stand on their own. The HIGH RISK label is shown for
-// the same reason (partial restore on iOS 27 can wipe
-// data — Nugget README).
-//
-// BLOCKED — device test required before shipping (see
-// BUILD-NOTES-WEBCLIP.md): the WebClip mechanism is
-// unverified on iOS 26/27, and post-restore refresh
-// (respring/reboot) is unknown from source. Test phone only.
+// Language: English source strings via wtLang.tr(...), the
+// Indonesian values in newStringsIconPackHotd0gID at the
+// bottom of this file for the coordinator to merge into the
+// "id" table in WTLang.swift (same pattern as
+// newStringsStatusBarID). Until merged, Indonesian falls
+// back to English for the new strings — visible, not broken.
 
-// MARK: - Shared warning + credit card
+// MARK: - Requirements + credit card
 
 /// Credit (catwithabaloon icons + Cowabunga Lite method,
-/// both GPL-3.0), iOS support, partial-restore + Find My
-/// caveats, and the iOS 27 block (both all-caps warnings).
-/// Mirrors ThermalDIWarningCard's iOS 27 block exactly —
-/// same keys, minus the image (fix round 7, item 4) —
-/// but with this feature's own credits, NOT Nugget's.
+/// both GPL-3.0) and the hotd0g requirements, shown in the
+/// menu itself for everyone — subscribers and locked users
+/// alike. This card never blocks opening the menu; it only
+/// states honestly what Apply needs to succeed.
 struct IconPackWarningCard: View {
     @EnvironmentObject private var wtLang: WTLangStore
-
-    private var isIOS27: Bool { ThermalDILock.iosMajor == 27 }
 
     var body: some View {
         WTSectionCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
-                    Text(wtLang.tr("HIGH RISK"))
+                    Image(systemName: "checkmark.seal.fill")
+                        .foregroundStyle(.secondary)
+                    Text(wtLang.tr("Requirements for iOS 18 Icon"))
                         .font(.subheadline.weight(.bold))
-                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                Text(wtLang.tr("iCloud Drive sync must be turned on."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(wtLang.tr("This app must be signed with a paid developer certificate, and its bundle ID must match that certificate."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(wtLang.tr("The Siri entitlement must be present in the signing."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(wtLang.tr("If any requirement is missing, Apply fails honestly and says so — nothing is written."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Divider()
+                Text(wtLang.tr("No partial restore, no pairing file and no VPN tunnel are needed for this feature. No photo or video backup is needed either."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(wtLang.tr("Icons are written directly as WebClips. If a write cannot be verified, everything from that run is rolled back."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Divider()
                 Text(wtLang.tr("Method by Cowabunga Lite (leminlimez) — GPL-3.0"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -71,50 +100,6 @@ struct IconPackWarningCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(wtLang.tr("Supports iOS 17.0 to iOS 27.3 developer beta 1."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(wtLang.tr("This feature uses a partial restore. Your iPhone needs a pairing file and a VPN tunnel (from your VPN app)."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(wtLang.tr("Find My must be turned off to use this feature."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(wtLang.tr("TURN OFF ENCRYPT BACKUP WITH ITUNES & TURN OFF FIND MY"))
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(.yellow)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(wtLang.tr("Only normal iPhones can use this feature"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(wtLang.tr("After applying, restart your iPhone manually — a respring is not enough."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if isIOS27 {
-                    Divider()
-                    Text(wtLang.tr("IOS 27 WILL DELETE YOUR PHOTOS AND VIDEOS. MAKE SURE YOU HAVE BACKED UP IN THE BACKUP PHOTOS AND VIDEOS MENU."))
-                        .font(.subheadline.weight(.bold))
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(wtLang.tr("ON IOS 27 YOUR IPHONE WILL ENTER A GREY LOCK SCREEN. SWIPE UP, ENTER YOUR PASSCODE, AND YOUR IPHONE WILL ENTER RESTORE MODE AS SHOWN IN THE PICTURE."))
-                        .font(.subheadline.weight(.bold))
-                        .fixedSize(horizontal: false, vertical: true)
-                    // Fix round 7, item 4: NO restore-mode
-                    // photo in this menu — it shows only
-                    // the Before/After photos above. The
-                    // warnings above stay.
-                } else {
-                    Divider()
-                    Text(wtLang.tr("No photo or video backup is needed for this feature."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -134,11 +119,8 @@ struct IconPackPremiumLockCard: View {
 
     /// Lock message: the quota-spent line for a subscribed
     /// user, the subscribers-only line for everyone else.
-    /// (IconPackCredit.premiumOnlyMessage still says
-    /// "Premium only" — stale since Premium was replaced
-    /// by Plus/Pro — so this card uses its own key now.
-    /// That constant lives in IconPackCredit.swift, which
-    /// this worker may not edit.)
+    /// (IconPackCredit.premiumOnlyMessage is kept in step
+    /// with the subscribers-only line below.)
     private var lockMessageKey: String {
         SubscriptionStore.hasSubscription
             ? "You have used all your iOS 18 Icon uses. Upgrade to Pro for unlimited use."
@@ -174,19 +156,20 @@ struct IconPackPremiumLockCard: View {
     }
 }
 
-// MARK: - Apply section (partial restore run)
+// MARK: - Apply section (hotd0g direct write)
 
-/// Transport gate, Apply button with confirmation,
-/// progress, and result. Subscription-gated at the button
-/// (defense in depth — the menu already hides this
-/// section while locked). A successful restore consumes
-/// one icon use (Plus 3x, Pro unlimited); failures never do.
+/// Apply button with confirmation, progress, and result.
+/// No transport gate: delivery is a direct hotd0g write, so
+/// there is no pairing file or VPN to check. Subscription-
+/// gated at the button (defense in depth — the menu already
+/// hides this section while locked). A successful apply
+/// consumes one icon use (Plus 3x, Pro unlimited); failures
+/// never do.
 struct IconPackApplySection: View {
     @EnvironmentObject private var wtLang: WTLangStore
     let selectedApps: [IconPackApp]
     let hideDisplayNames: Bool
     let asAppClips: Bool
-    @State private var transport = TransportGate.check()
     @State private var showConfirm = false
     @State private var isRunning = false
     @State private var progressText: String?
@@ -199,18 +182,12 @@ struct IconPackApplySection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if !transport.isReady {
-                TransportGateCard(status: transport) {
-                    transport = TransportGate.check()
-                }
-            }
-
             Button(wtLang.tr("Apply")) {
                 SoundEffects.playTap()
                 showConfirm = true
             }
             .buttonStyle(.borderedProminent)
-            .disabled(isRunning || !transport.isReady || !canApply)
+            .disabled(isRunning || !canApply)
 
             if isRunning {
                 ProgressView()
@@ -229,21 +206,21 @@ struct IconPackApplySection: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .alert(wtLang.tr("HIGH RISK"), isPresented: $showConfirm) {
+        .alert(wtLang.tr("Apply iOS 18 Icon?"), isPresented: $showConfirm) {
             Button(wtLang.tr("Cancel"), role: .cancel) {}
-            Button(wtLang.tr("Apply"), role: .destructive) { runRestore() }
+            Button(wtLang.tr("Apply")) { runApply() }
         } message: {
-            Text(wtLang.tr("This feature uses a partial restore. Your iPhone needs a pairing file and a VPN tunnel (from your VPN app)."))
+            Text(wtLang.tr("The selected icons are written directly as WebClips. Make sure iCloud Drive sync is on and the app is signed with a paid developer certificate."))
         }
     }
 
-    private func runRestore() {
+    private func runApply() {
         guard !isRunning else { return }
-        // Subscription gate at the action entry point
-        // (PATCHES-C §3 rule): the button is disabled
-        // without quota, but the check lives here too, not
-        // only in the UI. No free use: Plus gets 3 applies,
-        // Pro unlimited — see SubscriptionStore.
+        // Subscription gate at the action entry point: the
+        // button is disabled without quota, but the check
+        // lives here too, not only in the UI. No free use:
+        // Plus gets 3 applies, Pro unlimited — see
+        // SubscriptionStore.
         guard SubscriptionStore.canUseIconPack else {
             resultIsError = true
             resultMessage = wtLang.tr(SubscriptionStore.hasSubscription
@@ -251,59 +228,64 @@ struct IconPackApplySection: View {
                 : "The iOS 18 icon pack is for subscribers only — there is no free use.")
             return
         }
-        // New engine (PartialRestore26): no UDID resolution —
-        // the engine reads the device identity from lockdown itself.
-        // The mappings come from the bundled Beta-pack assets (see
-        // WSWebClipRestoreRunner) — the 2.0 pack has no mapping.
+        // First line on disk immediately on tap, before any
+        // background work (same pattern as Status Bar), so a
+        // Log copied at any point proves Apply was pressed.
+        Console.logLineSync("[hotd0g-iconpack] apply tapped apps=\(selectedApps.count) hideDisplayNames=\(hideDisplayNames) asAppClips=\(asAppClips)")
         isRunning = true
         resultMessage = nil
-        progressText = wtLang.tr("Restoring…")
+        progressText = wtLang.tr("Applying…")
         let apps = selectedApps
         let hideNames = hideDisplayNames
         let appClips = asAppClips
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = WSWebClipRestoreRunner.run(
+            let result = WebClipHotd0gRunner.run(
                 apps: apps,
                 hideDisplayNames: hideNames,
                 asAppClips: appClips,
-                progress: { _, _, filesDone, stage in
+                progress: { done, total, stage in
                     Task { @MainActor in
                         progressText = stage.isEmpty
-                            ? wtLang.tr("Restoring…")
-                            : "\(wtLang.tr("Restoring…")) \(stage) (\(filesDone))"
+                            ? wtLang.tr("Applying…")
+                            : "\(wtLang.tr("Applying…")) \(stage) (\(done + 1)/\(total))"
                     }
                 },
                 log: { line in
-                    print("[IconPack] restore: \(line)")
+                    print("[hotd0g-iconpack] \(line)")
                 }
             )
             Task { @MainActor in
                 isRunning = false
                 progressText = nil
                 switch result {
-                case .success:
-                    // A successful apply consumes one icon
-                    // use (Plus 3x, Pro unlimited, no free
-                    // use). Failures never consume anything.
+                case .success(let message):
+                    // Quota burns on success only (Plus 3x,
+                    // Pro unlimited, no free use). Failures
+                    // never consume anything.
                     SubscriptionStore.recordIconPackSuccess()
+                    Console.logLineSync("[hotd0g-iconpack] apply finished ok=true: \(message)")
                     resultIsError = false
-                    resultMessage = wtLang.tr("Your iPhone will restart after the restore. Restart it manually.")
+                    resultMessage = wtLang.tr("Icons written. If they do not appear on the Home Screen, respring or restart your iPhone.")
                 case .failure(let error):
-                    resultIsError = true
+                    let detail: String
                     switch error {
-                    case .message(let message): resultMessage = message
+                    case .message(let message): detail = message
                     }
+                    Console.logLineSync("[hotd0g-iconpack] apply finished ok=false: \(detail)")
+                    resultIsError = true
+                    resultMessage = wtLang.tr("Apply failed — see Log.") + "\n" + detail
                 }
             }
         }
     }
 }
 
+
 // MARK: - iOS 18 icon pack menu
 
 /// Subscription-only menu: Before/After photos, the app list
 /// with per-app iOS 18 icon previews and selection, the
-/// two Cowabunga toggles, and Apply via partial restore.
+/// two Cowabunga toggles, and Apply via hotd0g direct write.
 /// Users without icon quota left see the description, the
 /// Before/After photos and the lock card — the list and
 /// Apply stay hidden until they subscribe or upgrade.
@@ -492,4 +474,35 @@ struct IconPackView: View {
         }
         .buttonStyle(.plain)
     }
+}
+
+// MARK: - iOS 18 Icon hotd0g strings (Indonesian)
+//
+// COORDINATOR: merge `newStringsIconPackHotd0gID` into the
+// "id" table in WTLang.swift, same pattern as
+// newStringsStatusBarID:
+//   "id": id.merging(...).merging(newStringsIconPackHotd0gID) { _, new in new },
+// English needs no table — the key is the string. Other
+// languages fall back to English for these strings until
+// translated. The two IconPackCredit descriptions are
+// included because their English source changed with the
+// hotd0g delivery (no more "through a partial restore").
+
+extension WTStrings {
+    static let newStringsIconPackHotd0gID: [String: String] = [
+        "Requirements for iOS 18 Icon": "Syarat iOS 18 Icon",
+        "iCloud Drive sync must be turned on.": "Sinkronisasi iCloud Drive wajib dinyalakan.",
+        "This app must be signed with a paid developer certificate, and its bundle ID must match that certificate.": "Aplikasi ini harus ditandatangani dengan sertifikat developer berbayar, dan bundle ID-nya harus sama dengan sertifikat tersebut.",
+        "The Siri entitlement must be present in the signing.": "Entitlement Siri harus ada di penandatanganannya.",
+        "If any requirement is missing, Apply fails honestly and says so — nothing is written.": "Kalau ada syarat yang kurang, Terapkan akan gagal secara jujur dan mengatakannya — tidak ada yang ditulis.",
+        "No partial restore, no pairing file and no VPN tunnel are needed for this feature. No photo or video backup is needed either.": "Fitur ini tidak butuh partial restore, pairing file, atau VPN tunnel. Backup foto dan video juga tidak diperlukan.",
+        "Icons are written directly as WebClips. If a write cannot be verified, everything from that run is rolled back.": "Ikon ditulis langsung sebagai WebClip. Kalau penulisan tidak bisa diverifikasi, semua hasil proses itu dibatalkan kembali.",
+        "Apply iOS 18 Icon?": "Terapkan iOS 18 Icon?",
+        "The selected icons are written directly as WebClips. Make sure iCloud Drive sync is on and the app is signed with a paid developer certificate.": "Ikon yang dipilih ditulis langsung sebagai WebClip. Pastikan sinkronisasi iCloud Drive menyala dan aplikasi ditandatangani dengan sertifikat developer berbayar.",
+        "Icons written. If they do not appear on the Home Screen, respring or restart your iPhone.": "Ikon sudah ditulis. Kalau belum muncul di Home Screen, respring atau restart iPhone kamu.",
+        "Apply failed — see Log.": "Gagal menerapkan — cek Log.",
+        "Replace your home-screen app icons with the iOS 18 icon set, applied as WebClip bookmarks.": "Ganti ikon aplikasi di Home Screen kamu dengan set ikon iOS 18, diterapkan sebagai bookmark WebClip.",
+        "This pack contains 35 iOS 18 app icons, one per app, applied as WebClip bookmarks on your Home Screen. Your original apps stay installed — the bookmarks open the same apps with the new icons.": "Paket ini berisi 35 ikon aplikasi iOS 18, satu per aplikasi, diterapkan sebagai bookmark WebClip di Home Screen kamu. Aplikasi aslinya tetap terpasang — bookmark-nya membuka aplikasi yang sama dengan ikon baru.",
+        "The iOS 18 icon pack is for subscribers only — there is no free use.": "Paket ikon iOS 18 hanya untuk pelanggan — tidak ada penggunaan gratis.",
+    ]
 }

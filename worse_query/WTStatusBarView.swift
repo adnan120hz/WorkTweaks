@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 /// Status Bar menu — its own Sandbox menu, separate from Tweaks.
 /// Status-bar CUSTOMIZATION via hotd0g (user order 2026-12-13:
@@ -9,9 +10,15 @@ import SwiftUI
 ///
 /// Live, no feature flag: carrier name / service badge / signal
 /// bars / network label / hide icons / battery percentage,
-/// applied by WTStatusBarHotd0g (backup first, verify, rollback,
-/// Log per stage). The option strings reuse the v6.1 Status Bar
-/// strings already translated in WTLang.swift; new copy is in
+/// applied by WTStatusBarHotd0g with the Facet backend
+/// (huamidev; archive-only on iOS >= 27, classic below,
+/// backup first, verify, rollback, Log per stage). Apply
+/// auto-resprings; Remove deletes the override files and on
+/// iOS >= 27 must be followed by an immediate reboot WITHOUT
+/// respringing. The requirements card (iCloud Drive sync ON +
+/// paid developer certificate + bundle ID == certificate App
+/// ID + Siri entitlement) is always shown in this menu and
+/// never blocks opening it. New copy is in
 /// WTLangStatusBarID.swift (EN + ID).
 struct WTStatusBarView: View {
     @EnvironmentObject private var wtLang: WTLangStore
@@ -22,6 +29,8 @@ struct WTStatusBarView: View {
     @State private var message: String?
     @State private var loadedSavedOptions = false
     @State private var didPrefillFromDisk = false
+    @State private var signingNote: String?
+    @State private var showRebootAlert = false
 
     /// hotd0g range gate (iOS 17 – 27.3 RC). The launch gate
     /// already keeps the app off builds outside 17.0 beta 1 –
@@ -31,6 +40,7 @@ struct WTStatusBarView: View {
     var body: some View {
         WTGlassPage {
             introCard
+            requirementsCard
             if inRange {
                 carrierCard
                 networkCard
@@ -49,6 +59,11 @@ struct WTStatusBarView: View {
         }
         .onChange(of: options) { _, newValue in
             if loadedSavedOptions { saveOptions(newValue) }
+        }
+        .alert(wtLang.tr("Reboot now — do not respring"), isPresented: $showRebootAlert) {
+            Button(wtLang.tr("OK"), role: .cancel) { }
+        } message: {
+            Text(wtLang.tr("Status Bar archive removed. Reboot your device immediately without respringing — respringing causes SpringBoard to write the old override back from systemstatusd."))
         }
     }
 
@@ -75,12 +90,29 @@ struct WTStatusBarView: View {
         saved.hideVPN = d.bool(forKey: "wt.statusbar.hideVPN")
         saved.hideLocation = d.bool(forKey: "wt.statusbar.hideLocation")
         saved.hideAlarm = d.bool(forKey: "wt.statusbar.hideAlarm")
+        saved.hideRotationLock = d.bool(forKey: "wt.statusbar.hideRotationLock")
+        saved.hideSilentBell = d.bool(forKey: "wt.statusbar.hideSilentBell")
+        saved.hideFocus = d.bool(forKey: "wt.statusbar.hideFocus")
+        saved.hideBluetooth = d.bool(forKey: "wt.statusbar.hideBluetooth")
         saved.hideWiFi = d.bool(forKey: "wt.statusbar.hideWiFi")
         saved.hideCellular = d.bool(forKey: "wt.statusbar.hideCellular")
+        saved.hideBattery = d.bool(forKey: "wt.statusbar.hideBattery")
+        saved.hideClock = d.bool(forKey: "wt.statusbar.hideClock")
         saved.hideStatusBar = d.bool(forKey: "wt.statusbar.hideStatusBar")
         saved.battery = WTStatusBarBattery(
             rawValue: d.string(forKey: "wt.statusbar.battery") ?? "") ?? .unchanged
+        saved.batteryPercent = field("batteryPercent")
+        saved.wifiBars = field("wifiBars")
         saved.clockText = field("clock")
+        // Facet defaults for fields never saved (a saved-off
+        // field reads value 0): bars 4, Wi-Fi bars 3, shown
+        // battery 100, network type 10 (5G).
+        if !saved.signalBars.set { saved.signalBars.value = 4 }
+        if !saved.secondarySignalBars.set { saved.secondarySignalBars.value = 4 }
+        if !saved.wifiBars.set { saved.wifiBars.value = 3 }
+        if !saved.batteryPercent.set { saved.batteryPercent.value = 100 }
+        if !saved.dataNetworkType.set { saved.dataNetworkType.value = 10 }
+        if !saved.secondaryDataNetworkType.set { saved.secondaryDataNetworkType.value = 10 }
         options = saved
     }
 
@@ -102,10 +134,18 @@ struct WTStatusBarView: View {
         d.set(value.hideVPN, forKey: "wt.statusbar.hideVPN")
         d.set(value.hideLocation, forKey: "wt.statusbar.hideLocation")
         d.set(value.hideAlarm, forKey: "wt.statusbar.hideAlarm")
+        d.set(value.hideRotationLock, forKey: "wt.statusbar.hideRotationLock")
+        d.set(value.hideSilentBell, forKey: "wt.statusbar.hideSilentBell")
+        d.set(value.hideFocus, forKey: "wt.statusbar.hideFocus")
+        d.set(value.hideBluetooth, forKey: "wt.statusbar.hideBluetooth")
         d.set(value.hideWiFi, forKey: "wt.statusbar.hideWiFi")
         d.set(value.hideCellular, forKey: "wt.statusbar.hideCellular")
+        d.set(value.hideBattery, forKey: "wt.statusbar.hideBattery")
+        d.set(value.hideClock, forKey: "wt.statusbar.hideClock")
         d.set(value.hideStatusBar, forKey: "wt.statusbar.hideStatusBar")
         d.set(value.battery.rawValue, forKey: "wt.statusbar.battery")
+        save("batteryPercent", value.batteryPercent)
+        save("wifiBars", value.wifiBars)
         save("clock", value.clockText)
     }
 
@@ -151,6 +191,37 @@ struct WTStatusBarView: View {
         }
     }
 
+    // MARK: Requirements (always shown, never blocks the menu)
+
+    /// Facet conditions, shown in this menu itself (user
+    /// order): iCloud Drive sync ON + paid developer
+    /// certificate + bundle ID == certificate App ID + Siri
+    /// entitlement. Honest split: bundle match, Siri
+    /// entitlement and iCloud account presence are checked
+    /// and shown below; the paid/free tier and the iCloud
+    /// Drive sync toggle cannot be read by the app.
+    private var requirementsCard: some View {
+        WTSectionCard(header: wtLang.tr("Requirements"), headerIcon: "checklist") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(wtLang.tr("Status Bar needs: iCloud Drive sync turned ON (Settings > your name > iCloud > Drive), a paid developer certificate, the app bundle ID matching the certificate App ID, and the Siri entitlement. Without these, Apply may write the file but the status bar will not change."))
+                    .font(.caption.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(wtLang.tr("This menu always opens. The check below shows what the app can verify; a paid certificate and the iCloud Drive sync switch cannot be read by the app, so check those yourself."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let signingNote {
+                    Divider()
+                    Text(signingNote)
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     // MARK: Carrier name + service badge
 
     private var carrierCard: some View {
@@ -188,7 +259,7 @@ struct WTStatusBarView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(wtLang.tr("Badge, signal bars and network label are stored on the same entry as the carrier name, so they need that line's carrier name turned on too."))
+                Text(wtLang.tr("Badge, signal bars and network label can also apply without a carrier name. A line with no bars or network choice uses the defaults: 4 bars and 5G."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -250,7 +321,13 @@ struct WTStatusBarView: View {
                     Stepper(wtLang.tr("Secondary bars: %d", options.secondarySignalBars.value),
                             value: $options.secondarySignalBars.value, in: 0...4)
                 }
-                Text(wtLang.tr("Sets how many bars are drawn. Static — it does not follow the real signal."))
+                Toggle(wtLang.tr("Wi-Fi bars"), isOn: $options.wifiBars.set)
+                    .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+                if options.wifiBars.set {
+                    Stepper(wtLang.tr("Wi-Fi bars: %d", options.wifiBars.value),
+                            value: $options.wifiBars.value, in: 0...3)
+                }
+                Text(wtLang.tr("Sets how many bars are drawn. Static — it does not follow the real signal. Wi-Fi bars apply on iOS 27 and above."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -269,19 +346,31 @@ struct WTStatusBarView: View {
                     .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
                 Toggle(wtLang.tr("Hide Location icon"), isOn: $options.hideLocation)
                     .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+                Toggle(wtLang.tr("Hide Rotation Lock icon"), isOn: $options.hideRotationLock)
+                    .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
                 Toggle(wtLang.tr("Hide Alarm icon"), isOn: $options.hideAlarm)
+                    .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+                Toggle(wtLang.tr("Hide Silent Bell icon"), isOn: $options.hideSilentBell)
+                    .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+                Toggle(wtLang.tr("Hide Focus icon"), isOn: $options.hideFocus)
+                    .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+                Toggle(wtLang.tr("Hide Bluetooth icon"), isOn: $options.hideBluetooth)
                     .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
                 Toggle(wtLang.tr("Hide WiFi icon"), isOn: $options.hideWiFi)
                     .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
                 Toggle(wtLang.tr("Hide Cellular (signal + carrier)"), isOn: $options.hideCellular)
                     .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+                Toggle(wtLang.tr("Hide Battery icon"), isOn: $options.hideBattery)
+                    .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+                Toggle(wtLang.tr("Hide Clock"), isOn: $options.hideClock)
+                    .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
                 Toggle(wtLang.tr("Hide Status Bar (all items)"), isOn: $options.hideStatusBar)
                     .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
-                Text(wtLang.tr("WiFi, Cellular and Status Bar hide through the classic statusBarOverrides item overrides. There is no whole-bar switch, so Hide Status Bar hides every known item (clock, signal, carrier, WiFi, battery and the rest). Turning a hide off takes effect on Remove. Partial — some icons may still show."))
+                Text(wtLang.tr("On iOS 27 and above, icons hide through disabled archive entries. Hide WiFi, Cellular, Battery and Clock use the same method but are not proven on a device yet. There is no whole-bar switch, so Hide Status Bar disables every known item. A hide wins over the same item's override."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(wtLang.tr("Partial — some icons may still show. Hidden through the archive's suppressed identifiers."))
+                Text(wtLang.tr("Below iOS 27 only WiFi, Cellular and Hide Status Bar apply, through the classic item overrides. Partial — some icons may still show."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -302,7 +391,13 @@ struct WTStatusBarView: View {
                     Text(wtLang.tr("Hide")).tag(WTStatusBarBattery.hide)
                 }
                 .pickerStyle(.segmented)
-                Text(wtLang.tr("Shows the battery percentage in the status bar. Key: SBShowBatteryPercentage in com.apple.springboard.plist."))
+                Toggle(wtLang.tr("Shown battery percentage"), isOn: $options.batteryPercent.set)
+                    .simultaneousGesture(TapGesture().onEnded { _ in SoundEffects.playTap() })
+                if options.batteryPercent.set {
+                    Stepper(wtLang.tr("Battery value: %d", options.batteryPercent.value),
+                            value: $options.batteryPercent.value, in: 0...100)
+                }
+                Text(wtLang.tr("Show/Hide sets SBShowBatteryPercentage in com.apple.springboard.plist. The shown value replaces the battery percentage on iOS 27 and above. Static — it does not follow the real battery."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -312,7 +407,7 @@ struct WTStatusBarView: View {
         }
     }
 
-    // MARK: Clock text (classic file, all supported iOS)
+    // MARK: Clock text (archive iOS >= 27, classic below)
 
     private var clockCard: some View {
         WTSectionCard(header: wtLang.tr("Clock Text"), headerIcon: "clock") {
@@ -324,7 +419,7 @@ struct WTStatusBarView: View {
                         .textFieldStyle(.roundedBorder)
                         .autocorrectionDisabled()
                 }
-                Text(wtLang.tr("Replaces the status bar clock with your text or emoji. Written to the classic statusBarOverrides file and merged with any existing overrides, on iOS 17 to 27.3 RC. Remove clears only the clock flag."))
+                Text(wtLang.tr("Replaces the status bar clock with your text or emoji. On iOS 27 and above it is written to the archive; below iOS 27 to the classic file. Hide Clock wins over this text."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -375,7 +470,7 @@ struct WTStatusBarView: View {
                         ProgressView()
                     }
                 }
-                Text(wtLang.tr("Remove restores the backed-up originals. If the hotd0g token is not read-write, Apply refuses and says so in the Log instead of claiming success."))
+                Text(wtLang.tr("Apply resprings automatically. Remove deletes the override files — on iOS 27 and above, reboot immediately after Remove and do not respring, or the old override comes back. If the hotd0g token is not read-write, Apply refuses and says so in the Log instead of claiming success."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -385,10 +480,35 @@ struct WTStatusBarView: View {
         }
     }
 
+    /// Localized signing check lines for the requirements
+    /// card. nil states are shown as unknown, never guessed.
+    private func signingSummaryText(_ signing: WTStatusBarHotd0g.SigningStatus) -> String {
+        func state(_ value: Bool?) -> String {
+            switch value {
+            case .some(true): return wtLang.tr("yes")
+            case .some(false): return wtLang.tr("no")
+            case .none: return wtLang.tr("unknown")
+            }
+        }
+        var lines = [
+            wtLang.tr("Bundle ID matches certificate: %@", state(signing.bundleMatchesCertificate)),
+            wtLang.tr("Siri entitlement: %@", state(signing.siriEntitlement)),
+            wtLang.tr("iCloud account signed in: %@", state(signing.iCloudAccountPresent)),
+        ]
+        if !signing.bundleID.isEmpty {
+            lines.append(wtLang.tr("Bundle ID: %@", signing.bundleID))
+        }
+        if let appID = signing.applicationIdentifier {
+            lines.append(wtLang.tr("Certificate App ID: %@", appID))
+        }
+        return lines.joined(separator: "\n")
+    }
+
     private func refreshStatus() {
         Console.logLineSync("[hotd0g-statusbar] status check started")
         status = wtLang.tr("Checking status…")
         WTStatusBarHotd0g.currentStatus { result in
+            signingNote = signingSummaryText(result.signing)
             guard let present = result.overridesPresent else {
                 status = wtLang.tr("Status Bar: unknown")
                 message = result.detail
@@ -452,20 +572,22 @@ struct WTStatusBarView: View {
         if result.diskSecondaryNetworkType != 0 {
             filled.secondaryDataNetworkType = WTStatusBarField(set: true, text: "", value: result.diskSecondaryNetworkType)
         }
-        if result.diskSuppressed.contains("vpn") { filled.hideVPN = true }
-        if result.diskSuppressed.contains("location") { filled.hideLocation = true }
-        if result.diskSuppressed.contains("alarm") { filled.hideAlarm = true }
+        // Facet archives carry an empty suppressed set and
+        // disabled entries are not decoded for prefill; saved
+        // toggle selections are the hide state on iOS >= 27.
         if let clock = result.clockText, !clock.isEmpty {
             filled.clockText = WTStatusBarField(set: true, text: clock, value: 0)
         }
-        if WTStatusBarHotd0g.wifiItems.isSubset(of: result.classicHiddenItems) {
-            filled.hideWiFi = true
-        }
-        if WTStatusBarHotd0g.cellularItems.isSubset(of: result.classicHiddenItems) {
-            filled.hideCellular = true
-        }
-        if WTStatusBarHotd0g.allKnownItems.isSubset(of: result.classicHiddenItems) {
-            filled.hideStatusBar = true
+        if !result.usesArchive {
+            if WTStatusBarHotd0g.wifiItems.isSubset(of: result.classicHiddenItems) {
+                filled.hideWiFi = true
+            }
+            if WTStatusBarHotd0g.cellularItems.isSubset(of: result.classicHiddenItems) {
+                filled.hideCellular = true
+            }
+            if WTStatusBarHotd0g.allKnownItems.isSubset(of: result.classicHiddenItems) {
+                filled.hideStatusBar = true
+            }
         }
         if filled != options {
             print("[hotd0g-statusbar] UI prefilled from disk carrier=\(String(describing: result.diskCarrier)) clock=\(String(describing: result.clockText)) hidden=\(result.classicHiddenItems.sorted())")
@@ -473,9 +595,11 @@ struct WTStatusBarView: View {
         }
     }
 
-    /// Auto-respring after a successful Apply/Remove (user order
+    /// Auto-respring after a successful Apply (user order
     /// 2026-12-13 "pas apply langsung respring" — no choice
-    /// dialog). result.ok is true when the archive/classic write
+    /// dialog). Remove on iOS >= 27 never reaches here: it
+    /// requires an immediate reboot without respringing
+    /// (Facet). result.ok is true when the archive/classic write
     /// succeeded, including partial notes (e.g. battery skipped);
     /// hard failures return ok=false and never reach here. Short
     /// delay so the success message shows and the Log flushes.
@@ -516,8 +640,13 @@ struct WTStatusBarView: View {
         WTStatusBarHotd0g.removeAll { result in
             busy = false
             message = result.message
-            Console.logLineSync("[hotd0g-statusbar] remove finished ok=\(result.ok): \(result.message)")
-            if result.ok {
+            Console.logLineSync("[hotd0g-statusbar] remove finished ok=\(result.ok) requiresReboot=\(result.requiresReboot): \(result.message)")
+            if result.ok && result.requiresReboot {
+                // iOS >= 27 (Facet): reboot immediately, do
+                // NOT respring - respringing writes the old
+                // override back from systemstatusd.
+                showRebootAlert = true
+            } else if result.ok {
                 autoRespring(after: result)
             }
         }

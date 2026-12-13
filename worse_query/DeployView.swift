@@ -597,8 +597,10 @@ struct DeployPreviewSection: View {
                 // scan / pathleak identification +
                 // consumeExtension grant; Airlift writes via
                 // the tunnel exploit). WorkFile is direct
-                // deploy only — scan containers (BlobSwap +
-                // metadata plist), then deploy, no browsing —
+                // deploy only — identify the target by
+                // bundle ID from the official app list
+                // (BlobSwap + metadata-plist scan as
+                // fallback), then deploy, no browsing —
                 // and is the default. The choice persists
                 // (wt.deployMethod) unless the host forced one.
                 WTSectionCard(header: wtLang.tr("Deploy Method")) {
@@ -988,7 +990,7 @@ struct DeployPreviewSection: View {
             detail = wtLang.tr("Uses the sandbox escape (worse_query) to write files directly. No pairing file or VPN needed.")
         case .workFile:
             title = wtLang.tr("WorkFile Deploy")
-            range = "BlobSwap + container metadata plist"
+            range = "Bundle ID (official app list) + BlobSwap"
             detail = wtLang.tr("Direct deploy only — no browsing. Scans containers with the BlobSwap grant + container metadata plist, then deploys straight to the target. No pairing file or VPN needed. Not proven on every iOS build — if it fails, try Normal or Airlift.")
         case .airlift:
             title = wtLang.tr("Deploy via Airlift")

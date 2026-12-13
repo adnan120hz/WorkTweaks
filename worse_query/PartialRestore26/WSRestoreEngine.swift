@@ -518,70 +518,10 @@ enum WSRestoreRunner {
     }
 }
 
-// MARK: - iOS 18 icon pack runner
-
-/// Runs one icon-pack Apply on the new engine. The mappings come
-/// from the SAME bundled Beta-pack assets the legacy builder uses
-/// (1024×1024, named by bundle ID) — the catwithabaloon 2.0 pack
-/// has no per-app mapping and is NOT used here; the new engine's
-/// mapping table stays empty by design, and this runner supplies
-/// the verified mapping from the assets already in the app.
-/// Blocks; call off the main thread.
-enum WSWebClipRestoreRunner {
-
-    enum RunError: Error {
-        case message(String)
-    }
-
-    nonisolated static func run(
-        apps: [IconPackApp],
-        hideDisplayNames: Bool,
-        asAppClips: Bool,
-        progress: @escaping (UInt64, UInt64, UInt32, String) -> Void,
-        log: @escaping (String) -> Void
-    ) -> Result<String, RunError> {
-        guard !apps.isEmpty else {
-            log("Apply failed: no apps selected for the icon pack")
-            return .failure(.message("Select at least one app to theme."))
-        }
-        // Dedupe by bundle ID (same rule as the legacy builder):
-        // the same app selected twice restores ONE webclip, with
-        // the later selection winning.
-        var deduped: [IconPackApp] = []
-        for app in apps {
-            if let index = deduped.firstIndex(where: { $0.bundleID == app.bundleID }) {
-                deduped[index] = app
-            } else {
-                deduped.append(app)
-            }
-        }
-        // Icon bytes from the bundled imagesets, exactly like the
-        // legacy builder — fail honestly when an asset is missing.
-        var mappings: [(mapping: WSIconMapping, iconData: Data)] = []
-        for app in deduped {
-            guard let icon = WebClipIconPack.iconPNGData(for: app) else {
-                log("Apply failed: iOS 18 icon for \(app.displayName) is missing from the app bundle (imageset \(app.imagesetName))")
-                return .failure(.message("The iOS 18 icon for \(app.displayName) is missing from the app bundle (imageset \(app.imagesetName))."))
-            }
-            mappings.append((
-                mapping: WSIconMapping(bundleID: app.bundleID, displayName: app.displayName, iconFileName: app.imagesetName),
-                iconData: icon
-            ))
-        }
-        let feature = WSIconPackFeature(
-            mappings: mappings,
-            hideDisplayNames: hideDisplayNames,
-            asAppClips: asAppClips
-        )
-        switch WSRestoreRunner.run(feature: feature, progress: progress, log: log) {
-        case .success(let message): return .success(message)
-        case .failure(let error):
-            switch error {
-            case .message(let message): return .failure(.message(message))
-            }
-        }
-    }
-}
+// iOS 18 Icon pack runner removed 2026-12-13: the icon
+// pack is delivered via hotd0g (WebClipHotd0gRunner), not
+// partial restore. WSRestoreRunner below still serves
+// Thermal / OTA / Daemons / Dynamic Island.
 
 /// A tiny lock-guarded int box for the served-files count.
 final class WSIntBox: @unchecked Sendable {
