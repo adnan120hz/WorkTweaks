@@ -386,6 +386,7 @@ struct WTStatusBarView: View {
     }
 
     private func refreshStatus() {
+        Console.logLineSync("[hotd0g-statusbar] status check started")
         status = wtLang.tr("Checking status…")
         WTStatusBarHotd0g.currentStatus { result in
             guard let present = result.overridesPresent else {
@@ -481,33 +482,42 @@ struct WTStatusBarView: View {
     private func autoRespring(after result: WTStatusBarHotd0g.Result) {
         guard result.ok else { return }
         message = result.message + " " + wtLang.tr("Respringing…")
-        print("[hotd0g-statusbar] auto-respring after success: \(result.message)")
+        Console.logLineSync("[hotd0g-statusbar] auto-respring after success: \(result.message)")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            // Synchronous flush + fsync before the process
+            // dies, so the Apply stages survive in the log
+            // file and reappear after relaunch.
+            Console.flushLogFileSync()
             RespringCenter.shared.trigger()
         }
     }
 
     private func runApply() {
+        // First line on disk immediately on tap, before any
+        // background work, so a Log copied at any point proves
+        // Apply was actually pressed in this session.
+        Console.logLineSync("[hotd0g-statusbar] apply tapped carrier=\(String(describing: options.carrierName.set ? options.carrierName.text : nil)) clock=\(String(describing: options.clockText.set ? options.clockText.text : nil)) hideWiFi=\(options.hideWiFi) hideCellular=\(options.hideCellular) hideStatusBar=\(options.hideStatusBar)")
         busy = true
         message = nil
         WTStatusBarHotd0g.apply(options) { result in
             busy = false
             message = result.message
+            Console.logLineSync("[hotd0g-statusbar] apply finished ok=\(result.ok): \(result.message)")
             if result.ok {
-                refreshStatus()
                 autoRespring(after: result)
             }
         }
     }
 
     private func runRemove() {
+        Console.logLineSync("[hotd0g-statusbar] remove tapped")
         busy = true
         message = nil
         WTStatusBarHotd0g.removeAll { result in
             busy = false
             message = result.message
+            Console.logLineSync("[hotd0g-statusbar] remove finished ok=\(result.ok): \(result.message)")
             if result.ok {
-                refreshStatus()
                 autoRespring(after: result)
             }
         }

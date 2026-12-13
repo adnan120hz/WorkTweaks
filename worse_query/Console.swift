@@ -5,6 +5,12 @@ import Darwin
 class Console: ObservableObject {
     @Published var output = ""
 
+    /// The live instance (set in start()), so code without an
+    /// environment reference — e.g. the Status Bar auto-respring
+    /// path — can force a synchronous log-file flush before the
+    /// process dies in the respring.
+    private(set) static weak var shared: Console?
+
     private var pipe: Pipe?
     private var originalOut: Int32 = 0
     private var started = false
@@ -35,14 +41,21 @@ class Console: ObservableObject {
     }
 
     private func appendToLogFile(_ string: String) {
+        logFileQueue.async { self.writeToLogFile(string, sync: false) }
+    }
+
+    private func writeToLogFile(_ string: String, sync: Bool) {
         guard let url = logFileURL, let data = string.data(using: .utf8) else { return }
-        logFileQueue.async {
-            do {
+        do {
                 if FileManager.default.fileExists(atPath: url.path) {
                     let handle = try FileHandle(forWritingTo: url)
                     defer { try? handle.close() }
                     try handle.seekToEnd()
                     try handle.write(contentsOf: data)
+                    // Before a respring the process is about to
+                    // die: fsync so the lines survive on disk
+                    // instead of sitting in the page cache.
+                    if sync { try handle.synchronize() }
                 } else {
                     try data.write(to: url, options: .atomic)
                 }
@@ -58,15 +71,70 @@ class Console: ObservableObject {
                         try? Data(tail[tail.index(after: newline)...]).write(to: url, options: .atomic)
                     }
                 }
-            } catch {
-                // Logging must never break the app.
-            }
+        } catch {
+            // Logging must never break the app.
+        }
+    }
+
+    /// Drain the in-memory buffer and append it to the log
+    /// file synchronously with fsync. Called right before an
+    /// auto-respring: the Log tab only shows this process's
+    /// in-memory output, so without this the Apply lines died
+    /// with the respring and the relaunched app showed only
+    /// startup lines (device 2026-12-13, build e9f98082).
+    /// Must be called on the main queue (buffer state).
+    func flushLogFileSync() {
+        if !pending.isEmpty {
+            let chunk = pending
+            pending = ""
+            output += chunk
+            logFileQueue.sync { self.writeToLogFile(chunk, sync: true) }
+        } else {
+            logFileQueue.sync { }
+        }
+    }
+
+    static func flushLogFileSync() {
+        shared?.flushLogFileSync()
+    }
+
+    /// Write one line straight to the log file (fsync) as
+    /// well as stdout, so a tap is on disk immediately even
+    /// if the pipe/buffer path has not delivered yet.
+    static func logLineSync(_ line: String) {
+        // Direct to file + in-memory output, bypassing the
+        // stdout pipe so the line is not written twice when
+        // the pipe chunk later flushes.
+        guard let console = shared else { print(line); return }
+        console.logFileQueue.sync {
+            console.writeToLogFile(line + "\n", sync: true)
+        }
+        if Thread.isMainThread {
+            console.output += line + "\n"
+        } else {
+            DispatchQueue.main.async { console.output += line + "\n" }
         }
     }
 
     func start() {
         guard !started else { return }
         started = true
+        Console.shared = self
+
+        // Restore the tail of the previous session's log file
+        // into the Log tab. After a respring the app relaunches
+        // with empty in-memory output; the Apply lines that
+        // caused the respring lived in the dead process and
+        // only existed in this file, invisible to the user.
+        if let url = logFileURL,
+           let data = try? Data(contentsOf: url), !data.isEmpty {
+            let tail = data.suffix(30_000)
+            if let text = String(data: Data(tail), encoding: .utf8) {
+                output = "--- previous session log (from file) ---\n"
+                    + text
+                    + "\n--- this session ---\n"
+            }
+        }
 
         let newPipe = Pipe()
         pipe = newPipe

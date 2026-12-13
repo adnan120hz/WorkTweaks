@@ -1232,6 +1232,7 @@ enum WTStatusBarHotd0g {
     }
 
     private static func applySync(_ options: WTStatusBarOptions) -> Result {
+        print("[hotd0g-statusbar] apply started hasAny=\(options.hasAny)")
         guard options.hasAny else {
             return Result(ok: false, message: "Nothing to apply — turn on at least one option first.")
         }
@@ -1337,6 +1338,7 @@ enum WTStatusBarHotd0g {
     }
 
     private static func removeSync() -> Result {
+        print("[hotd0g-statusbar] remove started")
         // Decoupled like Apply: archive removal never waits on
         // the Preferences grant; battery restore is best-effort
         // with an honest note.
