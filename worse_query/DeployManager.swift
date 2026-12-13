@@ -241,6 +241,11 @@ final class DeployManager: ObservableObject {
     static let scopes = ["Application", "AppGroup", "InternalDaemon"]
 
     @Published var isResolving = false
+    /// Deep-sweep progress while resolving (0...1), nil
+    /// when no sweep is running. The user allowed ~3
+    /// minutes for a complete container scan, so the UI
+    /// shows this instead of looking hung.
+    @Published var scanProgress: Double?
     @Published var resolvedContainerPath: String?
     /// WTLang key (with %@ placeholders) for the last resolve
     /// failure; `resolveErrorArgs` holds its arguments, so the
@@ -735,7 +740,11 @@ final class DeployManager: ObservableObject {
             var workFileFailure: WorkFileScanFailure?
             var found: String?
             if method == .workFile {
-                let scan = Self.findContainerWorkFile(scope: package.scope, identifier: package.bundleID)
+                let scan = Self.findContainerWorkFile(
+                    scope: package.scope, identifier: package.bundleID,
+                    progress: { [weak self] fraction, _, _, _, _ in
+                        DispatchQueue.main.async { self?.scanProgress = fraction }
+                    })
                 found = scan.path
                 workFileFailure = scan.failure
             } else {
@@ -751,6 +760,7 @@ final class DeployManager: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isResolving = false
+                self.scanProgress = nil
                 if let found {
                     self.resolvedContainerPath = found
                     // Scanning done; back to Pending — the
@@ -905,7 +915,10 @@ final class DeployManager: ObservableObject {
     /// backup/write/verify that follow, and the execution
     /// grant re-grants the container itself.
     /// Blocks (grants + listing); background queue only.
-    static func findContainerWorkFile(scope: String, identifier: String) -> WorkFileScanResult {
+    static func findContainerWorkFile(
+        scope: String, identifier: String,
+        progress: ((Double, UInt64, UInt64, UInt64, Double) -> Void)? = nil
+    ) -> WorkFileScanResult {
         // Stage 1: bundle ID -> container path from the
         // official app list. A hit needs no scan at all.
         // Device Log 2026-12-13 (iOS 27.0.1) proved this
@@ -932,7 +945,8 @@ final class DeployManager: ObservableObject {
         var totalIdentified = 0
         var prefixed: [String] = []
         for root in roots {
-            let scanned = wtHotd0gScanContainers(root: root, logTag: "[Deploy][WorkFile]")
+            let scanned = wtHotd0gScanContainers(root: root, logTag: "[Deploy][WorkFile]",
+                                                 progress: progress)
             totalListed += scanned.count
             for container in scanned {
                 guard let found = container.identifier else { continue }

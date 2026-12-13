@@ -690,12 +690,52 @@ private func wtIdentifierFromSweepPaths(_ relativePaths: [String],
 /// A container no route identifies stays identifier=nil —
 /// listed honestly, never guessed from its UUID folder.
 ///
-/// Blocks (sweep once + grant attempts only for containers
-/// the sweep names could not identify); background only.
-func wtHotd0gScanContainers(root: String, logTag: String) -> [WTScannedContainer] {
+/// Blocks (deep sweep once per process + grant attempts
+/// only for containers the sweep names could not
+/// identify); background only. `progress` reports the
+/// deep sweep (fraction, tried, cap, matched, elapsed)
+/// about every 2s for the UI; the shim Logs the same.
+///
+/// Deep, not shallow: the shallow sweep stops at inode
+/// 1.2M and named only ~11 paths per Application
+/// container on device (sweep-path identification = 1 of
+/// 214). The deep sweep covers the full inode range up
+/// to a fresh-file baseline (32.7M there) within the
+/// ~3-minute budget the user allowed, so the
+/// Library/Preferences/<bundleID>.plist inside each
+/// container is named and identification can complete.
+/// One sweep of the Containers parent serves both the
+/// Application and AppGroup roots from the shim cache —
+/// never two 3-minute sweeps back to back.
+func wtHotd0gScanContainers(
+    root: String, logTag: String,
+    progress: ((Double, UInt64, UInt64, UInt64, Double) -> Void)? = nil
+) -> [WTScannedContainer] {
     let canonicalRoot = canonicalScanPath(root)
     _ = WTHotd0g.connect()
-    let paths = WTHotd0g.sweepPaths(under: canonicalRoot)
+    let deepRoot = canonicalRoot.contains("/Containers/")
+        ? "/private/var/mobile/Containers"
+        : canonicalRoot
+    let deepPaths = WTHotd0g.deepSweepPaths(under: deepRoot,
+                                            maxSeconds: 175,
+                                            progress: progress)
+    let paths = deepPaths.filter { $0.hasPrefix(canonicalRoot + "/") }
+    // Diagnostics: what shape the named paths actually
+    // have — depth histogram + first samples, so a device
+    // Log proves whether Preferences plists are in reach.
+    var depthCounts: [Int: Int] = [:]
+    for path in paths {
+        let depth = path.dropFirst(canonicalRoot.count + 1)
+            .split(separator: "/").count
+        depthCounts[depth, default: 0] += 1
+    }
+    let depthSummary = depthCounts.keys.sorted()
+        .map { "depth\($0)=\(depthCounts[$0] ?? 0)" }
+        .joined(separator: " ")
+    print("\(logTag) deep sweep paths under \(canonicalRoot): \(paths.count) (\(depthSummary))")
+    for sample in paths.prefix(20) {
+        print("\(logTag) sweep sample: \(sample.dropFirst(canonicalRoot.count + 1))")
+    }
     var relativeByChild: [String: [String]] = [:]
     for path in paths {
         let rest = String(path.dropFirst(canonicalRoot.count + 1))
@@ -770,7 +810,9 @@ struct WTInstalledApp: Identifiable {
     var id: String { bundleID }
 }
 
-func wtInstalledApps() -> [WTInstalledApp] {
+func wtInstalledApps(
+    progress: ((Double, UInt64, UInt64, UInt64, Double) -> Void)? = nil
+) -> [WTInstalledApp] {
     guard let proxies = wtApplicationProxies(), !proxies.isEmpty else {
         // Device Log 2026-12-13 (iOS 27.0.1): the official
         // list can answer with zero apps. Fall back to the
@@ -782,7 +824,7 @@ func wtInstalledApps() -> [WTInstalledApp] {
         print("[containers] installed-app list: official list empty — falling back to the BlobSwap+hotd0g container scan")
         let scanned = wtHotd0gScanContainers(
             root: "/private/var/mobile/Containers/Data/Application",
-            logTag: "[AppData][WorkFile]")
+            logTag: "[AppData][WorkFile]", progress: progress)
         var seen = Set<String>()
         var apps: [WTInstalledApp] = []
         for container in scanned {

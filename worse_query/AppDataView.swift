@@ -264,6 +264,7 @@ struct AppDataWorkFileView: View {
     @State private var apps: [WTInstalledApp] = []
     @State private var loaded = false
     @State private var search = ""
+    @State private var scanProgress: Double?
 
     private var filteredApps: [WTInstalledApp] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -327,7 +328,19 @@ struct AppDataWorkFileView: View {
                         .textFieldStyle(.roundedBorder)
                         .autocorrectionDisabled()
                     if !loaded {
-                        ProgressView()
+                        VStack(alignment: .leading, spacing: 6) {
+                            ProgressView()
+                            Text("Scanning all containers (BlobSwap + hotd0g) — a complete scan can take up to ~3 minutes. / Memindai semua container (BlobSwap + hotd0g) — scan lengkap bisa sampai ~3 menit.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let fraction = scanProgress {
+                                ProgressView(value: fraction)
+                                Text("\(Int(fraction * 100))%")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                     } else if filteredApps.isEmpty {
                         Text("No apps could be listed by bundle ID on this iOS. See the Log tab. / Tidak ada aplikasi yang bisa didaftar lewat bundle ID di iOS ini. Lihat tab Log.")
                             .font(.caption)
@@ -362,10 +375,13 @@ struct AppDataWorkFileView: View {
         .onAppear {
             guard !loaded else { return }
             DispatchQueue.global(qos: .userInitiated).async {
-                let list = wtInstalledApps()
+                let list = wtInstalledApps(progress: { fraction, _, _, _, _ in
+                    DispatchQueue.main.async { scanProgress = fraction }
+                })
                 DispatchQueue.main.async {
                     apps = list
                     loaded = true
+                    scanProgress = nil
                     print("[AppData][WorkFile] bundle-ID app list shown: \(list.count) app(s)")
                 }
             }

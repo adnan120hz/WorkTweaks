@@ -33,6 +33,9 @@
 #import <fcntl.h>
 #import <sys/utsname.h>
 #import <sys/sysctl.h>
+#import <string.h>
+#import <stdatomic.h>
+#import <time.h>
 
 extern int64_t sandbox_extension_consume(const char *token);
 extern int sandbox_extension_release(int64_t handle);
@@ -1072,6 +1075,238 @@ NSArray<NSString *> *hd_container_paths(NSString *prefix) {
     return [out copy];
 }
 
+#pragma mark - deep container sweep (full inode range)
+
+/// Why the shallow sweep names so few container contents:
+/// BuildInoMap runs hd_inode_sweep(1200000, 10) — inodes
+/// 1...1.2M only, with an lstat + dictionary entry per
+/// resolved path. Device Log 2026-12-13 (iOS 27.0.1):
+/// 1,200,000 tried, 15,755 resolved, 2,459 under other
+/// apps' data containers (214 containers, ~11 paths each,
+/// sweep-path identification = 1) — while a fresh temp
+/// file's inode on that device was 32,723,027. APFS inode
+/// numbers grow with allocation, so nearly everything
+/// inside a container (Library/Preferences/<bundleID>.plist
+/// included) sits far above 1.2M and was never tried.
+/// Depth was never the limit; the inode RANGE was.
+///
+/// This sweep covers 1...baseline (fresh-file inode, the
+/// same cap pathleak uses) and keeps only paths under the
+/// prefix. The inner loop is deliberately bare: one
+/// fsgetpath syscall + a C strncmp on the returned buffer;
+/// an NSString is allocated only for a prefix match, and
+/// there is no lstat. Workers pull 256K-inode chunks from
+/// an atomic counter. The user allowed ~3 minutes for a
+/// complete scan, so the caller passes that budget;
+/// progress + a Log line fire about every 2 seconds so
+/// neither the UI nor the Log looks hung. A complete
+/// result is cached per prefix (App Data and Deploy share
+/// one sweep per process); a deadline-cut partial result
+/// is returned honestly and NOT cached.
+static NSMutableDictionary<NSString *, NSArray<NSString *> *> *gDeepCache = nil;
+static NSMutableDictionary<NSString *, NSNumber *> *gDeepInoOf = nil;
+// Sweep state is global (blocks cannot capture _Atomic by
+// copy) and the whole sweep is serialized by DeepRunLock,
+// so App Data + Deploy calling at once share one sweep
+// through the cache instead of racing two.
+static _Atomic unsigned long long gDeepNextChunk;
+static _Atomic unsigned long long gDeepTried;
+static _Atomic unsigned long long gDeepMatched;
+static _Atomic int gDeepStop;
+
+static NSLock *DeepRunLock(void) {
+    static NSLock *lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [NSLock new]; });
+    return lock;
+}
+
+static NSLock *DeepLock(void) {
+    static NSLock *lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [NSLock new]; });
+    return lock;
+}
+
+NSArray<NSString *> *hd_deep_container_paths(
+    NSString *prefix, double maxSeconds,
+    void (^progress)(double, unsigned long long, unsigned long long,
+                     unsigned long long, double)) {
+    NSString *p = prefix;
+    if (![p hasPrefix:@"/private"]) p = [@"/private" stringByAppendingString:p];
+    if (![p hasSuffix:@"/"]) p = [p stringByAppendingString:@"/"];
+
+    NSLock *runLock = DeepRunLock();
+    [runLock lock];
+    NSLock *lock = DeepLock();
+    [lock lock];
+    if (!gDeepCache) gDeepCache = [NSMutableDictionary dictionary];
+    // A cached ancestor sweep answers a descendant prefix.
+    for (NSString *key in gDeepCache.allKeys) {
+        if ([p hasPrefix:key]) {
+            NSArray<NSString *> *hit = gDeepCache[key];
+            [lock unlock];
+            [runLock unlock];
+            NSMutableArray<NSString *> *out = [NSMutableArray array];
+            for (NSString *path in hit)
+                if ([path hasPrefix:p]) [out addObject:path];
+            L(@"deep sweep cache hit %@ -> %@ (%lu paths)", key, p,
+              (unsigned long)out.count);
+            if (progress) progress(1.0, 0, 0, out.count, 0);
+            return [out copy];
+        }
+    }
+    [lock unlock];
+
+    struct statfs sfs;
+    if (statfs("/private/var/mobile", &sfs) != 0) {
+        L(@"deep sweep: statfs failed errno=%d", errno);
+        [runLock unlock];
+        return @[];
+    }
+    fsid_t fsid = sfs.f_fsid;
+
+    // Baseline cap: a fresh file's inode (pathleak's cap).
+    unsigned long long cap = 0;
+    NSString *tmp = [NSTemporaryDirectory()
+        stringByAppendingPathComponent:
+            [NSString stringWithFormat:@".hd-baseline-%@", NSUUID.UUID.UUIDString]];
+    if ([@"x" writeToFile:tmp atomically:YES
+                 encoding:NSUTF8StringEncoding error:nil]) {
+        struct stat st;
+        if (stat(tmp.fileSystemRepresentation, &st) == 0) cap = st.st_ino;
+        unlink(tmp.fileSystemRepresentation);
+    }
+    if (!cap) {
+        // No baseline: fall back to a generous fixed cap;
+        // the deadline still bounds the scan.
+        cap = 40000000ULL;
+        L(@"deep sweep: no baseline inode, using fixed cap %llu", cap);
+    }
+    if (maxSeconds <= 0) maxSeconds = 175;
+
+    char *prefixC = strdup(p.UTF8String);
+    size_t prefixLen = strlen(prefixC);
+    struct timespec t0;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    double deadline = maxSeconds;
+
+    atomic_store(&gDeepNextChunk, 1);
+    atomic_store(&gDeepTried, 0);
+    atomic_store(&gDeepMatched, 0);
+    atomic_store(&gDeepStop, 0);
+    const unsigned long long chunkSize = 262144;
+
+    NSUInteger workers = NSProcessInfo.processInfo.activeProcessorCount;
+    if (workers < 2) workers = 2;
+    if (workers > 6) workers = 6;
+    L(@"deep sweep %@: inodes 1...%llu, %lu workers, budget %.0fs",
+      p, cap, (unsigned long)workers, maxSeconds);
+
+    NSMutableArray<NSMutableArray<NSString *> *> *perWorker =
+        [NSMutableArray array];
+    NSMutableArray<NSMutableDictionary<NSString *, NSNumber *> *> *perWorkerIno =
+        [NSMutableArray array];
+    for (NSUInteger i = 0; i < workers; i++) {
+        [perWorker addObject:[NSMutableArray array]];
+        [perWorkerIno addObject:[NSMutableDictionary dictionary]];
+    }
+
+    dispatch_group_t group = dispatch_group_create();
+    dispatch_queue_t queue =
+        dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    for (NSUInteger w = 0; w < workers; w++) {
+        NSMutableArray<NSString *> *mine = perWorker[w];
+        NSMutableDictionary<NSString *, NSNumber *> *myIno = perWorkerIno[w];
+        dispatch_group_async(group, queue, ^{
+            char buf[PATH_MAX];
+            for (;;) {
+                if (atomic_load(&gDeepStop)) break;
+                unsigned long long start =
+                    atomic_fetch_add(&gDeepNextChunk, chunkSize);
+                if (start > cap) break;
+                unsigned long long end = start + chunkSize - 1;
+                if (end > cap) end = cap;
+                unsigned long long localTried = 0, localMatched = 0;
+                for (unsigned long long ino = start; ino <= end; ino++) {
+                    localTried++;
+                    long len = FsGetPath(buf, sizeof(buf), fsid, ino);
+                    if (len < 0) continue;
+                    if (len >= (long)sizeof(buf)) len = sizeof(buf) - 1;
+                    buf[len] = '\0';
+                    if (strncmp(buf, prefixC, prefixLen) != 0) continue;
+                    NSString *path = @(buf);
+                    if (!path) continue;
+                    [mine addObject:path];
+                    myIno[path] = @(ino);
+                    localMatched++;
+                }
+                atomic_fetch_add(&gDeepTried, localTried);
+                atomic_fetch_add(&gDeepMatched, localMatched);
+                struct timespec now;
+                clock_gettime(CLOCK_MONOTONIC, &now);
+                double el = (now.tv_sec - t0.tv_sec) +
+                            (now.tv_nsec - t0.tv_nsec) / 1e9;
+                if (el > deadline) atomic_store(&gDeepStop, 1);
+            }
+        });
+    }
+
+    // Progress + Log heartbeat while workers run.
+    double lastLog = -10;
+    while (dispatch_group_wait(group,
+               dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) != 0) {
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        double el = (now.tv_sec - t0.tv_sec) +
+                    (now.tv_nsec - t0.tv_nsec) / 1e9;
+        unsigned long long tried = atomic_load(&gDeepTried);
+        unsigned long long matched = atomic_load(&gDeepMatched);
+        double fraction = cap ? (double)tried / (double)cap : 0;
+        if (fraction > 1) fraction = 1;
+        if (progress) progress(fraction, tried, cap, matched, el);
+        if (el - lastLog >= 5) {
+            lastLog = el;
+            L(@"deep sweep %@: %llu/%llu inodes (%.1f%%), %llu matched, %.0fs elapsed",
+              p, tried, cap, fraction * 100, matched, el);
+        }
+        if (el > deadline + 5) atomic_store(&gDeepStop, 1);
+    }
+
+    struct timespec t1;
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    double elapsed = (t1.tv_sec - t0.tv_sec) +
+                     (t1.tv_nsec - t0.tv_nsec) / 1e9;
+    unsigned long long tried = atomic_load(&gDeepTried);
+    BOOL complete = !atomic_load(&gDeepStop) && tried >= cap;
+
+    NSMutableArray<NSString *> *all = [NSMutableArray array];
+    [lock lock];
+    if (!gDeepInoOf) gDeepInoOf = [NSMutableDictionary dictionary];
+    for (NSUInteger w = 0; w < workers; w++) {
+        [all addObjectsFromArray:perWorker[w]];
+        [gDeepInoOf addEntriesFromDictionary:perWorkerIno[w]];
+    }
+    [all sortUsingSelector:@selector(compare:)];
+    NSArray<NSString *> *result =
+        [[NSOrderedSet orderedSetWithArray:all] array];
+    if (complete) gDeepCache[p] = result;
+    [lock unlock];
+
+    double fraction = cap ? (double)tried / (double)cap : 0;
+    if (fraction > 1) fraction = 1;
+    if (progress) progress(complete ? 1.0 : fraction, tried, cap,
+                           result.count, elapsed);
+    L(@"deep sweep %@ %@: %llu/%llu inodes (%.1f%%), %lu paths, %.1fs%@",
+      p, complete ? @"complete" : @"PARTIAL (deadline)",
+      tried, cap, fraction * 100,
+      (unsigned long)result.count, elapsed,
+      complete ? @", cached" : @", not cached");
+    free(prefixC);
+    [runLock unlock];
+    return result;
+}
+
 /// Grant a path through the LocalStorage provider's `fid=<inode>` item namespace rather
 /// than through a path bookmark. Works on paths that cannot be stat'd, which is the whole
 /// point: those cannot be bookmarked by path at all.
@@ -1081,6 +1316,16 @@ NSDictionary *hd_fid_grant(NSString *path) {
     if (!gProxy) hd_connect();
     NSDictionary<NSString *, NSNumber *> *map = BuildInoMap();
     NSNumber *ino = map[path];
+    if (!ino) {
+        // The deep sweep names inodes far above the shallow
+        // sweep's 1.2M cap (container contents included).
+        NSLock *lock = DeepLock();
+        [lock lock];
+        ino = gDeepInoOf[path];
+        if (!ino && [path hasPrefix:@"/var/"])
+            ino = gDeepInoOf[[@"/private" stringByAppendingString:path]];
+        [lock unlock];
+    }
     if (!ino) {
         struct stat st;
         if (lstat(path.fileSystemRepresentation, &st) == 0) ino = @(st.st_ino);

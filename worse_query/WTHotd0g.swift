@@ -142,8 +142,32 @@ enum WTHotd0g {
 
     /// All sweep-named paths under a root (canonical /private
     /// spelling). First call runs the inode sweep via the shim.
+    /// SHALLOW: that sweep stops at inode 1.2M, so container
+    /// contents are mostly missing (device 2026-12-13:
+    /// 2,459 paths / 214 Application containers).
     static func sweepPaths(under root: String) -> [String] {
         (hd_container_paths(root) as? [String]) ?? []
+    }
+
+    /// Deep sweep: every inode up to a fresh-file baseline
+    /// (32.7M on the 2026-12-13 device), keeping only paths
+    /// under `root`, so Library/Preferences/<bundleID>.plist
+    /// inside each container is named too. The user allowed
+    /// ~3 minutes for a complete scan; `maxSeconds` is that
+    /// budget and completeness wins over speed. Progress
+    /// fires about every 2s (fraction, tried, cap, matched,
+    /// elapsed) for UI + Log. A complete result is cached
+    /// in the shim per prefix for the process, so App Data
+    /// and Deploy share one sweep. Blocks; background only.
+    static func deepSweepPaths(
+        under root: String, maxSeconds: Double = 175,
+        progress: ((Double, UInt64, UInt64, UInt64, Double) -> Void)? = nil
+    ) -> [String] {
+        let paths = hd_deep_container_paths(root, maxSeconds) {
+            fraction, tried, cap, matched, elapsed in
+            progress?(fraction, tried, cap, matched, elapsed)
+        }
+        return (paths as? [String]) ?? []
     }
 
     static func identity() -> [AnyHashable: Any] {

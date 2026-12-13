@@ -716,10 +716,18 @@ struct DeployPreviewSection: View {
                                     Text(wtLang.tr("Resolving the target container…"))
                                         .font(.subheadline)
                                     Text(method == .workFile
-                                        ? wtLang.tr("Scanning containers (wq scan) — this can take a while.")
+                                        ? "Scanning all containers (BlobSwap + hotd0g) — a complete scan can take up to ~3 minutes. / Memindai semua container (BlobSwap + hotd0g) — scan lengkap bisa sampai ~3 menit."
                                         : (package.scope == "Application" ? appDataManager.scanPhase : wtLang.tr("Enumerating containers with pathleak — this can take a while.")))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    if method == .workFile,
+                                       let fraction = deployManager.scanProgress {
+                                        ProgressView(value: fraction)
+                                        Text("\(Int(fraction * 100))%")
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
                             }
                             .padding(.horizontal, 14)

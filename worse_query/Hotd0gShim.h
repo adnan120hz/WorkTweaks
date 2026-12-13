@@ -43,4 +43,20 @@ NSDictionary *hd_fid_grant(NSString *path);     // LocalStorage route, fid=<inod
 NSDictionary *hd_photos_grant(NSString *path);  // PhotosFileProvider route, relative traversal
 NSArray<NSString *> *hd_container_paths(NSString *prefix); // sweep paths under prefix (canonical /private spelling)
 
+/// Deep sweep: fsgetpath over EVERY inode up to a fresh-file
+/// baseline (the pathleak cap), keeping only paths under
+/// `prefix`. The shallow sweep above stops at inode 1.2M;
+/// on the 2026-12-13 device a fresh file's inode was
+/// 32.7M, so container contents (Preferences plists etc.)
+/// were never tried. Budget is the caller's (user allowed
+/// ~3 minutes); progress fires about every 2s with
+/// fraction/tried/cap/matched/elapsed. A complete result
+/// is cached per prefix for the process; a deadline-cut
+/// partial result is returned but not cached.
+NSArray<NSString *> *hd_deep_container_paths(
+    NSString *prefix, double maxSeconds,
+    void (^progress)(double fraction, unsigned long long tried,
+                     unsigned long long cap, unsigned long long matched,
+                     double elapsed));
+
 #endif /* Hotd0gShim_h */
