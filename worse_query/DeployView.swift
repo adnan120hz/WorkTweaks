@@ -716,7 +716,7 @@ struct DeployPreviewSection: View {
                                     Text(wtLang.tr("Resolving the target container…"))
                                         .font(.subheadline)
                                     Text(method == .workFile
-                                        ? wtLang.tr("Scanning containers with BlobSwap + metadata plist — this can take a while.")
+                                        ? wtLang.tr("Scanning containers (wq scan) — this can take a while.")
                                         : (package.scope == "Application" ? appDataManager.scanPhase : wtLang.tr("Enumerating containers with pathleak — this can take a while.")))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
@@ -990,8 +990,8 @@ struct DeployPreviewSection: View {
             detail = wtLang.tr("Uses the sandbox escape (worse_query) to write files directly. No pairing file or VPN needed.")
         case .workFile:
             title = wtLang.tr("WorkFile Deploy")
-            range = "Bundle ID (official app list) + BlobSwap"
-            detail = wtLang.tr("Direct deploy only — no browsing. Scans containers with the BlobSwap grant + container metadata plist, then deploys straight to the target. No pairing file or VPN needed. Not proven on every iOS build — if it fails, try Normal or Airlift.")
+            range = "Bundle ID (wq container scan)"
+            detail = wtLang.tr("Direct deploy only — no browsing. Scans containers with the worse_query system (pathleak + bundle ID identifier), then deploys straight to the target. No pairing file or VPN needed. If it fails, try Normal or Airlift.")
         case .airlift:
             title = wtLang.tr("Deploy via Airlift")
             range = "iOS 17 / 18 / 26 / 27 · iOS 27 up to 27.2 beta 2"

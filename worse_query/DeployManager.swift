@@ -763,13 +763,13 @@ final class DeployManager: ObservableObject {
                     self.stage = .failed
                     switch workFileFailure {
                     case .grantFailed:
-                        self.resolveError = "The WorkFile Method could not grant access to the containers folder (BlobSwap grant refused), so %@ could not be looked up. Nothing was deployed. Try the Normal or Airlift Method above."
+                        self.resolveError = "The WorkFile Method could not scan the containers folder (wq scan found no containers), so %@ could not be looked up. Nothing was deployed. Try the Normal or Airlift Method above."
                         self.resolveErrorArgs = [package.bundleID]
                     case .listedNoMatch(let listed, _):
                         self.resolveError = "Target container not found for %@ with the WorkFile Method — %@ container(s) were scanned and none matches. Is the app installed? Try switching the deploy method above (Normal or Airlift)."
                         self.resolveErrorArgs = [package.bundleID, String(listed)]
                     case .metadataUnreadable(let listed, let readable):
-                        self.resolveError = "The WorkFile Method listed %@ container(s) but could only read the metadata of %@, so %@ could not be identified. Nothing was deployed. Try the Normal or Airlift Method above."
+                        self.resolveError = "The WorkFile Method listed %@ container(s) but could only identify %@ of them, so %@ could not be identified. Nothing was deployed. Try the Normal or Airlift Method above."
                         self.resolveErrorArgs = [String(listed), String(readable), package.bundleID]
                     case .ambiguousMatch(let count):
                         // New string, no language-file entry
@@ -907,181 +907,70 @@ final class DeployManager: ObservableObject {
     /// Blocks (grants + listing); background queue only.
     static func findContainerWorkFile(scope: String, identifier: String) -> WorkFileScanResult {
         // Stage 1: bundle ID -> container path from the
-        // official app list. A hit needs no root grant and
-        // no metadata read; the execution grant on the
-        // container itself still runs later and can still
-        // fail honestly there. A miss logs its stage and
-        // falls through to the metadata scan below.
+        // official app list. A hit needs no scan at all.
+        // Device Log 2026-12-13 (iOS 27.0.1) proved this
+        // list can answer 0 apps / 0 mapped, so a miss is
+        // expected there and stage 2 is the real resolver.
         let lookup = wtResolveContainerByIdentifier(identifier: identifier, scope: scope)
         print("[Deploy][WorkFile] container lookup for \(identifier) (scope \(scope)): \(lookup.stage)")
         if let path = lookup.path {
             return WorkFileScanResult(path: path, failure: nil)
         }
-        print("[Deploy][WorkFile] app-list lookup missed for \(identifier) — falling back to the BlobSwap + metadata-plist scan")
 
+        // Stage 2: the worse_query (wq files) system, the
+        // same scan App Data Normal runs — pathleak
+        // enumeration of each root plus per-container
+        // identifier read (xattr first, metadata plist
+        // fallback), via wtWqScanContainers. This replaces
+        // the BlobSwap root grant + metadata scan, which
+        // the 2026-12-13 device Log showed refused at the
+        // root (bootstrap resolve NSPOSIXErrorDomain 1)
+        // while the wq scan identified containers on the
+        // same device. Exact match wins across all roots;
+        // the ONE team-suffixed identifier also resolves;
+        // several refuse to guess.
+        print("[Deploy][WorkFile] app-list lookup missed for \(identifier) — falling back to the wq container scan (pathleak + identifier)")
         let roots = containerRoots(forScope: scope)
         var totalListed = 0
-        var totalReadable = 0
-        var anyRootListed = false
+        var totalIdentified = 0
         var prefixed: [String] = []
-        var unreadableContainers: [String] = []
-
-        // Pass 1: root grant + metadata read per root.
         for root in roots {
-            let outcome = WFBlobSwap.grantBlockingDetailed(path: root)
-            print("[Deploy][WorkFile] scan root \(root): grant \(outcome)")
-            let uuids: [String]
-            do {
-                uuids = try FileManager.default.contentsOfDirectory(atPath: root)
-            } catch {
-                let nsError = error as NSError
-                print("[Deploy][WorkFile] scan root \(root): listing failed (\(nsError.domain) \(nsError.code)) after grant \(outcome)")
-                continue
-            }
-            anyRootListed = true
-            totalListed += uuids.count
-            var readable = 0
-            var firstError: String?
-            for uuid in uuids {
-                let containerPath = "\(root)/\(uuid)"
-                let result = metadataIdentifier(inContainer: containerPath)
-                guard let found = result.identifier else {
-                    unreadableContainers.append(containerPath)
-                    if firstError == nil { firstError = result.error }
-                    continue
-                }
-                readable += 1
+            let scanned = wtWqScanContainers(root: root, logTag: "[Deploy][WorkFile]")
+            totalListed += scanned.count
+            for container in scanned {
+                guard let found = container.identifier else { continue }
+                totalIdentified += 1
                 if found == identifier {
-                    print("[Deploy][WorkFile] scan root \(root): listed \(uuids.count), metadata readable \(readable)+, exact match \(identifier) -> \(containerPath)")
-                    return WorkFileScanResult(path: containerPath, failure: nil)
+                    print("[Deploy][WorkFile] wq scan exact match \(identifier) -> \(container.path)")
+                    return WorkFileScanResult(path: container.path, failure: nil)
                 }
                 if found.hasPrefix(identifier + ".") {
-                    prefixed.append(containerPath)
+                    prefixed.append(container.path)
                 }
             }
-            totalReadable += readable
-            print("[Deploy][WorkFile] scan root \(root): listed \(uuids.count) container(s), metadata readable \(readable), unreadable \(uuids.count - readable)\(firstError.map { ", first metadata error: \($0)" } ?? ""), no exact match for \(identifier)")
-        }
-
-        // Pass 2: metadata that would not read under the root
-        // grant gets a grant on the container itself, then a
-        // retry. Bounded honesty: if the first three
-        // per-container grants are all refused and the
-        // metadata still will not read, BlobSwap itself is
-        // not working on this device — stop instead of
-        // granting hundreds of containers into the same wall.
-        if !unreadableContainers.isEmpty {
-            print("[Deploy][WorkFile] retrying \(unreadableContainers.count) unreadable container(s) with a BlobSwap grant on each container itself…")
-            var consecutiveDenied = 0
-            for (index, containerPath) in unreadableContainers.enumerated() {
-                let outcome = WFBlobSwap.grantBlockingDetailed(path: containerPath)
-                let result = metadataIdentifier(inContainer: containerPath)
-                if let found = result.identifier {
-                    consecutiveDenied = 0
-                    totalReadable += 1
-                    if found == identifier {
-                        print("[Deploy][WorkFile] exact match \(identifier) -> \(containerPath) after per-container grant (retry \(index + 1)/\(unreadableContainers.count))")
-                        return WorkFileScanResult(path: containerPath, failure: nil)
-                    }
-                    if found.hasPrefix(identifier + ".") {
-                        prefixed.append(containerPath)
-                    }
-                } else {
-                    if outcome != .granted {
-                        consecutiveDenied += 1
-                        if consecutiveDenied >= 3 {
-                            print("[Deploy][WorkFile] per-container grants refused 3x in a row and metadata still unreadable — stopping the retry pass; BlobSwap is not granting on this device")
-                            break
-                        }
-                    } else {
-                        consecutiveDenied = 0
-                    }
-                }
-                if (index + 1) % 25 == 0 {
-                    print("[Deploy][WorkFile] metadata retry progress: \(index + 1)/\(unreadableContainers.count), readable so far \(totalReadable)")
-                }
-            }
-            print("[Deploy][WorkFile] metadata retry done: readable \(totalReadable) of \(totalListed) listed")
+            print("[Deploy][WorkFile] wq scan root \(root): \(scanned.count) container(s), no exact match for \(identifier)")
         }
 
         if prefixed.count == 1 {
-            print("[Deploy][WorkFile] \(identifier) resolved via metadata plist (team-suffixed identifier) -> \(prefixed[0])")
+            print("[Deploy][WorkFile] \(identifier) resolved via wq scan (team-suffixed identifier) -> \(prefixed[0])")
             return WorkFileScanResult(path: prefixed[0], failure: nil)
-        }
-        if prefixed.count > 1 {
-            print("[Deploy][WorkFile] \(identifier) matches \(prefixed.count) team-suffixed containers — refusing to guess")
         }
 
         let failure: WorkFileScanFailure
         if prefixed.count > 1 {
             failure = .ambiguousMatch(count: prefixed.count)
-        } else if !anyRootListed {
+        } else if totalListed == 0 {
             failure = .grantFailed
-        } else if totalReadable == 0 {
-            failure = .metadataUnreadable(listed: totalListed, metadataReadable: totalReadable)
-        } else if !unreadableContainers.isEmpty && totalReadable < totalListed {
-            // Some metadata never read: the target could be
-            // hiding in an unreadable container, so this is
-            // not proof the target is absent.
-            failure = .metadataUnreadable(listed: totalListed, metadataReadable: totalReadable)
+        } else if totalIdentified < totalListed {
+            // Some containers never identified: the target
+            // could be among them, so this is not proof the
+            // target is absent.
+            failure = .metadataUnreadable(listed: totalListed, metadataReadable: totalIdentified)
         } else {
-            failure = .listedNoMatch(listed: totalListed, metadataReadable: totalReadable)
+            failure = .listedNoMatch(listed: totalListed, metadataReadable: totalIdentified)
         }
-        print("[Deploy][WorkFile] scan failed for \(identifier) (scope \(scope)): \(failure)")
+        print("[Deploy][WorkFile] wq scan failed for \(identifier) (scope \(scope)): \(failure) (listed \(totalListed), identified \(totalIdentified))")
         return WorkFileScanResult(path: nil, failure: failure)
-    }
-
-    /// Read one container's identifier from its metadata
-    /// plist: both known file names, then any other
-    /// *metadata*.plist the container listing shows. The
-    /// key is MCMMetadataIdentifier — the only key WorkFile
-    /// (and this app) has ever used for it. Returns a short
-    /// error description for the Log when nothing read.
-    private static func metadataIdentifier(inContainer containerPath: String) -> (identifier: String?, error: String?) {
-        func identifier(inPlistNamed name: String) -> (identifier: String?, error: String?) {
-            let filePath = "\(containerPath)/\(name)"
-            let data: Data
-            do {
-                data = try Data(contentsOf: URL(fileURLWithPath: filePath))
-            } catch {
-                let nsError = error as NSError
-                return (nil, "\(name) read \(nsError.domain) \(nsError.code)")
-            }
-            do {
-                let plist = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
-                guard let dict = plist as? [String: Any],
-                      let identifier = dict["MCMMetadataIdentifier"] as? String else {
-                    return (nil, "\(name) has no MCMMetadataIdentifier key")
-                }
-                return (identifier, nil)
-            } catch {
-                let nsError = error as NSError
-                return (nil, "\(name) parse \(nsError.domain) \(nsError.code)")
-            }
-        }
-
-        let knownNames = [".com.apple.mobile_container_manager.metadata.plist",
-                          "com.apple.mobile_container_manager.metadata.plist"]
-        var firstError: String?
-        for name in knownNames {
-            let result = identifier(inPlistNamed: name)
-            if let identifier = result.identifier {
-                return (identifier, nil)
-            }
-            if firstError == nil { firstError = result.error }
-        }
-        if let entries = try? FileManager.default.contentsOfDirectory(atPath: containerPath) {
-            for name in entries where !knownNames.contains(name)
-                && name.lowercased().contains("metadata")
-                && name.lowercased().hasSuffix(".plist") {
-                let result = identifier(inPlistNamed: name)
-                if let identifier = result.identifier {
-                    return (identifier, nil)
-                }
-                if firstError == nil { firstError = result.error }
-            }
-        }
-        return (nil, firstError ?? "metadata plist unreadable")
     }
 
     // MARK: Execution
@@ -1106,8 +995,40 @@ final class DeployManager: ObservableObject {
             guard handle > 0 else { return (false, {}, handle) }
             return (true, { releaseExtension(handle) }, handle)
         case .workFile:
+            // Write-grant ladder on the resolved target
+            // container itself, proven routes first:
+            // 1. worse_query consumeExtension — the grant
+            //    Normal deploy writes under, and the same
+            //    grant the wq scan just used to identify
+            //    this container.
+            // 2. hotd0g fid grant — proven read-write on
+            //    device 2026-12-13 (Library/SpringBoard,
+            //    .GlobalPreferences.plist written+verified).
+            // 3. hotd0g path-bookmark grant.
+            // 4. BlobSwap, last — its root grant was
+            //    refused on device 2026-12-13, kept only
+            //    for builds where the routes above cannot
+            //    run (e.g. worse_query patched).
+            // Every rung logs; a refused ladder is an
+            // honest failure, never a silent method switch.
+            let handle = consumeExtension(path)
+            print("[Deploy][WorkFile] grant rung 1 consumeExtension for \(path) -> \(handle)")
+            if handle > 0 {
+                return (true, { releaseExtension(handle) }, handle)
+            }
+            _ = WTHotd0g.connect()
+            let fid = WTHotd0g.grantViaFid(path: path)
+            print("[Deploy][WorkFile] grant rung 2 hotd0g fid for \(path) -> ok=\(fid.ok) class=\(fid.tokenClass) writable=\(fid.writable) stage=\(fid.stage)")
+            if fid.ok && fid.writable {
+                return (true, {}, 0)
+            }
+            let pathGrant = WTHotd0g.grant(path: path)
+            print("[Deploy][WorkFile] grant rung 3 hotd0g path for \(path) -> ok=\(pathGrant.ok) class=\(pathGrant.tokenClass) writable=\(pathGrant.writable) stage=\(pathGrant.stage)")
+            if pathGrant.ok && pathGrant.writable {
+                return (true, {}, 0)
+            }
             let granted = WFBlobSwap.grantBlocking(path: path)
-            print("[Deploy][WorkFile] BlobSwap grant for \(path) -> \(granted)")
+            print("[Deploy][WorkFile] grant rung 4 BlobSwap for \(path) -> \(granted)")
             return (granted, {}, 0)
         case .airlift:
             return (false, {}, 0)
@@ -1971,8 +1892,9 @@ final class DeployManager: ObservableObject {
             // whether it exists — without a grant the sandbox
             // answers "no" for containers that are really
             // there, which would force a needless re-scan.
-            let outcome = WFBlobSwap.grantBlockingDetailed(path: containerPath)
-            print("[Deploy][Restore] WorkFile grant for recorded container \(containerPath) -> \(outcome)")
+            let recordedGrant = acquireLocalGrant(path: containerPath, method: .workFile)
+            print("[Deploy][Restore] WorkFile grant ladder for recorded container \(containerPath) -> \(recordedGrant.granted)")
+            recordedGrant.release()
         }
         var isDirectory: ObjCBool = false
         let recordedExists = FileManager.default.fileExists(atPath: containerPath, isDirectory: &isDirectory) && isDirectory.boolValue
@@ -2002,9 +1924,9 @@ final class DeployManager: ObservableObject {
                 if isWorkFile {
                     switch workFileFailure {
                     case .grantFailed:
-                        message = "The WorkFile Method could not grant access to the containers folder (BlobSwap grant refused), so \(receipt.bundleID) could not be looked up. Nothing was restored."
+                        message = "The WorkFile Method could not scan the containers folder (wq scan found no containers), so \(receipt.bundleID) could not be looked up. Nothing was restored."
                     case .metadataUnreadable(let listed, let readable):
-                        message = "The WorkFile Method listed \(listed) container(s) but could only read the metadata of \(readable), so \(receipt.bundleID) could not be identified. Nothing was restored."
+                        message = "The WorkFile Method listed \(listed) container(s) but could only identify \(readable) of them, so \(receipt.bundleID) could not be identified. Nothing was restored."
                     case .ambiguousMatch(let count):
                         message = "\(receipt.bundleID) matches \(count) containers (team-suffixed identifiers), so WorkFile refuses to guess which one is the target. Nothing was restored."
                     default:

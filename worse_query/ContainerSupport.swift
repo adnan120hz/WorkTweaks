@@ -462,6 +462,49 @@ func wtResolveContainerByIdentifier(identifier: String, scope: String) -> WTCont
     )
 }
 
+
+/// One container as the worse_query (wq files) scan knows
+/// it: path + identifier read the fork's way.
+struct WTScannedContainer {
+    let path: String
+    let identifier: String?
+}
+
+/// The worse_query container scan, exactly as App Data
+/// Normal runs it: wtPathleakChildren enumerates the root's
+/// UUID folders (fsgetpath inode sweep — no grant on the
+/// root, which the kernel refuses with -6), then each
+/// container is identified by wtBundleID from the official
+/// app list when that list answers, else
+/// wtContainerIdentifier (consumeExtension grant on the
+/// container itself + com.apple.containermanager.identifier
+/// xattr, metadata plist / Preferences plist fallbacks).
+///
+/// Why WorkFile uses this now (device Log 2026-12-13,
+/// iOS 27.0.1, build 1fbe3fe1): LSApplicationWorkspace
+/// returned 0 apps / 0 mapped on that device and the
+/// BlobSwap grant on the containers root was refused
+/// (bootstrap resolve NSPOSIXErrorDomain 1), so WorkFile
+/// identification failed before it started — while this
+/// same scan enumerated and identified containers in App
+/// Data on the same device, and the xattr read is the
+/// path that works on 27.0.1. Blocks (pathleak + one grant
+/// per container); background queue only.
+func wtWqScanContainers(root: String, logTag: String) -> [WTScannedContainer] {
+    let children = wtPathleakChildren(root) ?? []
+    let appMap = wtApplicationContainerMap()
+    var scanned: [WTScannedContainer] = []
+    var identified = 0
+    for child in children {
+        let identifier = wtBundleID(forContainerPath: child, in: appMap)
+            ?? wtContainerIdentifier(atPath: child)
+        if identifier != nil { identified += 1 }
+        scanned.append(WTScannedContainer(path: child, identifier: identifier))
+    }
+    print("\(logTag) wq scan of \(root): \(children.count) container(s) enumerated, \(identified) identified by bundle ID")
+    return scanned
+}
+
 /// Human-friendly byte size for container/file rows.
 func wtFormatSize(_ bytes: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
@@ -487,9 +530,28 @@ struct WTInstalledApp: Identifiable {
 }
 
 func wtInstalledApps() -> [WTInstalledApp] {
-    guard let proxies = wtApplicationProxies() else {
-        print("[containers] installed-app list unavailable — LSApplicationWorkspace unreachable")
-        return []
+    guard let proxies = wtApplicationProxies(), !proxies.isEmpty else {
+        // Device Log 2026-12-13 (iOS 27.0.1): the official
+        // list can answer with zero apps. Fall back to the
+        // worse_query scan App Data Normal uses — pathleak
+        // enumeration + xattr identifier — so the WorkFile
+        // list still shows bundle IDs, never UUID folders.
+        // Display name is the bundle ID here; the scan has
+        // no localized name to offer and none is invented.
+        print("[containers] installed-app list: official list empty — falling back to the wq container scan")
+        let scanned = wtWqScanContainers(
+            root: "/private/var/mobile/Containers/Data/Application",
+            logTag: "[AppData][WorkFile]")
+        var seen = Set<String>()
+        var apps: [WTInstalledApp] = []
+        for container in scanned {
+            guard let bundleID = container.identifier,
+                  seen.insert(bundleID).inserted else { continue }
+            apps.append(WTInstalledApp(bundleID: bundleID, name: bundleID, containerPath: container.path))
+        }
+        apps.sort { $0.bundleID.localizedCaseInsensitiveCompare($1.bundleID) == .orderedAscending }
+        print("[containers] installed apps via wq scan: \(apps.count) listed by bundle ID")
+        return apps
     }
     var apps: [WTInstalledApp] = []
     var seen = Set<String>()

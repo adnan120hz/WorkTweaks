@@ -68,7 +68,7 @@ enum AppDataMethod: String, CaseIterable, Identifiable {
         case .normal:
             return "Scans every app container on this iPhone through the worse_query escape. Works on iOS 26.0 – 27.3 beta 1."
         case .workFile:
-            return "Direct Deploy Package only: scans containers with BlobSwap + metadata plist, then deploys straight to the target. No file browsing in this method. No escape needed, so it can work on iOS 27.3 beta 2 / 3 / RC too."
+            return "Direct Deploy Package only: scans containers with the worse_query system (pathleak + bundle ID identifier), then deploys straight to the target. No file browsing in this method."
         case .airlift:
             return "Resolves one app container at a time by bundle ID over the pairing + VPN tunnel. Needs the pairing file and the VPN connected. iOS 17 / 18 / 26 / 27, iOS 27 up to 27.2 beta 2."
         }
@@ -281,13 +281,13 @@ struct AppDataWorkFileView: View {
                           systemImage: "shippingbox")
                         .font(.subheadline.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(wtLang.tr("This method does not browse files — there is no Quick Access, Media or App Groups browser here. Choose a Deploy Package and WorkFile scans the containers (BlobSwap grant + container metadata plist), finds the package's target, and deploys directly. To browse files, use Normal Method or Airlift Method above."))
+                    Text(wtLang.tr("This method does not browse files — there is no Quick Access, Media or App Groups browser here. Choose a Deploy Package and WorkFile scans the containers (worse_query pathleak + bundle ID identifier), finds the package's target, and deploys directly. To browse files, use Normal Method or Airlift Method above."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     // New string, no language-file entry
                     // yet: EN + ID inline, shown as-is.
-                    Label("Identify the target by bundle ID (official app list, metadata plist as fallback) / Identifikasi target lewat bundle ID (daftar app resmi, metadata plist sebagai cadangan)",
+                    Label("Identify the target by bundle ID (wq container scan) / Identifikasi target lewat bundle ID (scan container wq)",
                           systemImage: "magnifyingglass")
                         .fixedSize(horizontal: false, vertical: true)
                         .font(.caption)
