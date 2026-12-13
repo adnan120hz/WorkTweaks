@@ -987,10 +987,33 @@ final class GestaltManager: ObservableObject {
     static func stValue(for tag: String) -> Int {
         switch tag {
         case "no_dynamic_island": return 0
+        // Full range iPhone 11 -> Duo. Values follow the
+        // existing pattern: the display's vertical pixel
+        // count, so models sharing a screen share a value.
+        case "11": return 1792
+        case "11p": return 2436
+        case "11pm": return 2688
+        case "12mini": return 2340
+        case "12": return 2532
+        case "12p": return 2532
+        case "12pm": return 2778
+        case "13mini": return 2340
+        case "13": return 2532
+        case "13p": return 2532
+        case "13pm": return 2778
+        case "14": return 2532
+        case "14plus": return 2778
         case "14p": return 2436
         case "14pm": return 2796
+        case "15": return 2556
+        case "15plus": return 2796
+        case "15p": return 2556
         case "15pm": return 2976
+        case "16e": return 2532
+        case "16": return 2556
+        case "16plus": return 2796
         case "16p": return 2622
+        case "17": return 2622
         case "17p": return 2622
         case "18p": return 2622
         case "18pm": return 2868
