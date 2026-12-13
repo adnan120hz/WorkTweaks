@@ -5,14 +5,15 @@
 //  SpringBoard appearance tweaks delivered through the
 //  hotd0g grant ladder (fid first) with BlobSwap rungs,
 //  same system as SpringBoard Tweaks:
-//  - Passcode Theme writes keys into
-//    /private/var/mobile/Library/Preferences/com.apple.springboard.plist
-//    (merge, backup once, byte-exact verify, Log).
-//    NOTE: an earlier feature wrote this same
-//    file and failed on device (error 1 / EPERM) even
-//    with a read-write fid grant to Library, so these
-//    writes may honestly fail the same way — the Log
-//    says so, nothing is faked.
+//  - Passcode Theme is the SAME .passthm mechanism as
+//    Airlift (AirliftPasscode.swift): keypad PNGs staged
+//    with the exact TelephonyUI filenames and written
+//    into /var/mobile/Library/Caches/TelephonyUI-*.
+//    Only the transport differs: hotd0g fid/path +
+//    BlobSwap grants here, no VPN tunnel and no
+//    pairing file. It does NOT write
+//    com.apple.springboard.plist (that file is EPERM
+//    on device and was never how passthm worked).
 //  - Hide Icons edits
 //    /private/var/mobile/Library/SpringBoard/IconState.plist
 //    (original backed up once; hidden icons can be
@@ -29,13 +30,22 @@
 
 import SwiftUI
 import Foundation
+import UIKit
+import UniformTypeIdentifiers
+import PhotosUI
 
 struct WTAppearanceTweaksView: View {
     @EnvironmentObject private var lang: WTLangStore
 
-    @State private var passcodeText = ""
-    @State private var passcodeTextColor = ""
-    @State private var passcodeBackgroundColor = ""
+    // Shared with the Airlift page: same loaded theme,
+    // creator keys and target options. Only the flash
+    // transport differs (hotd0g + BlobSwap, no VPN /
+    // pairing file).
+    @StateObject private var engine = AirliftPasscodeEngine.shared
+    @State private var showThemeImporter = false
+    @State private var keyPickerDigit: String? = nil
+    @State private var showKeyPhotosPicker = false
+    @State private var keyPickerItems: [PhotosPickerItem] = []
 
     @State private var icons: [String] = []
     @State private var hiddenIcons: [String] = []
@@ -49,8 +59,6 @@ struct WTAppearanceTweaksView: View {
     @State private var busy = false
     @State private var alert: String?
 
-    private static let springboardPlist =
-        "/private/var/mobile/Library/Preferences/com.apple.springboard.plist"
     private static let iconStatePlist =
         "/private/var/mobile/Library/SpringBoard/IconState.plist"
 
@@ -61,16 +69,6 @@ struct WTAppearanceTweaksView: View {
                 passcodeCard
                 hideIconsCard
                 emojiCard
-                Button {
-                    applyPlist()
-                } label: {
-                    Text(busy ? lang.tr("Applying…") : lang.tr("Apply"))
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(busy)
             }
             .padding(16)
         }
@@ -80,6 +78,55 @@ struct WTAppearanceTweaksView: View {
             get: { alert != nil }, set: { if !$0 { alert = nil } })) {
             Button("OK", role: .cancel) { alert = nil }
         } message: { Text(alert ?? "") }
+        .fileImporter(
+            isPresented: $showThemeImporter,
+            allowedContentTypes: [
+                UTType(filenameExtension: "passthm") ?? .archive,
+                UTType.zip,
+                UTType.archive
+            ],
+            allowsMultipleSelection: false
+        ) { result in
+            importPassthm(result: result)
+        }
+        .photosPicker(
+            isPresented: $showKeyPhotosPicker,
+            selection: $keyPickerItems,
+            maxSelectionCount: 1,
+            matching: .images
+        )
+        .onChange(of: keyPickerItems) { _, items in
+            guard let item = items.first,
+                  let digit = keyPickerDigit else {
+                if items.isEmpty { keyPickerDigit = nil }
+                return
+            }
+            Task {
+                if let image = await item.loadUIImage(maxDimension: 1024) {
+                    await MainActor.run {
+                        engine.setIndividualKey(digit: digit, image: image)
+                    }
+                }
+                await MainActor.run {
+                    keyPickerItems = []
+                    keyPickerDigit = nil
+                }
+            }
+        }
+    }
+
+    private func importPassthm(result: Result<[URL], Error>) {
+        guard case .success(let urls) = result, let url = urls.first else { return }
+        guard url.startAccessingSecurityScopedResource() else { return }
+        defer { url.stopAccessingSecurityScopedResource() }
+        let tmpURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("import_\(UUID().uuidString).passthm")
+        do {
+            try FileManager.default.copyItem(at: url, to: tmpURL)
+        } catch {
+            return
+        }
+        engine.loadPassthm(url: tmpURL)
     }
 
     // MARK: - Cards
@@ -96,33 +143,99 @@ struct WTAppearanceTweaksView: View {
 
     private var passcodeCard: some View {
         WTSectionCard(header: lang.tr("Passcode Theme"), headerIcon: "lock") {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(lang.tr("Custom passcode text and colors. Leave a field empty to remove that key and restore the system default. The Airlift route stays available as before."))
+            VStack(alignment: .leading, spacing: 12) {
+                Text(lang.tr("Same .passthm keypad theme as Airlift, written through hotd0g + BlobSwap. No VPN tunnel and no pairing file needed."))
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                TextField(lang.tr("Passcode text"), text: $passcodeText)
-                    .textFieldStyle(.roundedBorder)
-                    .autocorrectionDisabled()
-                hexField(lang.tr("Button text color (#RRGGBB)"),
-                         text: $passcodeTextColor)
-                hexField(lang.tr("Background color (#RRGGBB)"),
-                         text: $passcodeBackgroundColor)
+                Picker(lang.tr("Mode"), selection: $engine.passcodeMode) {
+                    ForEach(CreatorMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                if engine.passcodeMode == .applyTheme {
+                    Button {
+                        showThemeImporter = true
+                    } label: {
+                        Label(engine.loadedTheme == nil
+                              ? lang.tr("Choose .passthm from Files…")
+                              : lang.tr("Change .passthm…"),
+                              systemImage: "folder")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    if let theme = engine.loadedTheme {
+                        Text("\(theme.name) · \(theme.keysPreview.count) keys · \(theme.fileCount) files")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text(lang.tr("Tap a key to set its image."))
+                        .font(.caption).foregroundStyle(.secondary)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3),
+                              spacing: 10) {
+                        ForEach(Array(["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", ""].enumerated()),
+                                id: \.offset) { _, digit in
+                            if digit.isEmpty {
+                                Color.clear.frame(height: 56)
+                            } else {
+                                Button {
+                                    keyPickerDigit = digit
+                                    showKeyPhotosPicker = true
+                                } label: {
+                                    ZStack {
+                                        Circle().fill(Color.secondary.opacity(0.15))
+                                        if let img = engine.customKeys[digit] {
+                                            Image(uiImage: img)
+                                                .resizable().scaledToFill()
+                                                .clipShape(Circle())
+                                        } else {
+                                            Text(digit).font(.headline)
+                                        }
+                                    }
+                                    .frame(width: 56, height: 56)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+
+                Picker(lang.tr("System Caches"), selection: $engine.targetTelephonyVersion) {
+                    Text("TelephonyUI-10 (iOS 18+)").tag("TelephonyUI-10")
+                    Text("TelephonyUI-9 (iOS 16–17)").tag("TelephonyUI-9")
+                    Text("TelephonyUI-8 (iOS 14–15)").tag("TelephonyUI-8")
+                    Text("Universal (All)").tag("all")
+                }
+                .pickerStyle(.menu)
+                Picker(lang.tr("System Language"), selection: $engine.passcodeLanguageTarget) {
+                    ForEach(PasscodeLanguageTarget.allCases) { item in
+                        Text(item.rawValue).tag(item)
+                    }
+                }
+                .pickerStyle(.menu)
+                Picker(lang.tr("Font Weight / Style"), selection: $engine.passcodeBoldTarget) {
+                    ForEach(PasscodeBoldTarget.allCases) { item in
+                        Text(item.rawValue).tag(item)
+                    }
+                }
+                .pickerStyle(.menu)
+
+                Button {
+                    applyPassthm()
+                } label: {
+                    Text(busy ? lang.tr("Applying…") : lang.tr("Flash Theme to iPhone"))
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(busy || engine.effectiveKeys.isEmpty)
+                if let error = engine.errorMessage {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
             }
             .padding(14)
-        }
-    }
-
-    private func hexField(_ title: String, text: Binding<String>) -> some View {
-        HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 6)
-                .fill(Self.color(fromHex: text.wrappedValue) ?? Color.clear)
-                .frame(width: 28, height: 28)
-                .overlay(RoundedRectangle(cornerRadius: 6)
-                    .stroke(Color.secondary.opacity(0.4)))
-            TextField(title, text: text)
-                .textFieldStyle(.roundedBorder)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.characters)
         }
     }
 
@@ -313,76 +426,148 @@ struct WTAppearanceTweaksView: View {
         log("written + verified \(data.count) bytes -> \(path)")
     }
 
-    private static func color(fromHex hex: String) -> Color? {
-        var s = hex.trimmingCharacters(in: .whitespaces)
-        if s.hasPrefix("#") { s.removeFirst() }
-        guard s.count == 6, let v = UInt32(s, radix: 16) else { return nil }
-        return Color(red: Double((v >> 16) & 0xff) / 255,
-                     green: Double((v >> 8) & 0xff) / 255,
-                     blue: Double(v & 0xff) / 255)
-    }
-
-    private static func validHex(_ hex: String) -> Bool {
-        hex.trimmingCharacters(in: .whitespaces).isEmpty
-            || color(fromHex: hex) != nil
-    }
-
     // MARK: - Load
 
     private func load() {
         DispatchQueue.global(qos: .userInitiated).async {
-            _ = grant(paths: ["/private/var/mobile/Library",
-                              "/private/var/mobile/Library/Preferences",
-                              Self.springboardPlist])
-            let (dict, _) = readPlist(Self.springboardPlist)
-            let text = dict["SBCustomPasscodeText"] as? String ?? ""
-            let textColor = dict["SBPasscodeButtonTextColor"] as? String ?? ""
-            let bgColor = dict["SBPasscodeBackgroundColor"] as? String ?? ""
-            log("loaded passcodeText=\(text.isEmpty ? "nil" : "set")")
-            DispatchQueue.main.async {
-                passcodeText = text
-                passcodeTextColor = textColor
-                passcodeBackgroundColor = bgColor
-            }
             loadIcons()
         }
     }
 
-    // MARK: - Apply springboard.plist keys
+    // MARK: - Passcode Theme (.passthm via hotd0g + BlobSwap)
 
-    private func applyPlist() {
-        guard Self.validHex(passcodeTextColor),
-              Self.validHex(passcodeBackgroundColor) else {
-            alert = lang.tr("Colors must be hex like #FF8800, or empty.")
-            return
-        }
+    /// Identical staging to AirliftPasscodeEngine.flashPassthm
+    /// (same filenames, languages, bold suffixes, `_big`
+    /// marker, TelephonyUI cache dirs). Only the write
+    /// transport differs: hotd0g fid/path grant ladder,
+    /// then BlobSwap, straight into the cache dir — no
+    /// VPN tunnel, no pairing file, no al_exploit_write_dir.
+    private func applyPassthm() {
+        let isCreator = (engine.passcodeMode == .themeCreator)
+        let keys = engine.effectiveKeys
+        let rawKeys: [String: Data] = isCreator
+            ? [:] : (engine.loadedTheme?.rawKeyData ?? [:])
+        guard !keys.isEmpty else { return }
+        let targetVer = engine.targetTelephonyVersion
+        let targetLang = engine.passcodeLanguageTarget
+        let targetBold = engine.passcodeBoldTarget
+        let detected = AirliftPasscodeEngine.detectedDeviceLanguage.code
         busy = true
-        let text = passcodeText.trimmingCharacters(in: .whitespaces)
-        let textColor = passcodeTextColor.trimmingCharacters(in: .whitespaces)
-        let bgColor = passcodeBackgroundColor.trimmingCharacters(in: .whitespaces)
         DispatchQueue.global(qos: .userInitiated).async {
-            var message: String
-            if !grant(paths: ["/private/var/mobile/Library",
-                              "/private/var/mobile/Library/Preferences",
-                              Self.springboardPlist]) {
-                message = lang.tr("Grant failed. Check iCloud Drive sync is ON, the bundle ID matches your certificate App ID, and the Siri entitlement is present, then try again.")
+            // Stage filename -> data exactly like Airlift.
+            var staged: [String: Data] = [:]
+            let langs: [String]
+            if targetLang == .all {
+                langs = KeypadLocales.all
             } else {
-                var (dict, original) = readPlist(Self.springboardPlist)
-                backupOnce(original, name: "com.apple.springboard.plist.backup")
-                if text.isEmpty { dict.removeValue(forKey: "SBCustomPasscodeText") }
-                else { dict["SBCustomPasscodeText"] = text }
-                if textColor.isEmpty { dict.removeValue(forKey: "SBPasscodeButtonTextColor") }
-                else { dict["SBPasscodeButtonTextColor"] = textColor }
-                if bgColor.isEmpty { dict.removeValue(forKey: "SBPasscodeBackgroundColor") }
-                else { dict["SBPasscodeBackgroundColor"] = bgColor }
-                do {
-                    try writePlist(dict, to: Self.springboardPlist)
-                    log("applied passcode theme")
-                    message = lang.tr("Changes written. Reboot your device immediately without respringing so the system loads them.")
-                } catch {
-                    log("write failed: \(error.localizedDescription)")
-                    message = lang.tr("Failed: ") + error.localizedDescription
+                var l = [targetLang.code]
+                if targetLang.code != "other" { l.append("other") }
+                if targetLang.code != detected && detected != "other"
+                    && !l.contains(detected) { l.append(detected) }
+                langs = l
+            }
+            let boldSuffixes: [String]
+            switch targetBold {
+            case .both: boldSuffixes = ["", "-bold"]
+            case .boldOnly: boldSuffixes = ["-bold"]
+            case .regularOnly: boldSuffixes = [""]
+            }
+            for (digit, image) in keys {
+                let imgData: Data
+                if let raw = rawKeys[digit] {
+                    imgData = raw
+                } else if let png = image.pngData() {
+                    imgData = png
+                } else { continue }
+                let stdSubtext = KeypadLayout.subtexts[digit] ?? ""
+                for langCode in langs {
+                    for bld in boldSuffixes {
+                        if digit == "0" {
+                            staged["\(langCode)-0---white\(bld).png"] = imgData
+                            staged["\(langCode)-0-+--white\(bld).png"] = imgData
+                        } else if digit == "1" {
+                            staged["\(langCode)-1---white\(bld).png"] = imgData
+                        } else {
+                            staged["\(langCode)-\(digit)---white\(bld).png"] = imgData
+                            if !stdSubtext.isEmpty {
+                                staged["\(langCode)-\(digit)-\(stdSubtext)--white\(bld).png"] = imgData
+                                let noSpace = stdSubtext.replacingOccurrences(of: " ", with: "")
+                                if noSpace != stdSubtext {
+                                    staged["\(langCode)-\(digit)-\(noSpace)--white\(bld).png"] = imgData
+                                }
+                            }
+                            if (langCode == "ru" || targetLang == .all),
+                               let ruSub = KeypadLocales.cyrillicRU[digit] {
+                                staged["\(langCode)-\(digit)-\(ruSub)--white\(bld).png"] = imgData
+                            }
+                            if (langCode == "uk" || targetLang == .all),
+                               let ukSub = KeypadLocales.cyrillicUK[digit] {
+                                staged["\(langCode)-\(digit)-\(ukSub)--white\(bld).png"] = imgData
+                            }
+                        }
+                    }
                 }
+            }
+            staged["_big"] = Data()
+            log("passthm staged \(staged.count) files (\(targetVer), langs=\(langs.joined(separator: ",")), bold=\(targetBold.code))")
+
+            let targetDirs = targetVer == "all"
+                ? ["/private/var/mobile/Library/Caches/TelephonyUI-10",
+                   "/private/var/mobile/Library/Caches/TelephonyUI-9",
+                   "/private/var/mobile/Library/Caches/TelephonyUI-8"]
+                : ["/private/var/mobile/Library/Caches/\(targetVer)"]
+
+            var failures: [String] = []
+            for targetDir in targetDirs {
+                // Grant ladder ends at the cache dir itself:
+                // hotd0g fid/path Library -> Caches -> target,
+                // then BlobSwap Caches -> target.
+                guard grant(paths: ["/private/var/mobile/Library",
+                                    "/private/var/mobile/Library/Caches",
+                                    targetDir]) else {
+                    failures.append("\(targetDir): grant failed")
+                    continue
+                }
+                try? FileManager.default.createDirectory(
+                    atPath: targetDir, withIntermediateDirectories: true)
+                var written = 0
+                var firstError: String?
+                for (name, data) in staged {
+                    let path = targetDir + "/" + name
+                    let fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+                    guard fd >= 0 else {
+                        if firstError == nil {
+                            firstError = "open \(name) errno \(errno)"
+                        }
+                        continue
+                    }
+                    let n = data.withUnsafeBytes {
+                        data.isEmpty ? 0 : write(fd, $0.baseAddress, data.count)
+                    }
+                    fsync(fd)
+                    close(fd)
+                    if n == data.count,
+                       (try? Data(contentsOf: URL(fileURLWithPath: path))) == data {
+                        written += 1
+                    } else if firstError == nil {
+                        firstError = "write/verify \(name) failed"
+                    }
+                }
+                log("passthm -> \(targetDir): \(written)/\(staged.count) written+verified"
+                    + (firstError.map { ", first error: \($0)" } ?? ""))
+                if written != staged.count {
+                    failures.append("\(targetDir): \(written)/\(staged.count)"
+                                    + (firstError.map { " (\($0))" } ?? ""))
+                }
+            }
+
+            let message: String
+            if failures.isEmpty {
+                log("passthm applied via hotd0g/BlobSwap, no VPN/pairing")
+                message = lang.tr("Passcode theme applied! Lock your iPhone to see it. If it does not show, restart your iPhone manually.")
+            } else {
+                log("passthm FAILED: \(failures.joined(separator: "; "))")
+                message = lang.tr("Failed: ") + failures.joined(separator: "; ")
             }
             DispatchQueue.main.async {
                 busy = false
