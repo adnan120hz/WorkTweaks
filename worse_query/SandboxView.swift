@@ -483,34 +483,11 @@ struct SandboxView: View {
                             DisableOTAView()
                         }
                         Divider().padding(.leading, 14)
-                        if SubscriptionStore.hasSubscription {
-                            // iOS 18 Icon is hotd0g-delivered
-                            // now, not partial restore — no
-                            // HIGH RISK badge (2026-12-13).
-                            utilityRow(lang.tr("iOS 18 Icon Pack"), systemImage: "square.grid.2x2") {
-                                IconPackView()
-                            }
-                        } else {
-                            // Locked 100% (v8.0 fix round 2): the
-                            // row must NOT open at all for
-                            // non-subscribers — no NavigationLink,
-                            // no in-menu lock card. Same treatment
-                            // as the Disable Full Liquid Glass
-                            // "(PC only)" row above: a static row
-                            // with a lock icon and no chevron.
-                            // Only subscribers reach IconPackView.
-                            HStack(spacing: 10) {
-                                RowIcon(systemImage: "square.grid.2x2")
-                                Text(lang.tr("iOS 18 Icon Pack"))
-                                    .font(.subheadline)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Spacer(minLength: 0)
-                                Image(systemName: "lock.fill")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 13)
+                        // iOS 18 Icon is FREE for everyone
+                        // (2026-12-13) and hotd0g-delivered —
+                        // no lock, no HIGH RISK badge.
+                        utilityRow(lang.tr("iOS 18 Icon Pack"), systemImage: "square.grid.2x2") {
+                            IconPackView()
                         }
                     }
                 }
@@ -644,7 +621,7 @@ struct SandboxView: View {
     /// bare Label: RowIcon fixes the icon slot to min 30pt
     /// at .body size, so this row's label starts at the
     /// same leading edge as the Disable Full Liquid Glass
-    /// row, the locked iOS 18 Icon Pack row, and the
+    /// row, the iOS 18 Icon Pack row, and the
     /// high-risk rows — a Label icon is only as wide as
     /// its glyph, so labels used to start at different x.
     private func utilityRow<Destination: View>(_ title: String, systemImage: String, @ViewBuilder destination: () -> Destination) -> some View {

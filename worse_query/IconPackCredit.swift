@@ -59,9 +59,8 @@ enum IconPackCredit {
     static let licenseLine =
         "iOS 18 icon pack — catwithabaloon — GPL-3.0"
 
-    /// Subscribers-only message for the menu lock card and the
-    /// Apply-button guard (Plus/Pro replaced Premium).
-    static let premiumOnlyMessage = "The iOS 18 icon pack is for subscribers only — there is no free use."
+    /// Free for everyone since 2026-12-13 — no subscription
+    /// message exists anymore.
 
     /// Full credit block for License & Credits (title + detail).
     static let licenseDetail =

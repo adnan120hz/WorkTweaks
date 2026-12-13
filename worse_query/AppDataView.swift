@@ -261,6 +261,17 @@ struct AppDataView: View {
 
 struct AppDataWorkFileView: View {
     @EnvironmentObject private var wtLang: WTLangStore
+    @State private var apps: [WTInstalledApp] = []
+    @State private var loaded = false
+    @State private var search = ""
+
+    private var filteredApps: [WTInstalledApp] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return apps }
+        return apps.filter {
+            $0.name.lowercased().contains(query) || $0.bundleID.lowercased().contains(query)
+        }
+    }
 
     var body: some View {
         ScrollView {
@@ -302,6 +313,62 @@ struct AppDataWorkFileView: View {
                 .padding(.vertical, 12)
             }
             .padding(16)
+
+            // Bundle-ID app list: name + bundle ID from the
+            // official app list, never UUID folder names.
+            // This is the identification Deploy WorkFile
+            // uses; a row without a container path says so.
+            WTSectionCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("Installed apps (bundle ID) / Aplikasi terpasang (bundle ID)",
+                          systemImage: "app.badge")
+                        .font(.subheadline.weight(.semibold))
+                    TextField("Search name or bundle ID", text: $search)
+                        .textFieldStyle(.roundedBorder)
+                        .autocorrectionDisabled()
+                    if !loaded {
+                        ProgressView()
+                    } else if filteredApps.isEmpty {
+                        Text("No apps could be listed by bundle ID on this iOS. See the Log tab. / Tidak ada aplikasi yang bisa didaftar lewat bundle ID di iOS ini. Lihat tab Log.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        ForEach(filteredApps) { app in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(app.name)
+                                    .font(.subheadline.weight(.medium))
+                                Text(app.bundleID)
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                                if app.containerPath.isEmpty {
+                                    Text("No data container listed for this app. / Container data aplikasi ini tidak terdaftar.")
+                                        .font(.caption2)
+                                        .foregroundStyle(.orange)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            Divider()
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
+        }
+        .onAppear {
+            guard !loaded else { return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let list = wtInstalledApps()
+                DispatchQueue.main.async {
+                    apps = list
+                    loaded = true
+                    print("[AppData][WorkFile] bundle-ID app list shown: \(list.count) app(s)")
+                }
+            }
         }
     }
 }

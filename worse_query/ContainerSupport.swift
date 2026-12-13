@@ -467,3 +467,62 @@ func wtFormatSize(_ bytes: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
 }
 
+
+/// One installed app as the official app list knows it:
+/// display name + bundle ID + data container path. This is
+/// the bundle-ID-based system WorkFile was missing — its
+/// page listed nothing and its deploy scan named UUID
+/// folders from metadata plists that do not read on iOS 27.
+/// Rows come from LSApplicationWorkspace (no grant needed);
+/// a proxy without a data container is still listed with an
+/// empty path so the bundle ID is visible, and Deploy's
+/// lookup reports the miss honestly instead of guessing a
+/// folder. Name falls back localizedName -> itemName ->
+/// bundle ID, never a UUID.
+struct WTInstalledApp: Identifiable {
+    let bundleID: String
+    let name: String
+    let containerPath: String
+    var id: String { bundleID }
+}
+
+func wtInstalledApps() -> [WTInstalledApp] {
+    guard let proxies = wtApplicationProxies() else {
+        print("[containers] installed-app list unavailable — LSApplicationWorkspace unreachable")
+        return []
+    }
+    var apps: [WTInstalledApp] = []
+    var seen = Set<String>()
+    var noBundleID = 0
+    var noContainer = 0
+    for proxy in proxies {
+        guard proxy.responds(to: Selector("bundleIdentifier")),
+              let bundleID = proxy.value(forKey: "bundleIdentifier") as? String,
+              !bundleID.isEmpty else {
+            noBundleID += 1
+            continue
+        }
+        guard seen.insert(bundleID).inserted else { continue }
+        var name = bundleID
+        for key in ["localizedName", "itemName", "localizedShortName"] {
+            if proxy.responds(to: Selector(key)),
+               let value = proxy.value(forKey: key) as? String,
+               !value.isEmpty {
+                name = value
+                break
+            }
+        }
+        var containerPath = ""
+        if proxy.responds(to: Selector("dataContainerURL")),
+           let path = (proxy.value(forKey: "dataContainerURL") as? NSURL)?.path,
+           !path.isEmpty {
+            containerPath = canonicalScanPath(path)
+        } else {
+            noContainer += 1
+        }
+        apps.append(WTInstalledApp(bundleID: bundleID, name: name, containerPath: containerPath))
+    }
+    apps.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    print("[containers] installed apps: \(apps.count) listed by bundle ID (\(noBundleID) without bundle ID, \(noContainer) without data container)")
+    return apps
+}

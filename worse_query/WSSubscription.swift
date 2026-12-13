@@ -45,7 +45,7 @@ import Foundation
 //                    Pro unlimited.
 //   Daemons (bigger-saving list): no free use; Plus 2
 //                    applies, Pro unlimited.
-//   iOS 18 Icon:     no free use, Plus 3, Pro unlimited.
+//   iOS 18 Icon:     free for everyone, no quota.
 //
 // The free uses come FIRST, then the tier quota. One
 // counter per feature counts every successful use, so e.g.
@@ -99,14 +99,12 @@ enum SubscriptionStore {
     /// that already spent free Airlift uses keep their count.
     static let airliftDeployCountKey = "wt.airliftDeployCount"
     static let normalDeployCountKey = "wt.normalDeployCount"
-    static let iconPackUseCountKey = "wt.iconPackUseCount"
 
     // MARK: Quotas
 
     static let freeAirliftUses = 2
     static let plusAirliftUses = 10
     static let plusNormalDeployUses = 20
-    static let plusIconPackUses = 3
 
     // MARK: Tier state
 
@@ -198,32 +196,6 @@ enum SubscriptionStore {
     static func recordNormalDeploySuccess() {
         guard !isPro else { return }
         normalDeployCount += 1
-    }
-
-    // MARK: - iOS 18 Icon quota
-
-    static var iconPackUseCount: Int {
-        get { UserDefaults.standard.integer(forKey: iconPackUseCountKey) }
-        set { UserDefaults.standard.set(newValue, forKey: iconPackUseCountKey) }
-    }
-
-    /// Successful icon-pack applies still allowed (nil =
-    /// unlimited, Pro). No free use: subscription only.
-    static var iconPackUsesLeft: Int? {
-        if isPro { return nil }
-        if isPlus { return max(0, plusIconPackUses - iconPackUseCount) }
-        return 0
-    }
-
-    static var canUseIconPack: Bool {
-        iconPackUsesLeft.map { $0 > 0 } ?? true
-    }
-
-    /// Counts one SUCCESSFUL icon-pack apply (success only,
-    /// Pro never counts). Called from WebClipIconPackView.
-    static func recordIconPackSuccess() {
-        guard !isPro else { return }
-        iconPackUseCount += 1
     }
 
     // MARK: - Redeem

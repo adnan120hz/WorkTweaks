@@ -3,14 +3,10 @@ import Combine
 
 // MARK: - iOS 18 icon pack menu (WebClip, hotd0g delivery)
 //
-// SUBSCRIPTION-ONLY, no free use (user order 2026-12-09):
-// Plus gets 3 applies, Pro unlimited — see
-// SubscriptionStore.canUseIconPack. The gate is enforced
-// in two places: the menu shows a locked state with a Get
-// Subscriptions prompt while the user has no icon quota
-// left, AND the Apply button itself refuses to run without
-// quota. A successful apply consumes one use; failures
-// never do.
+// FREE for everyone (user order 2026-12-13): no
+// subscription, no quota. The only requirements are the
+// signing ones below (iCloud Drive sync, paid developer
+// certificate, Siri entitlement).
 //
 // Delivery CHANGED 2026-12-13 (user order): NOT a partial
 // restore anymore and NOT high risk. The same WebClip
@@ -50,8 +46,8 @@ import Combine
 
 /// Credit (catwithabaloon icons + Cowabunga Lite method,
 /// both GPL-3.0) and the hotd0g requirements, shown in the
-/// menu itself for everyone — subscribers and locked users
-/// alike. This card never blocks opening the menu; it only
+/// menu itself for everyone. This card never blocks
+/// opening the menu; it only
 /// states honestly what Apply needs to succeed.
 struct IconPackWarningCard: View {
     @EnvironmentObject private var wtLang: WTLangStore
@@ -107,64 +103,12 @@ struct IconPackWarningCard: View {
     }
 }
 
-// MARK: - Subscription lock card
-
-/// Shown while the user cannot use the icon pack: either
-/// not subscribed at all, or a Plus subscriber who spent
-/// all 3 icon uses. The message says which. GetSubscriptionsView
-/// opens the subscriptions sheet.
-struct IconPackPremiumLockCard: View {
-    @EnvironmentObject private var wtLang: WTLangStore
-    @State private var showSubscriptions = false
-
-    /// Lock message: the quota-spent line for a subscribed
-    /// user, the subscribers-only line for everyone else.
-    /// (IconPackCredit.premiumOnlyMessage is kept in step
-    /// with the subscribers-only line below.)
-    private var lockMessageKey: String {
-        SubscriptionStore.hasSubscription
-            ? "You have used all your iOS 18 Icon uses. Upgrade to Pro for unlimited use."
-            : "The iOS 18 icon pack is for subscribers only — there is no free use."
-    }
-
-    var body: some View {
-        WTSectionCard {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: "lock.fill")
-                        .foregroundStyle(.secondary)
-                    Text(wtLang.tr("Locked"))
-                        .font(.subheadline.weight(.semibold))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Text(wtLang.tr(lockMessageKey))
-                    .font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button(wtLang.tr("Get Subscriptions")) {
-                    SoundEffects.playTap()
-                    showSubscriptions = true
-                }
-                .buttonStyle(.borderedProminent)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-        }
-        .sheet(isPresented: $showSubscriptions) {
-            GetSubscriptionsView(paywall: true)
-                .environmentObject(wtLang)
-        }
-    }
-}
-
 // MARK: - Apply section (hotd0g direct write)
 
 /// Apply button with confirmation, progress, and result.
 /// No transport gate: delivery is a direct hotd0g write, so
-/// there is no pairing file or VPN to check. Subscription-
-/// gated at the button (defense in depth — the menu already
-/// hides this section while locked). A successful apply
-/// consumes one icon use (Plus 3x, Pro unlimited); failures
-/// never do.
+/// there is no pairing file or VPN to check. Free for
+/// everyone — no subscription, no quota.
 struct IconPackApplySection: View {
     @EnvironmentObject private var wtLang: WTLangStore
     let selectedApps: [IconPackApp]
@@ -177,7 +121,7 @@ struct IconPackApplySection: View {
     @State private var resultIsError = false
 
     private var canApply: Bool {
-        SubscriptionStore.canUseIconPack && !selectedApps.isEmpty
+        !selectedApps.isEmpty
     }
 
     var body: some View {
@@ -216,18 +160,6 @@ struct IconPackApplySection: View {
 
     private func runApply() {
         guard !isRunning else { return }
-        // Subscription gate at the action entry point: the
-        // button is disabled without quota, but the check
-        // lives here too, not only in the UI. No free use:
-        // Plus gets 3 applies, Pro unlimited — see
-        // SubscriptionStore.
-        guard SubscriptionStore.canUseIconPack else {
-            resultIsError = true
-            resultMessage = wtLang.tr(SubscriptionStore.hasSubscription
-                ? "You have used all your iOS 18 Icon uses. Upgrade to Pro for unlimited use."
-                : "The iOS 18 icon pack is for subscribers only — there is no free use.")
-            return
-        }
         // First line on disk immediately on tap, before any
         // background work (same pattern as Status Bar), so a
         // Log copied at any point proves Apply was pressed.
@@ -259,10 +191,6 @@ struct IconPackApplySection: View {
                 progressText = nil
                 switch result {
                 case .success(let message):
-                    // Quota burns on success only (Plus 3x,
-                    // Pro unlimited, no free use). Failures
-                    // never consume anything.
-                    SubscriptionStore.recordIconPackSuccess()
                     Console.logLineSync("[hotd0g-iconpack] apply finished ok=true: \(message)")
                     resultIsError = false
                     resultMessage = wtLang.tr("Icons written. If they do not appear on the Home Screen, respring or restart your iPhone.")
@@ -283,31 +211,12 @@ struct IconPackApplySection: View {
 
 // MARK: - iOS 18 icon pack menu
 
-/// Subscription-only menu: Before/After photos, the app list
-/// with per-app iOS 18 icon previews and selection, the
-/// two Cowabunga toggles, and Apply via hotd0g direct write.
-/// Users without icon quota left see the description, the
-/// Before/After photos and the lock card — the list and
-/// Apply stay hidden until they subscribe or upgrade.
+/// Free menu for everyone: Before/After photos, the app
+/// list with per-app iOS 18 icon previews and selection,
+/// the two Cowabunga toggles, and Apply via hotd0g direct
+/// write. No subscription, no quota, no lock.
 struct IconPackView: View {
     @EnvironmentObject private var wtLang: WTLangStore
-
-    /// Active tier, observed so the menu unlocks the moment
-    /// a code redeems in the sheet. The gate reads the tier
-    /// (not a separate bool) so Plus quota and Pro
-    /// unlimited stay in one place: SubscriptionStore.
-    @AppStorage("wt.subscriptionTier") private var subscriptionTierRaw = ""
-    @AppStorage("wt.iconPackUseCount") private var iconPackUseCount = 0
-
-    /// Live icon quota for this install (reads the observed
-    /// @AppStorage values, so the menu refreshes when the
-    /// tier or the count changes).
-    private var canUseIconPack: Bool {
-        let tier = SubscriptionTier(rawValue: subscriptionTierRaw) ?? .none
-        if tier == .pro { return true }
-        if tier == .plus { return iconPackUseCount < SubscriptionStore.plusIconPackUses }
-        return false
-    }
 
     /// Selected bundle IDs. Default: all 35 — the user
     /// deselects the apps they do not want themed.
@@ -344,9 +253,7 @@ struct IconPackView: View {
 
             IconPackWarningCard()
 
-            if !canUseIconPack {
-                IconPackPremiumLockCard()
-            } else {
+            Group {
                 // Cowabunga toggles.
                 WTSectionCard {
                     VStack(alignment: .leading, spacing: 0) {
@@ -503,6 +410,5 @@ extension WTStrings {
         "Apply failed — see Log.": "Gagal menerapkan — cek Log.",
         "Replace your home-screen app icons with the iOS 18 icon set, applied as WebClip bookmarks.": "Ganti ikon aplikasi di Home Screen kamu dengan set ikon iOS 18, diterapkan sebagai bookmark WebClip.",
         "This pack contains 35 iOS 18 app icons, one per app, applied as WebClip bookmarks on your Home Screen. Your original apps stay installed — the bookmarks open the same apps with the new icons.": "Paket ini berisi 35 ikon aplikasi iOS 18, satu per aplikasi, diterapkan sebagai bookmark WebClip di Home Screen kamu. Aplikasi aslinya tetap terpasang — bookmark-nya membuka aplikasi yang sama dengan ikon baru.",
-        "The iOS 18 icon pack is for subscribers only — there is no free use.": "Paket ikon iOS 18 hanya untuk pelanggan — tidak ada penggunaan gratis.",
     ]
 }
