@@ -72,6 +72,18 @@ struct WTAppearanceTweaksView: View {
             }
             .padding(16)
         }
+        // Sticky Apply bar: the Hide Icons list can be
+        // 100+ rows, so an Apply button only at the end
+        // of the card is effectively invisible (user
+        // report: "hide icon masa ga ada tombol apply").
+        // This bar is ALWAYS on screen, disabled (but
+        // still shown) when nothing is selected.
+        .safeAreaInset(edge: .bottom) {
+            applyIconsButton
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.ultraThinMaterial)
+        }
         .navigationTitle(lang.tr("SpringBoard Appearance"))
         .onAppear { load() }
         .alert(lang.tr("SpringBoard Appearance"), isPresented: Binding(
@@ -276,6 +288,14 @@ struct WTAppearanceTweaksView: View {
                         .font(.caption).foregroundStyle(.secondary)
                         .padding(.horizontal, 14).padding(.bottom, 14)
                 }
+                // Apply ABOVE the list too, prominent and
+                // always rendered (disabled at 0 selected,
+                // never hidden). The old button sat after
+                // every icon row as a plain caption, so
+                // nobody could find it.
+                applyIconsButton
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 14)
                 ForEach(hiddenIcons, id: \.self) { bundleID in
                     Divider().padding(.leading, 14)
                     iconRow(bundleID, icon: "eye.slash",
@@ -293,19 +313,6 @@ struct WTAppearanceTweaksView: View {
                     }
                 }
                 Divider().padding(.leading, 14)
-                Button {
-                    applyIconChanges()
-                } label: {
-                    Text(lang.tr("Apply icon changes")
-                         + " (\(selectedToHide.count + selectedToShow.count))")
-                        .font(.caption.weight(.semibold))
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(busy || (selectedToHide.isEmpty && selectedToShow.isEmpty))
-                Divider().padding(.leading, 14)
                 Button(role: .destructive) {
                     restoreIconStateBackup()
                 } label: {
@@ -321,28 +328,64 @@ struct WTAppearanceTweaksView: View {
         }
     }
 
+    /// The one Apply button, used above the icon list
+    /// AND in the sticky bottom bar. Prominent style
+    /// (declared here so it beats the section card's
+    /// inherited .plain), full width, always rendered;
+    /// disabled — not hidden — at 0 selected.
+    private var applyIconsButton: some View {
+        let count = selectedToHide.count + selectedToShow.count
+        return Button {
+            applyIconChanges()
+        } label: {
+            Text(busy ? lang.tr("Applying…")
+                      : lang.tr("Apply icon changes") + " (\(count))")
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(busy || count == 0)
+    }
+
     private func iconRow(_ bundleID: String, icon: String,
                          trailing: String, selected: Bool,
                          action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Image(systemName: selected ? "checkmark.square.fill" : "square")
-                Image(systemName: icon)
-                Text(bundleID).font(.caption).lineLimit(1)
-                Spacer()
-                Text(trailing).font(.caption.weight(.semibold))
-            }
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .contentShape(Rectangle())
+        // ONE tap handler for the whole row. The checkbox
+        // and the trailing Hide/Show label are pure
+        // decoration with hit testing OFF — previously
+        // the row was a full-width Button whose label
+        // contained a checkbox-looking control and a
+        // Hide/Show label, and taps registered as a
+        // double toggle (select then instantly
+        // deselect). Now a single onTapGesture on the
+        // row is the only handler that can fire.
+        HStack {
+            Image(systemName: selected ? "checkmark.square.fill" : "square")
+                .allowsHitTesting(false)
+            Image(systemName: icon)
+                .allowsHitTesting(false)
+            Text(bundleID).font(.caption).lineLimit(1)
+                .allowsHitTesting(false)
+            Spacer()
+            Text(trailing).font(.caption.weight(.semibold))
+                .allowsHitTesting(false)
         }
-        .buttonStyle(.plain)
-        .disabled(busy)
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard !busy else { return }
+            action()
+        }
     }
 
     // Per-item selection: each row toggles ONLY its own
     // bundle ID in the set. No shared Bool anywhere, so
-    // one tap can never select every row.
+    // one tap can never select every row. A bundle ID
+    // also leaves the opposite set when toggled, so it
+    // can never be counted twice in the Apply total.
     private func toggleHideSelection(_ bundleID: String) {
+        selectedToShow.remove(bundleID)
         if selectedToHide.contains(bundleID) {
             selectedToHide.remove(bundleID)
         } else {
@@ -351,6 +394,7 @@ struct WTAppearanceTweaksView: View {
     }
 
     private func toggleShowSelection(_ bundleID: String) {
+        selectedToHide.remove(bundleID)
         if selectedToShow.contains(bundleID) {
             selectedToShow.remove(bundleID)
         } else {
@@ -705,9 +749,14 @@ struct WTAppearanceTweaksView: View {
         let apps = found.filter { !Self.isWebClipEntry($0) }
         let hidden = storedHidden().filter { !found.contains($0) }
         log("IconState: \(found.count) icons in iconLists (\(apps.count) apps listed, \(webclips.count) webclips not listed), \(hidden.count) hidden by WorkTweaks, keys=\(dict.keys.sorted())")
+        // Unique, order-preserved: duplicate ForEach IDs
+        // make SwiftUI mirror selection across rows.
+        var seen = Set<String>()
+        let uniqueApps = apps.filter { seen.insert($0).inserted }
+        let uniqueHidden = hidden.filter { seen.insert($0).inserted }
         DispatchQueue.main.async {
-            icons = apps
-            hiddenIcons = hidden
+            icons = uniqueApps
+            hiddenIcons = uniqueHidden
             selectedToHide = []
             selectedToShow = []
             iconsLoaded = true
