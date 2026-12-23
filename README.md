@@ -5,7 +5,7 @@
 <h1 align="center">WorkTweaks</h1>
 
 <p align="center">
-  A MobileGestalt tweak app for iOS 18, 26 &amp; 27 — unlock your device's hidden features without a jailbreak, powered by the <strong>worse_query</strong> sandbox escape.
+  A MobileGestalt tweak app for iOS 18, 26 &amp; 27 — unlock your device's hidden features without a jailbreak, powered by the <strong>worse_query & Hotd0g & BlobSwap & Spalork</strong> sandbox escape.
 </p>
 
 <p align="center">
