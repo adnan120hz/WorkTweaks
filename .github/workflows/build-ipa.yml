@@ -3,14 +3,14 @@ name: Build WorkTweaks read-only diagnostics
 on:
   workflow_dispatch:
   push:
-    branches: [codex/diagnostic-23g82]
+    branches: [codex/diagnostic-23g82-intel]
 
 permissions:
   contents: read
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
       - name: Fetch pinned Airlift library
